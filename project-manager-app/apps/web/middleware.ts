@@ -7,7 +7,8 @@ export const runtime = "nodejs";
  * Next.js Middleware — route protection
  *
  * Protected routes: all paths under the (app) route group
- *   /worker/*, /client/*, /admin/*, /agents
+ *   /worker/*, /client/*, /admin/*, /agents, and the exact legacy aliases
+ *   /dashboard and /field-ops
  *
  * Public routes (no session required):
  *   /, /login, /logout, public SEMSE API allowlist, /_next/*, /favicon*
@@ -15,6 +16,10 @@ export const runtime = "nodejs";
 
 import { type NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, decodeSession, roleFromRoles, defaultDashboardForRole } from "@/lib/auth";
+import {
+  isLegacyOrphanRoute,
+  resolveLegacyRouteRedirect,
+} from "@/lib/legacy-route-redirect";
 import { resolveSafeRedirectPath } from "@/lib/safe-redirect";
 import {
   buildSemseApiUnauthorizedBody,
@@ -42,7 +47,10 @@ function isAuthPage(pathname: string): boolean {
 const PROTECTED_PREFIXES = ["/worker", "/client", "/admin", "/agents"];
 
 function isProtected(pathname: string): boolean {
-  return PROTECTED_PREFIXES.some(prefix => pathname.startsWith(prefix));
+  return (
+    isLegacyOrphanRoute(pathname) ||
+    PROTECTED_PREFIXES.some(prefix => pathname.startsWith(prefix))
+  );
 }
 
 function withSessionHeaders(req: NextRequest, session: Awaited<ReturnType<typeof decodeSession>>) {
@@ -171,6 +179,14 @@ export async function middleware(req: NextRequest): Promise<NextResponse> {
   // ── 4. Role-based route enforcement ────────────────────────────────────────
   // Prevent a worker from accessing /admin/*, a client from /worker/*, etc.
   const role = roleFromRoles(session.roles);
+  const legacyRedirectTarget = resolveLegacyRouteRedirect(pathname, role);
+
+  if (legacyRedirectTarget) {
+    const url = req.nextUrl.clone();
+    url.pathname = legacyRedirectTarget;
+    return NextResponse.redirect(url);
+  }
+
   const ownedPrefixes: Record<typeof role, string[]> = {
     worker: ["/worker", "/agents"],
     client: ["/client", "/agents"],
