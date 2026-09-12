@@ -3,8 +3,16 @@ import { EvidenceGatewayRepository } from "./evidence-gateway.repository.js";
 import { SseEventBusService } from "../../infrastructure/sse/sse-event-bus.service.js";
 import { VisionService } from "../vision/vision.service.js";
 import { StorageService } from "../../infrastructure/storage/storage.service.js";
+import { EvidenceService } from "../evidence/evidence.service.js";
+import { EvidenceRepository } from "../evidence/evidence.repository.js";
+import { PaymentGovernanceService } from "../payments/payment-governance.service.js";
+import type { ProjectActor } from "../projects/projects.policy.js";
 
 export interface EvidenceUploadRequest {
+  orgId: string;
+  userId: string;
+  roles: string[];
+  requestId: string;
   tenantId: string;
   projectId: string;
   milestoneId?: string;
@@ -31,6 +39,9 @@ export class EvidenceGatewayService {
     private readonly repository: EvidenceGatewayRepository,
     private readonly visionService: VisionService,
     private readonly storageService: StorageService,
+    private readonly evidence: EvidenceService,
+    private readonly canonicalRepository: EvidenceRepository,
+    private readonly governance: PaymentGovernanceService,
     private readonly sseBus?: SseEventBusService,
   ) {}
 
@@ -43,13 +54,14 @@ export class EvidenceGatewayService {
       }
 
       // Create evidence record
-      const evidence = await this.repository.createEvidence({
+      if (!["PHOTO", "VIDEO", "DOCUMENT"].includes(request.kind)) throw new BadRequestException("Invalid evidence kind");
+      const evidence = await this.evidence.register({
+        orgId: request.orgId, userId: request.userId, roles: request.roles, requestId: request.requestId,
         tenantId: request.tenantId,
         projectId: request.projectId,
         milestoneId: request.milestoneId,
-        uploadedById: request.uploadedById,
         kind: request.kind,
-        bucketKey: request.bucketKey,
+        key: request.bucketKey,
         metadataJson: request.metadataJson,
       });
 
@@ -63,7 +75,7 @@ export class EvidenceGatewayService {
 
       // Emit initial SSE event
       if (this.sseBus) {
-        this.sseBus.emit("evidence", "uploaded", {
+        this.sseBus.emit(`project:${request.projectId}`, "evidence.uploaded", {
           evidenceId: evidence.id,
           projectId: request.projectId,
           status: "pending_validation",
@@ -86,11 +98,14 @@ export class EvidenceGatewayService {
   async validateEvidenceAsync(
     evidenceId: string,
     projectId: string,
+    actor: ProjectActor,
   ): Promise<void> {
+    await this.evidence.detail({ ...actor, evidenceId });
+    await this.authorizeProject(projectId, actor);
     try {
       // Emit validation started
       if (this.sseBus) {
-        this.sseBus.emit("evidence", "validating", {
+        this.sseBus.emit(`project:${projectId}`, "evidence.validating", {
           evidenceId,
           projectId,
           progress: 10,
@@ -100,7 +115,7 @@ export class EvidenceGatewayService {
 
       // Get evidence
       const evidence = await this.repository.getEvidence(evidenceId);
-      if (!evidence) {
+      if (!evidence || evidence.projectId !== projectId || evidence.tenantId !== actor.tenantId) {
         throw new Error(`Evidence ${evidenceId} not found`);
       }
 
@@ -109,7 +124,7 @@ export class EvidenceGatewayService {
 
       // Update validation progress
       if (this.sseBus) {
-        this.sseBus.emit("evidence", "validating", {
+        this.sseBus.emit(`project:${projectId}`, "evidence.validating", {
           evidenceId,
           projectId,
           progress: 50,
@@ -123,7 +138,7 @@ export class EvidenceGatewayService {
 
       // Update validation progress
       if (this.sseBus) {
-        this.sseBus.emit("evidence", "validating", {
+        this.sseBus.emit(`project:${projectId}`, "evidence.validating", {
           evidenceId,
           projectId,
           progress: 80,
@@ -158,7 +173,7 @@ export class EvidenceGatewayService {
 
       // Emit completion
       if (this.sseBus) {
-        this.sseBus.emit("evidence", "validated", {
+        this.sseBus.emit(`project:${projectId}`, "evidence.validated", {
           evidenceId,
           projectId,
           status,
@@ -174,7 +189,7 @@ export class EvidenceGatewayService {
 
       // Emit error
       if (this.sseBus) {
-        this.sseBus.emit("evidence", "validation_error", {
+        this.sseBus.emit(`project:${projectId}`, "evidence.validation_error", {
           evidenceId,
           projectId,
           error: error instanceof Error ? error.message : String(error),
@@ -188,7 +203,10 @@ export class EvidenceGatewayService {
   async getMilestoneValidationStatus(
     projectId: string,
     milestoneId: string,
+    actor: ProjectActor,
   ) {
+    await this.authorizeProject(projectId, actor, milestoneId);
+    const readiness = await this.governance.evaluate(milestoneId, actor.tenantId);
     try {
       const status = await this.repository.getMilestoneEvidenceValidationStatus(
         projectId,
@@ -205,7 +223,8 @@ export class EvidenceGatewayService {
         manualReviewCount: status.manualReview,
         averageScore: status.avgScore,
         isValidationComplete: status.isComplete,
-        isReadyForPayment: status.isReady,
+        isReadyForPayment: readiness.canRelease,
+        blockers: readiness.blockers,
         readinessPercentage: Math.round(
           (status.passed / Math.max(status.total, 1)) * 100,
         ),
@@ -218,15 +237,30 @@ export class EvidenceGatewayService {
     }
   }
 
-  async getFailedEvidence(projectId: string) {
+  async authorizeProject(projectId: string, actor: ProjectActor, milestoneId?: string) {
+    await this.canonicalRepository.assertProjectReadable({ ...actor, projectId, milestoneId });
+  }
+
+  async authorizeUpload(projectId: string, actor: ProjectActor & { requestId: string }, milestoneId?: string) {
+    await this.canonicalRepository.assertProjectWritable({ ...actor, projectId, milestoneId });
+  }
+
+  validationEvents(projectId: string) {
+    return this.sseBus?.on(`project:${projectId}`);
+  }
+
+  async getFailedEvidence(projectId: string, actor: ProjectActor) {
+    await this.authorizeProject(projectId, actor);
     return this.repository.getProjectEvidenceByStatus(projectId, "failed");
   }
 
-  async getPendingEvidence(projectId: string) {
+  async getPendingEvidence(projectId: string, actor: ProjectActor) {
+    await this.authorizeProject(projectId, actor);
     return this.repository.getProjectEvidenceByStatus(projectId, "pending");
   }
 
-  async getPassedEvidence(projectId: string) {
+  async getPassedEvidence(projectId: string, actor: ProjectActor) {
+    await this.authorizeProject(projectId, actor);
     return this.repository.getProjectEvidenceByStatus(projectId, "passed");
   }
 

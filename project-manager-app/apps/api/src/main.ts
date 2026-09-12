@@ -1,3 +1,4 @@
+import { registerLiveKitBodyParser } from "./modules/live-sessions/livekit-body-parser.js";
 import "reflect-metadata";
 process.stdout.write(`[main] process started pid=${process.pid} node=${process.version} env=${process.env.NODE_ENV}\n`);
 // Load .env before NestJS bootstraps so providers (LLM, etc.) get keys at construction time
@@ -68,6 +69,7 @@ async function bootstrap(): Promise<void> {
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: [
+      "idempotency-key",
       SEMSE_REQUEST_HEADER_NAMES.authorization,
       SEMSE_BOOTSTRAP_HEADER_NAME,
       SEMSE_REQUEST_HEADER_NAMES.contentType,
@@ -79,6 +81,7 @@ async function bootstrap(): Promise<void> {
       SEMSE_IDENTITY_HEADER_NAMES.userId
     ]
   });
+  registerLiveKitBodyParser(app);
   const fastify = app.getHttpAdapter().getInstance();
   // Fastify only auto-parses application/json and *-urlencoded bodies; any
   // other Content-Type (image/png, application/pdf, etc.) is rejected with a

@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import type { AiGenerateRequest } from "../dto/ai-generate-request.dto.js";
 import { getEnabledModels } from "../registry/model-registry.js";
+import { requiresLocalProvider } from "../ai-privacy.policy.js";
 
 export type AiModelRoute = {
   primaryModelSlug: string;
@@ -15,11 +16,6 @@ export class AiModelRouterService {
     const enabled = new Set(getEnabledModels().map((m) => m.slug));
     const has = (slug: string) => enabled.has(slug);
 
-    // Forced model
-    if (request.forceModelSlug) {
-      return { primaryModelSlug: request.forceModelSlug, reason: "Forced model." };
-    }
-
     // Privacy: local-only, sensitive and restricted must never resolve to a
     // cloud provider — no fallbackModelSlug on purpose, so a failure here
     // fails closed (AiModelGatewayService.generate() returns success:false
@@ -27,15 +23,15 @@ export class AiModelRouterService {
     // this was previously enforced only for "local_only", leaving
     // "sensitive"/"restricted" requests to fall through to the taskType
     // routing below with zero privacy enforcement.
-    if (
-      request.privacyLevel === "local_only" ||
-      request.privacyLevel === "sensitive" ||
-      request.privacyLevel === "restricted"
-    ) {
+    if (requiresLocalProvider(request)) {
       return {
         primaryModelSlug: "ollama-local",
         reason: `Privacy level "${request.privacyLevel}" requires a private/local provider.`,
       };
+    }
+
+    if (request.forceModelSlug) {
+      return { primaryModelSlug: request.forceModelSlug, reason: "Forced model." };
     }
 
     const { taskType } = request;

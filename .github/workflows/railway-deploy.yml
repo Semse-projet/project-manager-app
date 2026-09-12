@@ -29,12 +29,16 @@ permissions: {}
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     # workflow_run: exigir CI success sobre main. workflow_dispatch: exigir
     # que se lance desde main (github.ref del dispatch).
     if: >-
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_branch == 'main') ||
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository) ||
       (github.event_name == 'workflow_dispatch' &&
        github.ref == 'refs/heads/main')
     outputs:
@@ -57,7 +61,19 @@ jobs:
           fi
           [ -n "$deploy_sha" ] || { echo "No se pudo resolver el SHA a desplegar"; exit 1; }
           echo "deploy_sha=$deploy_sha" >> "$GITHUB_OUTPUT"
-          echo "SHA verificado a desplegar: $deploy_sha"
+          echo "SHA candidato a desplegar: $deploy_sha"
+
+      - name: Require successful CI for this commit on both entrypoints
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_SHA: ${{ steps.resolve-sha.outputs.deploy_sha }}
+        run: |
+          set -euo pipefail
+          current_main=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq '.sha')
+          [ "$current_main" = "$DEPLOY_SHA" ] || { echo "Candidate is no longer main; refusing an obsolete deployment"; exit 1; }
+          verified=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$DEPLOY_SHA&per_page=100" \
+            | jq --arg sha "$DEPLOY_SHA" '.workflow_runs | any(.head_sha == $sha and .head_branch == "main" and .event == "push" and .status == "completed" and .conclusion == "success")')
+          [ "$verified" = "true" ] || { echo "This commit has no successful main CI run"; exit 1; }
 
       - name: Deploy exact commit to Railway (fresh build)
         env:

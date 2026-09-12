@@ -17,10 +17,10 @@ async function fetchLabor<T>(path: string, init?: RequestInit): Promise<T> {
   return json.data;
 }
 
-async function mutateLabor<T>(path: string, body?: unknown, method = "POST"): Promise<T> {
+async function mutateLabor<T>(path: string, body?: unknown, method = "POST", expectedActor?: string): Promise<T> {
   return fetchLabor<T>(path, {
     method,
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...(expectedActor ? { "x-semse-expected-actor": expectedActor } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 }
@@ -148,24 +148,24 @@ export async function startLaborTimer(input: {
   checkIn?: { latitude: number; longitude: number; method?: "proximity_confirmed" | "proximity_auto" };
   /** Idempotency key (Time Tracker local queue event id) — lets a retried sync resolve to the same entry instead of creating a duplicate. */
   clientEventId?: string;
-}): Promise<TimeEntryView> {
-  return mutateLabor<TimeEntryView>("/api/semse/labor/timer/start", input);
+}, expectedActor?: string): Promise<TimeEntryView> {
+  return mutateLabor<TimeEntryView>("/api/semse/labor/timer/start", input, "POST", expectedActor);
 }
 
-export async function pauseLaborTimer(id: string): Promise<TimeEntryView> {
-  return mutateLabor<TimeEntryView>(`/api/semse/labor/timer/${encodeURIComponent(id)}/pause`);
+export async function pauseLaborTimer(id: string, expectedActor?: string): Promise<TimeEntryView> {
+  return mutateLabor<TimeEntryView>(`/api/semse/labor/timer/${encodeURIComponent(id)}/pause`, undefined, "POST", expectedActor);
 }
 
-export async function resumeLaborTimer(id: string): Promise<TimeEntryView> {
-  return mutateLabor<TimeEntryView>(`/api/semse/labor/timer/${encodeURIComponent(id)}/resume`);
+export async function resumeLaborTimer(id: string, expectedActor?: string): Promise<TimeEntryView> {
+  return mutateLabor<TimeEntryView>(`/api/semse/labor/timer/${encodeURIComponent(id)}/resume`, undefined, "POST", expectedActor);
 }
 
-export async function stopLaborTimer(id: string, notes?: string): Promise<TimeEntryView> {
-  return mutateLabor<TimeEntryView>(`/api/semse/labor/timer/${encodeURIComponent(id)}/stop`, { notes });
+export async function stopLaborTimer(id: string, notes?: string, expectedActor?: string): Promise<TimeEntryView> {
+  return mutateLabor<TimeEntryView>(`/api/semse/labor/timer/${encodeURIComponent(id)}/stop`, { notes }, "POST", expectedActor);
 }
 
-export async function updateLaborTimerNotes(id: string, notes: string): Promise<TimeEntryView> {
-  return mutateLabor<TimeEntryView>(`/api/semse/labor/timer/${encodeURIComponent(id)}/notes`, { notes }, "PATCH");
+export async function updateLaborTimerNotes(id: string, notes: string, expectedActor?: string): Promise<TimeEntryView> {
+  return mutateLabor<TimeEntryView>(`/api/semse/labor/timer/${encodeURIComponent(id)}/notes`, { notes }, "PATCH", expectedActor);
 }
 
 // ── Manual entries ────────────────────────────────────────────────────────────
@@ -186,8 +186,8 @@ export async function createManualEntry(input: {
   notes?: string;
   /** Idempotency key (Time Tracker local queue event id) — lets a retried sync resolve to the same entry instead of creating a duplicate. */
   clientEventId?: string;
-}): Promise<TimeEntryView> {
-  return mutateLabor<TimeEntryView>("/api/semse/labor/entries/manual", input);
+}, expectedActor?: string): Promise<TimeEntryView> {
+  return mutateLabor<TimeEntryView>("/api/semse/labor/entries/manual", input, "POST", expectedActor);
 }
 
 export async function fetchLaborEntries(params?: {

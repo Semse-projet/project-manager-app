@@ -51,6 +51,17 @@ export class AuthRepository {
     });
   }
 
+  async currentRoles(input: { tenantId: string; orgId: string; userId: string }): Promise<string[]> {
+    const memberships = await this.client.membership.findMany({
+      where: {
+        userId: input.userId, orgId: input.orgId,
+        org: { tenantId: input.tenantId }, user: { status: "active" }
+      },
+      select: { role: { select: { key: true } } }
+    });
+    return [...new Set(memberships.map((membership) => membership.role.key))];
+  }
+
   findSessionByRefreshTokenHash(refreshTokenHash: string) {
     return this.client.authSession.findFirst({
       where: {

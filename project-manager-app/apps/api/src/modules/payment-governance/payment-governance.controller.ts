@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, Query, Req } from "@nestjs/common";
 import type { FastifyRequest } from "fastify";
 import { PaymentGovernanceService } from "./payment-governance.service.js";
 import { ok } from "../../common/api-response.js";
@@ -24,11 +24,13 @@ export class PaymentGovernanceController {
     const ctx = actor(req);
 
     const result = await this.service.releasePayment({
+      ...ctx,
+      requestId: rid,
+      idempotencyKey: typeof body.idempotencyKey === "string" ? body.idempotencyKey : typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined,
       escrowId: String(body.escrowId ?? ""),
       milestoneId: String(body.milestoneId ?? ""),
       amount: Number(body.amount ?? 0),
       reason: String(body.reason ?? ""),
-      releasedBy: ctx.userId,
     });
 
     return ok(rid, result);
@@ -46,7 +48,7 @@ export class PaymentGovernanceController {
     const result = await this.service.blockPayment(
       String(body.escrowId ?? ""),
       String(body.reason ?? ""),
-      ctx.userId,
+      { ...ctx, requestId: rid },
     );
 
     return ok(rid, result);
@@ -59,7 +61,7 @@ export class PaymentGovernanceController {
     @Param("escrowId") escrowId: string,
   ) {
     const rid = resolveRequestId(req.headers ?? {});
-    const result = await this.service.getPaymentHistory(escrowId);
+    const result = await this.service.getPaymentHistory(escrowId, actor(req));
     return ok(rid, result);
   }
 
@@ -68,12 +70,13 @@ export class PaymentGovernanceController {
   async getPaymentScore(
     @Req() req: FastifyRequest,
     @Param("escrowId") escrowId: string,
-    @Param("milestoneId") milestoneId: string,
+    @Query("milestoneId") milestoneId: string | undefined,
   ) {
     const rid = resolveRequestId(req.headers ?? {});
     const score = await this.service.calculatePaymentScore(
       escrowId,
       milestoneId,
+      actor(req),
     );
     return ok(rid, score);
   }
@@ -83,7 +86,7 @@ export class PaymentGovernanceController {
   async getDiagnostics(@Req() req: FastifyRequest) {
     const rid = resolveRequestId(req.headers ?? {});
     const ctx = actor(req);
-    const diagnostics = await this.service.getDiagnostics(ctx.tenantId);
+    const diagnostics = await this.service.getDiagnostics(ctx);
     return ok(rid, diagnostics);
   }
 }

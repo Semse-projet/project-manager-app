@@ -157,6 +157,10 @@ test("getMyCapabilities requests memberships scoped to the actor's own userId an
 function createServiceWithWorkspaceMemory() {
   const stored = new Map<string, { id: string; body?: string }>();
   const workspaceMemory = {
+    async replaceDecision(record: { id: string; body?: string }, expectedBody: string | undefined) {
+      assert.equal(stored.get(record.id)?.body, expectedBody);
+      stored.set(record.id, record);
+    },
     async append(record: { id: string; body?: string }) {
       stored.set(record.id, record);
       return record;
@@ -172,6 +176,13 @@ function createServiceWithWorkspaceMemory() {
   const repository = {
     async findUserById() { return { id: "usr_target", verificationStatus: "unverified" }; },
     async verifyUser(input: Record<string, unknown>) {
+      if (input.review) {
+        const review = input.review as { record: { id: string; body?: string }; expectedBody?: string };
+        await workspaceMemory.replaceDecision(review.record, review.expectedBody);
+      }
+      if (input.attestation) {
+        attestations.push({ id: `att_${attestations.length + 1}`, createdAt: new Date(), ...input.attestation as Record<string, unknown> });
+      }
       return { id: input.targetUserId, verificationStatus: "verified" };
     },
     async createIdentityAttestation(input: Record<string, unknown>) {

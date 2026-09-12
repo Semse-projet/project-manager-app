@@ -1,20 +1,26 @@
+import { LaborEngineService } from "../labor-engine/labor-engine.service.js";
 import { BadRequestException, ConflictException, Injectable } from "@nestjs/common";
 import { AuditService } from "../../infrastructure/audit/audit.service.js";
 import { FieldOpsRepository } from "./field-ops.repository.js";
 import type { JobRecordView, TrackerBootstrapView, TrackerSessionView, TrackerSnapshotView } from "@semse/schemas";
 import {
-  computeTrackerElapsedSeconds,
-  mergeTrackerNotes,
-  toTrackerSessionView,
-  trimTrackerNotes
+  toTrackerSessionView
 } from "./tracker-session.js";
+
+const TRACKER_AUDIT_ACTIONS = {
+  started: "tracker.session.started",
+  paused: "tracker.session.paused",
+  resumed: "tracker.session.resumed",
+  stopped: "tracker.session.stopped",
+  manual_created: "tracker.session.manual_created",
+} as const;
 
 @Injectable()
 export class FieldOpsService {
   private readonly repo: FieldOpsRepository;
   private readonly auditService: AuditService;
 
-  constructor(repo: FieldOpsRepository, auditService: AuditService) {
+  constructor(repo: FieldOpsRepository, auditService: AuditService, private readonly labor: LaborEngineService) {
     this.repo = repo;
     this.auditService = auditService;
   }
@@ -246,36 +252,12 @@ export class FieldOpsService {
       throw new ConflictException("Ya existe una sesión activa o en pausa para este usuario.");
     }
 
-    const now = new Date();
-    const created = await this.repo.createTrackerSession({
-      tenantId: input.tenantId,
-      orgId: input.orgId,
-      jobId: input.jobId,
-      createdBy: input.createdBy,
-      startedAt: now,
-      resumedAt: now,
-      accumulatedSeconds: 0,
-      notes: trimTrackerNotes(input.notes),
-      status: "RUNNING",
+    const created = await this.labor.startTimer({
+      ...input, purpose: "job_linked", clientEventId: `legacy-start:${input.requestId}`,
     });
-
-    await this.auditService.append({
-      tenantId: input.tenantId,
-      orgId: input.orgId,
-      actorUserId: input.createdBy,
-      action: "tracker.session.started",
-      entityType: "TrackerSession",
-      entityId: created.id,
-      requestId: input.requestId,
-      timestamp: now.toISOString(),
-      afterJson: {
-        jobId: input.jobId,
-        status: created.status,
-        notes: created.notes,
-      },
-    });
-
-    return toTrackerSessionView(created);
+    const result = toTrackerSessionView(await this.repo.findTrackerSessionById({ ...input, sessionId: created.id }));
+    await this.recordTrackerCommand("started", input, result);
+    return result;
   }
 
   async pauseTrackerSession(input: {
@@ -286,40 +268,13 @@ export class FieldOpsService {
     sessionId: string;
     notes?: string;
   }): Promise<TrackerSessionView> {
-    const current = await this.repo.findTrackerSessionById({
-      tenantId: input.tenantId,
-      createdBy: input.createdBy,
-      sessionId: input.sessionId,
-    });
-
-    if (current.status !== "RUNNING") {
-      throw new ConflictException("Solo se puede pausar una sesión en ejecución.");
-    }
-
-    const now = new Date();
-    const updated = await this.repo.updateTrackerSession({
-      sessionId: current.id,
-      status: "PAUSED",
-      resumedAt: null,
-      pausedAt: now,
-      accumulatedSeconds: computeTrackerElapsedSeconds(current, now),
-      notes: mergeTrackerNotes(current.notes, input.notes),
-    });
-
-    await this.auditService.append({
-      tenantId: input.tenantId,
-      orgId: input.orgId,
-      actorUserId: input.createdBy,
-      action: "tracker.session.paused",
-      entityType: "TrackerSession",
-      entityId: updated.id,
-      requestId: input.requestId,
-      timestamp: now.toISOString(),
-      beforeJson: { status: current.status, accumulatedSeconds: current.accumulatedSeconds },
-      afterJson: { status: updated.status, accumulatedSeconds: updated.accumulatedSeconds },
-    });
-
-    return toTrackerSessionView(updated);
+    // The legacy repository is a read adapter over TimeEntry; preserve IDs and response shape.
+    await this.repo.findTrackerSessionById(input);
+    await this.labor.pauseTimer(input.sessionId, input.tenantId, input.createdBy);
+    if (input.notes?.trim()) await this.labor.updateTimerNotes(input.sessionId, input.tenantId, input.createdBy, input.notes);
+    const result = toTrackerSessionView(await this.repo.findTrackerSessionById(input));
+    await this.recordTrackerCommand("paused", input, result);
+    return result;
   }
 
   async resumeTrackerSession(input: {
@@ -330,39 +285,13 @@ export class FieldOpsService {
     sessionId: string;
     notes?: string;
   }): Promise<TrackerSessionView> {
-    const current = await this.repo.findTrackerSessionById({
-      tenantId: input.tenantId,
-      createdBy: input.createdBy,
-      sessionId: input.sessionId,
-    });
-
-    if (current.status !== "PAUSED") {
-      throw new ConflictException("Solo se puede reanudar una sesión en pausa.");
-    }
-
-    const now = new Date();
-    const updated = await this.repo.updateTrackerSession({
-      sessionId: current.id,
-      status: "RUNNING",
-      resumedAt: now,
-      pausedAt: null,
-      notes: mergeTrackerNotes(current.notes, input.notes),
-    });
-
-    await this.auditService.append({
-      tenantId: input.tenantId,
-      orgId: input.orgId,
-      actorUserId: input.createdBy,
-      action: "tracker.session.resumed",
-      entityType: "TrackerSession",
-      entityId: updated.id,
-      requestId: input.requestId,
-      timestamp: now.toISOString(),
-      beforeJson: { status: current.status, accumulatedSeconds: current.accumulatedSeconds },
-      afterJson: { status: updated.status, accumulatedSeconds: updated.accumulatedSeconds },
-    });
-
-    return toTrackerSessionView(updated);
+    // The legacy repository is a read adapter over TimeEntry; preserve IDs and response shape.
+    await this.repo.findTrackerSessionById(input);
+    await this.labor.resumeTimer(input.sessionId, input.tenantId, input.createdBy);
+    if (input.notes?.trim()) await this.labor.updateTimerNotes(input.sessionId, input.tenantId, input.createdBy, input.notes);
+    const result = toTrackerSessionView(await this.repo.findTrackerSessionById(input));
+    await this.recordTrackerCommand("resumed", input, result);
+    return result;
   }
 
   async stopTrackerSession(input: {
@@ -373,41 +302,12 @@ export class FieldOpsService {
     sessionId: string;
     notes?: string;
   }): Promise<TrackerSessionView> {
-    const current = await this.repo.findTrackerSessionById({
-      tenantId: input.tenantId,
-      createdBy: input.createdBy,
-      sessionId: input.sessionId,
-    });
-
-    if (current.status === "STOPPED") {
-      return toTrackerSessionView(current);
-    }
-
-    const now = new Date();
-    const updated = await this.repo.updateTrackerSession({
-      sessionId: current.id,
-      status: "STOPPED",
-      resumedAt: null,
-      pausedAt: current.status === "PAUSED" ? current.pausedAt : now,
-      stoppedAt: now,
-      accumulatedSeconds: computeTrackerElapsedSeconds(current, now),
-      notes: mergeTrackerNotes(current.notes, input.notes),
-    });
-
-    await this.auditService.append({
-      tenantId: input.tenantId,
-      orgId: input.orgId,
-      actorUserId: input.createdBy,
-      action: "tracker.session.stopped",
-      entityType: "TrackerSession",
-      entityId: updated.id,
-      requestId: input.requestId,
-      timestamp: now.toISOString(),
-      beforeJson: { status: current.status, accumulatedSeconds: current.accumulatedSeconds },
-      afterJson: { status: updated.status, accumulatedSeconds: updated.accumulatedSeconds },
-    });
-
-    return toTrackerSessionView(updated);
+    // The legacy repository is a read adapter over TimeEntry; preserve IDs and response shape.
+    await this.repo.findTrackerSessionById(input);
+    await this.labor.stopTimer(input.sessionId, input.tenantId, input.createdBy, input.notes);
+    const result = toTrackerSessionView(await this.repo.findTrackerSessionById(input));
+    await this.recordTrackerCommand("stopped", input, result);
+    return result;
   }
 
   async updateTrackerSessionNotes(input: {
@@ -416,17 +316,10 @@ export class FieldOpsService {
     sessionId: string;
     notes?: string;
   }): Promise<TrackerSessionView> {
-    const current = await this.repo.findTrackerSessionById({
-      tenantId: input.tenantId,
-      createdBy: input.createdBy,
-      sessionId: input.sessionId,
-    });
-    const updated = await this.repo.updateTrackerSession({
-      sessionId: current.id,
-      notes: trimTrackerNotes(input.notes) ?? null,
-    });
-
-    return toTrackerSessionView(updated);
+    // The legacy repository is a read adapter over TimeEntry; preserve IDs and response shape.
+    await this.repo.findTrackerSessionById(input);
+    await this.labor.updateTimerNotes(input.sessionId, input.tenantId, input.createdBy, input.notes ?? "");
+    return toTrackerSessionView(await this.repo.findTrackerSessionById(input));
   }
 
   async createManualTrackerSession(input: {
@@ -451,38 +344,21 @@ export class FieldOpsService {
       throw new BadRequestException("La entrada manual debe tener un rango de tiempo válido.");
     }
 
-    const created = await this.repo.createTrackerSession({
-      tenantId: input.tenantId,
-      orgId: input.orgId,
-      jobId: input.jobId,
-      createdBy: input.createdBy,
-      startedAt,
-      resumedAt: null,
-      pausedAt: stoppedAt,
-      stoppedAt,
-      accumulatedSeconds: Math.floor((stoppedAt.getTime() - startedAt.getTime()) / 1000),
-      notes: trimTrackerNotes(input.notes),
-      status: "STOPPED",
+    const created = await this.labor.createManualEntry({
+      ...input, purpose: "job_linked", timeZone: "UTC", clientEventId: `legacy-manual:${input.requestId}`,
     });
+    const result = toTrackerSessionView(await this.repo.findTrackerSessionById({ ...input, sessionId: created.id }));
+    await this.recordTrackerCommand("manual_created", input, result);
+    return result;
+  }
 
+  private async recordTrackerCommand(action: keyof typeof TRACKER_AUDIT_ACTIONS, input: { tenantId: string; orgId: string; createdBy: string; requestId: string }, result: TrackerSessionView): Promise<void> {
     await this.auditService.append({
-      tenantId: input.tenantId,
-      orgId: input.orgId,
-      actorUserId: input.createdBy,
-      action: "tracker.session.manual_created",
-      entityType: "TrackerSession",
-      entityId: created.id,
-      requestId: input.requestId,
-      timestamp: new Date().toISOString(),
-      afterJson: {
-        jobId: created.jobId,
-        accumulatedSeconds: created.accumulatedSeconds,
-        startedAt: created.startedAt.toISOString(),
-        stoppedAt: created.stoppedAt?.toISOString() ?? null,
-      },
+      tenantId: input.tenantId, orgId: input.orgId, actorUserId: input.createdBy,
+      action: TRACKER_AUDIT_ACTIONS[action], entityType: "TimeEntry", entityId: result.id,
+      requestId: input.requestId, timestamp: new Date().toISOString(),
+      afterJson: { status: result.status, accumulatedSeconds: result.accumulatedSeconds, jobId: result.jobId },
     });
-
-    return toTrackerSessionView(created);
   }
 
   // ── Knowledge Facts ──────────────────────────────────────────────────────

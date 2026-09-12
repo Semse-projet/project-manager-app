@@ -19,6 +19,7 @@ export const depositEscrowSchema = z.object({
 });
 
 export const releaseEscrowSchema = z.object({
+  idempotencyKey: z.string().trim().min(1).max(200).optional(),
   amount: z.number().positive().optional(),
   provider: paymentProviderSchema.optional(),
   methodType: paymentMethodTypeSchema.optional()

@@ -113,7 +113,7 @@ export class StripePaymentProvider implements PaymentProviderPort {
           semse_platform_fee_usd: (platformFeeCents / 100).toFixed(2),
         },
         description: `SEMSE milestone payout — project ${input.projectId}`,
-      });
+      }, { idempotencyKey: input.externalRef });
       providerRef = transfer.id;
       status = "paid";
       this.logger.log(

@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable } from "@nestjs/common";
-import { LaborEngineRepository } from "./labor-engine.repository.js";
+import { assertSameTimeEntryIntent, LaborEngineRepository } from "./labor-engine.repository.js";
 import { geocodeAddressSafe } from "../../integrations/google-maps.js";
 import { distanceMeters, isValidCoordinate } from "../../integrations/geo-distance.js";
 import { AdminService } from "../admin/admin.service.js";
@@ -165,7 +165,11 @@ export class LaborEngineService {
     // of re-checking "already has an active timer" against a session that IS this one.
     if (params.clientEventId) {
       const existing = await this.repo.findTimeEntryByClientEventId(params.tenantId, params.createdBy, params.clientEventId);
-      if (existing) return existing;
+      if (existing) {
+        assertSameTimeEntryIntent(existing, { ...params, mode: "realtime" });
+        await this.assertOwnership(params);
+        return existing;
+      }
     }
     const active = await this.repo.getActiveTimeEntry(params.tenantId, params.createdBy);
     if (active) throw new BadRequestException("Already has an active timer. Stop or pause it first.");
@@ -276,6 +280,10 @@ export class LaborEngineService {
     return this.repo.updateTimeEntryNotes(id, tenantId, createdBy, notes);
   }
 
+  async getEntryForWorker(id: string, tenantId: string, createdBy: string) {
+    return this.repo.getEntryForWorker(id, tenantId, createdBy);
+  }
+
   async getActiveTimer(tenantId: string, createdBy: string) {
     return this.repo.getActiveTimeEntry(tenantId, createdBy);
   }
@@ -289,6 +297,7 @@ export class LaborEngineService {
     purpose: string;
     jobId?: string;
     freeProjectId?: string;
+    timeZone?: "UTC";
     date: string;
     startTime: string;
     endTime: string;
@@ -302,8 +311,9 @@ export class LaborEngineService {
     contextEntityId?: string;
     clientEventId?: string;
   }) {
-    const startedAt = new Date(`${params.date}T${params.startTime}:00`);
-    let endedAt = new Date(`${params.date}T${params.endTime}:00`);
+    const zone = params.timeZone === "UTC" ? "Z" : "";
+    const startedAt = new Date(`${params.date}T${params.startTime}:00${zone}`);
+    let endedAt = new Date(`${params.date}T${params.endTime}:00${zone}`);
     if (isNaN(startedAt.getTime()) || isNaN(endedAt.getTime())) {
       throw new BadRequestException("Invalid date/time format");
     }

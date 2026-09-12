@@ -70,6 +70,21 @@ function makeAuditRepo() {
 
 // ── listFarms ─────────────────────────────────────────────────────────────────
 
+test("agro-farm: individual unit read requires the farm owner", async () => {
+  const service = new AgroFarmService(makeFarmRepo(), makeAuditRepo());
+  assert.equal((await service.getUnit("unit_1", "usr_1")).id, "unit_1");
+  await assert.rejects(() => service.getUnit("unit_1", "usr_other"), NotFoundException);
+  await assert.rejects(() => service.getUnit("unit_1", undefined as never), NotFoundException);
+  await assert.rejects(() => service.getUnit("missing", "usr_1"), NotFoundException);
+});
+
+test("agro-farm: foreign unit cannot be updated and produces no audit event", async () => {
+  const audit = makeAuditRepo();
+  const service = new AgroFarmService(makeFarmRepo(), audit);
+  await assert.rejects(() => service.updateUnit("unit_1", "usr_other", { name: "changed" }), NotFoundException);
+  assert.equal(audit._events.length, 0);
+});
+
 test("agro-farm: listFarms returns farms for owner", async () => {
   const service = new AgroFarmService(makeFarmRepo(), makeAuditRepo());
 

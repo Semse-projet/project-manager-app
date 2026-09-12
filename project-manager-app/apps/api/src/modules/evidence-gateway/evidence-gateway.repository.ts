@@ -27,22 +27,6 @@ export class EvidenceGatewayRepository {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  async createEvidence(input: EvidenceValidationInput) {
-    return this.prisma.evidence.create({
-      data: {
-        tenantId: input.tenantId,
-        projectId: input.projectId,
-        milestoneId: input.milestoneId,
-        uploadedById: input.uploadedById,
-        kind: input.kind as any,
-        bucketKey: input.bucketKey,
-        metadataJson: input.metadataJson as any,
-        validationStatus: "pending",
-        capturedAt: new Date(),
-      },
-    });
-  }
-
   async updateEvidenceValidation(
     evidenceId: string,
     result: Partial<EvidenceValidationResult>,
@@ -104,7 +88,7 @@ export class EvidenceGatewayRepository {
       // check it explicitly or a milestone with an unresolved manual-review
       // photo would silently read as complete/ready for payment.
       isComplete: failed === 0 && pending === 0 && manualReview === 0,
-      isReady: passed >= Math.ceil(total * 0.8) && failed === 0 && manualReview === 0,
+      isReady: total > 0 && pending === 0 && passed >= Math.ceil(total * 0.8) && failed === 0 && manualReview === 0,
     };
   }
 

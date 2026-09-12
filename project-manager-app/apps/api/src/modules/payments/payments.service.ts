@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Optional } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { createHash } from "node:crypto";
 import { AuditService } from "../../infrastructure/audit/audit.service.js";
 import { WorkspaceMemoryRepository } from "../knowledge/workspace-memory.repository.js";
 import {
@@ -15,6 +16,7 @@ import { SseEventBusService } from "../../infrastructure/sse/sse-event-bus.servi
 import { StripeConnectService } from "./stripe-connect.service.js";
 import { ProjectLifecycleProjectionEventProducer } from "../domain-events/project-lifecycle-projection-event-producer.service.js";
 import { OriginatorService } from "../originator/originator.service.js";
+import { PaymentGovernanceService } from "./payment-governance.service.js";
 
 /**
  * Maps a provider webhook event to the PaymentTxn status it confirms.
@@ -32,6 +34,7 @@ function mapProviderEventToStatus(
   switch (eventType) {
     case "payment_intent.succeeded":
     case "charge.succeeded":
+    case "transfer.created":
       return "SUCCEEDED";
     case "payment_intent.payment_failed":
     case "payment_intent.canceled":
@@ -66,6 +69,7 @@ export class PaymentsService {
     @Optional()
     private readonly lifecycleProjectionEvents?: ProjectLifecycleProjectionEventProducer,
     @Optional() private readonly originator?: OriginatorService,
+    @Optional() private readonly governance?: PaymentGovernanceService,
   ) {}
 
   async paymentReadinessByJob(input: {
@@ -632,6 +636,7 @@ export class PaymentsService {
     provider?: PaymentProviderKey;
     methodType?: PaymentMethodType;
     requestId: string;
+    idempotencyKey?: string;
   }) {
     const milestone = await this.paymentsRepository.ensureMilestone(input);
     const project = await this.paymentsRepository.ensureProject({
@@ -641,6 +646,20 @@ export class PaymentsService {
       roles: input.roles,
       projectId: milestone.projectId
     });
+    const amount = input.amount ?? Number(milestone.amount);
+    if (!Number.isFinite(amount) || amount <= 0 || Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001) {
+      throw new BadRequestException("release amount must be positive and have at most two decimal places");
+    }
+    const key = input.idempotencyKey ?? input.requestId;
+    if (!key || key.length > 200) throw new BadRequestException("invalid release idempotency key");
+    const transactionId = `release_${createHash("sha256").update(JSON.stringify([input.tenantId, input.userId, key])).digest("hex")}`;
+    const previous = await this.paymentsRepository.findReleaseById(transactionId);
+    if (previous) {
+      if (previous.milestoneId !== milestone.id || previous.amount !== amount) {
+        throw new ConflictException("idempotency key was already used for a different release");
+      }
+      return { transaction: previous, payoutIntent: null, replayed: true };
+    }
     const contract = await this.contractsRepository.findCurrentByJob({
       tenantId: input.tenantId,
       orgId: input.orgId,
@@ -659,9 +678,10 @@ export class PaymentsService {
       throw new ConflictException(`milestone '${milestone.id}' must be approved before release`);
     }
 
-    const amount = input.amount ?? Number(milestone.amount);
-    if (amount <= 0) {
-      throw new BadRequestException("release amount must be greater than zero");
+    if (!this.governance) throw new ServiceUnavailableException("Payment governance is unavailable");
+    const governance = await this.governance.evaluate(milestone.id, input.tenantId);
+    if (!governance.canRelease) {
+      throw new ConflictException({ message: "escrow release is blocked", blockers: governance.blockers });
     }
 
     const hasOpenDispute = await this.paymentsRepository.hasOpenDisputeForProject(milestone.projectId);
@@ -674,6 +694,7 @@ export class PaymentsService {
     if (!escrow) {
       throw new BadRequestException(`Escrow for project '${milestone.projectId}' not found`);
     }
+    if (escrow.status !== "ACTIVE") throw new ConflictException("escrow is not active");
 
     const [depositedSoFar, releasedSoFar, refundedSoFar] = await Promise.all([
       this.paymentsRepository.getDepositedAmount(escrow.id),
@@ -695,6 +716,7 @@ export class PaymentsService {
     const methodType = input.methodType ?? "payout_bank";
     const paymentProvider = this.paymentProviderRegistry.resolve(provider);
     const recipient = await this.paymentsRepository.findAcceptedProfessionalByProject(milestone.projectId);
+    if (!recipient) throw new ConflictException("release requires an accepted professional");
     const payoutMethod = recipient
       ? await this.getWorkerPayoutMethod({
           tenantId: input.tenantId,
@@ -709,8 +731,9 @@ export class PaymentsService {
     // concurrent releases could both trigger a real Stripe transfer and only
     // one would end up with a matching DB row — see 0.14 in
     // docs/AUDIT_REMEDIATION_PLAN.md for the full incident shape.
-    const reservationRef = `pending_release_${milestone.id}_${Date.now()}`;
+    const reservationRef = `pending_${transactionId}`;
     const reservation = await this.paymentsRepository.releaseFunds({
+      transactionId,
       escrowId: escrow.id,
       milestoneId: milestone.id,
       amount,
@@ -741,7 +764,7 @@ export class PaymentsService {
           amount,
           currency: escrow.currency
         },
-        externalRef: reservationRef,
+        externalRef: reservation.id,
         metadata: {
           recipientEmail: recipient?.email,
           payoutMethodType: payoutMethod?.type,
@@ -752,13 +775,13 @@ export class PaymentsService {
           last4: payoutMethod?.last4
         }
       });
-    } catch (err) {
-      await this.paymentsRepository.finalizeRelease({
-        transactionId: reservation.id,
-        milestoneId: milestone.id,
-        status: "FAILED"
+    } catch {
+      // A timeout does not establish that the provider failed to move money.
+      // Keep the durable hold; retries with this key only return its state.
+      throw new ServiceUnavailableException({
+        message: "Payment outcome requires reconciliation; funds remain reserved",
+        transactionId: reservation.id
       });
-      throw err;
     }
 
     // "paid"/synchronous providers finalize now; anything still in flight
@@ -787,21 +810,23 @@ export class PaymentsService {
         milestoneId: milestone.id,
         projectId: milestone.projectId,
         contractId: contract.id,
-        amount
+        amount,
+        status: transaction.status
       }
     });
 
-    void this.workspaceMemory.append(buildPaymentWorkspaceMemoryRecord({
-      tenantId: input.tenantId,
-      orgId: input.orgId,
-      userId: input.userId,
-      projectId: milestone.projectId,
-      milestoneId: milestone.id,
-      escrowId: escrow.id,
-      transactionId: transaction.id,
-      amount,
-      currency: escrow.currency,
-      action: "released",
+    if (transaction.status === "succeeded") {
+      await this.workspaceMemory.append(buildPaymentWorkspaceMemoryRecord({
+        tenantId: input.tenantId,
+        orgId: input.orgId,
+        userId: input.userId,
+        projectId: milestone.projectId,
+        milestoneId: milestone.id,
+        escrowId: escrow.id,
+        transactionId: transaction.id,
+        amount,
+        currency: escrow.currency,
+        action: "released",
     }));
 
     this.sse?.emit(`project:${milestone.projectId}`, "payment.released", {
@@ -811,6 +836,7 @@ export class PaymentsService {
       currency: escrow.currency,
       transactionId: transaction.id,
     });
+    }
     await this.lifecycleProjectionEvents?.emit({
       tenantId: input.tenantId,
       orgId: input.orgId,
@@ -996,7 +1022,7 @@ export class PaymentsService {
     event?: string;
     providerRef?: string;
     type?: string;
-    data?: { object?: { id?: string; status?: string } };
+    data?: { object?: { id?: string; status?: string; metadata?: Record<string, string> } };
     requestId: string;
   }) {
     const eventType = input.type ?? input.event ?? "unknown";
@@ -1019,7 +1045,16 @@ export class PaymentsService {
       return { accepted: true, event: eventType, providerRef, requestId: input.requestId, reconciled: false };
     }
 
-    const result = await this.paymentsRepository.reconcileTransactionStatus({ providerRef, status: targetStatus });
+    const metadata = input.data?.object?.metadata;
+    const release = eventType === "transfer.created" && metadata?.semse_external_ref &&
+      metadata.semse_tenant_id && metadata.semse_project_id && metadata.semse_milestone_id
+      ? { id: metadata.semse_external_ref, tenantId: metadata.semse_tenant_id,
+          projectId: metadata.semse_project_id, milestoneId: metadata.semse_milestone_id }
+      : undefined;
+    const result = await this.paymentsRepository.reconcileTransactionStatus({
+      providerRef, status: targetStatus, release,
+      expectedType: eventType.startsWith("transfer.") ? "RELEASE" : eventType.includes("refund") ? "REFUND" : "DEPOSIT"
+    });
     if (result.reconciled && result.transaction) {
       await this.lifecycleProjectionEvents?.emit({
         tenantId: result.transaction.tenantId,
@@ -1043,7 +1078,11 @@ export class PaymentsService {
   }
 
   private resolveProvider(provider?: PaymentProviderKey): PaymentProviderKey {
-    return provider ?? this.resolveConfiguredDefaultProvider();
+    const resolved = provider ?? this.resolveConfiguredDefaultProvider();
+    if (resolved === "mock" && (process.env.NODE_ENV === "production" || process.env.RAILWAY_ENVIRONMENT_NAME)) {
+      throw new ServiceUnavailableException("Mock payments are disabled in deployed environments");
+    }
+    return resolved;
   }
 
   private resolveConfiguredDefaultProvider(): PaymentProviderKey {

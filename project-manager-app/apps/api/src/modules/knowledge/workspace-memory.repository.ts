@@ -1,4 +1,5 @@
-import { Injectable } from "@nestjs/common";
+import { ConflictException, Injectable } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
 import type { WorkspaceMemoryQuery, WorkspaceMemoryRecord } from "@semse/knowledge";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 
@@ -240,5 +241,17 @@ export class WorkspaceMemoryRepository {
     });
 
     return record;
+  }
+
+  /** Compare-and-set a reviewed decision; accepts the caller's transaction for atomic domain changes. */
+  async replaceDecision(record: WorkspaceMemoryRecord, expectedBody: string | undefined, tx?: Prisma.TransactionClient) {
+    const result = await (tx ?? this.prisma).workspaceMemoryEntry.updateMany({
+      where: { id: record.id, tenantId: record.tenantId, body: expectedBody ?? null },
+      data: {
+        body: record.body, title: record.title, summary: record.summary,
+        tags: record.tags, createdBy: record.createdBy, orgId: record.orgId
+      }
+    });
+    if (result.count !== 1) throw new ConflictException("Verification request changed; reload before reviewing");
   }
 }

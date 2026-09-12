@@ -45,6 +45,7 @@ type ScopeInput = ActorInput & {
 };
 
 type CreateEvidenceInput = ScopeInput & {
+  metadataJson?: Record<string, unknown>;
   key: string;
   kind: "PHOTO" | "VIDEO" | "DOCUMENT";
   filename?: string;
@@ -144,6 +145,7 @@ export class EvidenceRepository {
             kind: input.kind,
             bucketKey,
             metadataJson: {
+              ...(input.metadataJson ?? {}),
               jobId: scope.jobId,
               ...(input.filename ? { filename: input.filename } : {}),
               ...(input.category ? { category: input.category } : {}),
@@ -309,6 +311,22 @@ export class EvidenceRepository {
       metadata: { jobId: scope.jobId, ...(filename ? { filename } : {}) },
       createdAt: evidence.createdAt.toISOString(),
     };
+  }
+
+  async assertProjectReadable(input: ActorInput & { projectId: string; milestoneId?: string }): Promise<void> {
+    const project = await findProjectLinkByProjectIdOrThrow(this.prisma, input);
+    assertEvidenceReadable(this.toActor(input), this.toOwnership(project));
+    if (input.milestoneId) {
+      const milestone = await this.prisma.milestone.findFirst({
+        where: { id: input.milestoneId, projectId: project.id, deletedAt: null }
+      });
+      if (!milestone) throw new NotFoundException("Milestone not found in evidence project");
+    }
+  }
+
+  async assertProjectWritable(input: ScopeInput & { projectId: string }): Promise<void> {
+    const scope = await this.resolveScope(input);
+    assertEvidenceWritable(this.toActor(input), scope.ownership);
   }
 
   async listByProject(
@@ -490,6 +508,9 @@ export class EvidenceRepository {
         );
       }
 
+      if ((input.projectId && input.projectId !== milestone.projectId) || (input.jobId && input.jobId !== milestone.project.jobId)) {
+        throw new BadRequestException("Milestone does not belong to the requested evidence scope");
+      }
       return {
         projectId: milestone.projectId,
         jobId: milestone.project.jobId,

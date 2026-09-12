@@ -1,6 +1,8 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { ActorContextService } from "../../infrastructure/persistence/actor-context.service.js";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
+import type { WorkspaceMemoryRecord } from "@semse/knowledge";
+import { WorkspaceMemoryRepository } from "../knowledge/workspace-memory.repository.js";
 
 type StoredUser = {
   id: string;
@@ -116,7 +118,8 @@ export type UserMembershipRecord = {
 export class UsersRepository {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly actorContextService: ActorContextService
+    private readonly actorContextService: ActorContextService,
+    private readonly workspaceMemory: WorkspaceMemoryRepository
   ) {}
 
   async findUsersByTenant(input: {
@@ -216,6 +219,8 @@ export class UsersRepository {
     orgId: string;
     userId: string;
     targetUserId: string;
+    attestation?: Omit<IdentityAttestationRecord, "id" | "createdAt">;
+    review?: { record: WorkspaceMemoryRecord; expectedBody?: string };
   }): Promise<UserRecord> {
     await this.actorContextService.ensureActorContext(input);
 
@@ -226,35 +231,16 @@ export class UsersRepository {
       targetUserId: input.targetUserId
     });
 
-    const user = (await this.prisma.user.update({
-      where: { id: input.targetUserId },
-      data: {
-        verificationStatus: "verified"
+    return this.prisma.$transaction(async (tx) => {
+      if (input.review) await this.workspaceMemory.replaceDecision(input.review.record, input.review.expectedBody, tx);
+      if (input.attestation) {
+        await tx.identityAttestation.create({ data: input.attestation });
       }
-    })) as StoredUser;
-
-    return this.toUserRecord(user);
-  }
-
-  async createIdentityAttestation(input: {
-    tenantId: string;
-    userId: string;
-    verifiedByUserId: string;
-    verificationType: string;
-    keyId: string;
-    message: string;
-    signature: string;
-  }): Promise<IdentityAttestationRecord> {
-    return this.prisma.identityAttestation.create({
-      data: {
-        tenantId: input.tenantId,
-        userId: input.userId,
-        verifiedByUserId: input.verifiedByUserId,
-        verificationType: input.verificationType,
-        keyId: input.keyId,
-        message: input.message,
-        signature: input.signature
-      }
+      const user = await tx.user.update({
+        where: { id: input.targetUserId },
+        data: { verificationStatus: "verified" }
+      });
+      return this.toUserRecord(user);
     });
   }
 

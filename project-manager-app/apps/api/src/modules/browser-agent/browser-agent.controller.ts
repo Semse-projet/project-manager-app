@@ -40,7 +40,8 @@ export class BrowserAgentController {
     const ctx = resolveRequestContext(req as any);
 
     const result = await this.service.getInspectionResult(runId, {
-      tenantId: ctx.tenantId,
+      ...ctx,
+      requestId: rid,
       orgId: ctx.orgId,
       userId: ctx.userId,
     });

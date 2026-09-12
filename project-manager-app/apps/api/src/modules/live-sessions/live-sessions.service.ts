@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -32,6 +33,7 @@ import {
   LIVE_SESSIONS_RESOURCE_ACCESS,
   type LiveSessionResourceAccess,
 } from "./live-sessions.resource-access.js";
+import { assertLiveSessionsEnabled, liveSessionsEnabledFor } from "./live-sessions.activation.js";
 
 export type LiveSessionActor = {
   userId: string;
@@ -78,6 +80,7 @@ export class LiveSessionsService {
 
   /** Sesión visible sólo para participantes activos del mismo tenant; si no, 404. */
   private async loadForParticipant(actor: LiveSessionActor, sessionId: string): Promise<LiveSessionRow> {
+    assertLiveSessionsEnabled(actor.tenantId);
     const row = await this.repo.findById(actor.tenantId, sessionId);
     if (row) {
       const p = await this.repo.findParticipant(sessionId, actor.userId);
@@ -138,6 +141,7 @@ export class LiveSessionsService {
     requestId: string,
     body: unknown,
   ): Promise<LiveSessionRecordView> {
+    assertLiveSessionsEnabled(actor.tenantId);
     const parsed = liveSessionCreateSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const input = parsed.data;
@@ -346,6 +350,7 @@ export class LiveSessionsService {
     toStatus: LiveSessionStatus,
     correlationId: string,
   ): Promise<void> {
+    assertLiveSessionsEnabled(tenantId);
     const current = await this.repo.findById(tenantId, sessionId);
     if (!current) return;
     if (!canTransitionLiveSession(current.status, toStatus)) {
@@ -426,10 +431,18 @@ export class LiveSessionsService {
   }
 
   /** Barrido de sesiones vencidas -> terminal (spec §13.4). Devuelve cuántas cerró. */
-  async sweepExpired(now = new Date(), limit = 100): Promise<number> {
-    const expired = await this.repo.listExpired(now, limit);
+  async sweepForActor(actor: LiveSessionActor, limit: number): Promise<number> {
+    if (!actor.roles.includes("OPS_ADMIN")) throw new ForbiddenException("Live session sweep requires OPS_ADMIN");
+    assertLiveSessionsEnabled(actor.tenantId);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new BadRequestException("maxItems must be between 1 and 100");
+    return this.sweepExpired(new Date(), limit, actor.tenantId);
+  }
+
+  async sweepExpired(now = new Date(), limit = 100, tenantId?: string): Promise<number> {
+    const expired = await this.repo.listExpired(now, limit, tenantId);
     let closed = 0;
     for (const row of expired) {
+      if (!liveSessionsEnabledFor(row.tenantId)) continue;
       const to: LiveSessionStatus =
         row.status === "CONNECTING" || row.status === "ENDING" ? "FAILED" : "CANCELLED";
       if (!canTransitionLiveSession(row.status, to)) continue;

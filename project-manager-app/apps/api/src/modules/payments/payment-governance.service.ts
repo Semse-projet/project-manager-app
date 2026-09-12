@@ -87,7 +87,7 @@ export class PaymentGovernanceService {
       where: {
         tenantId,
         milestoneId,
-        status: { in: ["predicted", "submitted"] },
+        status: { in: ["predicted", "submitted", "changes_requested"] },
       },
     });
 

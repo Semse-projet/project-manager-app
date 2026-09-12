@@ -217,7 +217,8 @@ export class PaymentsController {
       amount: parsed.data.amount,
       provider: parsed.data.provider,
       methodType: parsed.data.methodType,
-      requestId
+      requestId,
+      idempotencyKey: parsed.data.idempotencyKey ?? (typeof req.headers?.["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined)
     });
 
     return ok(requestId, {

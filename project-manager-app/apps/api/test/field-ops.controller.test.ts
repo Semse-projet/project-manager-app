@@ -117,7 +117,12 @@ function createService(input?: {
     upsertComplianceDoc: async () => null,
   };
   const audit = { append: async () => undefined };
-  const service = new FieldOpsService(repo as never, audit as never);
+  const labor = {
+    pauseTimer: async () => { throw new ConflictException("Completed time entries cannot be paused"); },
+    resumeTimer: async () => { throw new ConflictException("Completed time entries cannot be resumed"); },
+    stopTimer: async () => currentSession,
+  };
+  const service = new FieldOpsService(repo as never, audit as never, labor as never);
   return { service, repo, getCreatedSession: () => createdSession };
 }
 
@@ -184,17 +189,13 @@ test("field-ops tracker start rejects when a different active session already ex
 });
 
 test("field-ops tracker transition methods reject invalid state changes", async () => {
-  const pausedSession = makeSession("PAUSED");
-  const runningSession = makeSession("RUNNING");
   const stoppedSession = makeSession("STOPPED");
 
-  const pausedService = createService({ currentSession: pausedSession }).service;
-  const runningService = createService({ currentSession: runningSession }).service;
   const stoppedService = createService({ currentSession: stoppedSession }).service;
 
   await assert.rejects(
     () =>
-      pausedService.pauseTrackerSession({
+      stoppedService.pauseTrackerSession({
         tenantId: "tenant_1",
         orgId: "org_1",
         createdBy: "usr_1",
@@ -206,7 +207,7 @@ test("field-ops tracker transition methods reject invalid state changes", async 
 
   await assert.rejects(
     () =>
-      runningService.resumeTrackerSession({
+      stoppedService.resumeTrackerSession({
         tenantId: "tenant_1",
         orgId: "org_1",
         createdBy: "usr_1",

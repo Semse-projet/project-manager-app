@@ -17,6 +17,7 @@ export class EvidenceService {
   ) {}
 
   async register(input: {
+    metadataJson?: Record<string, unknown>;
     tenantId: string;
     orgId: string;
     userId: string;

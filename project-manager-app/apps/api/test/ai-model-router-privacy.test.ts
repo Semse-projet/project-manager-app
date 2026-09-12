@@ -57,10 +57,11 @@ test("privacyLevel=standard_external / internal / unset still route normally (no
   }
 });
 
-test("forceModelSlug still wins over privacy level (explicit operator override, unchanged behavior)", () => {
+test("forceModelSlug cannot override a sensitive request's local-only policy", () => {
   const router = new AiModelRouterService();
   const route = router.selectRoute(
     makeRequest({ privacyLevel: "sensitive", forceModelSlug: "claude-sonnet" }),
   );
-  assert.equal(route.primaryModelSlug, "claude-sonnet");
+  assert.equal(route.primaryModelSlug, "ollama-local");
+  assert.equal(route.fallbackModelSlug, undefined);
 });

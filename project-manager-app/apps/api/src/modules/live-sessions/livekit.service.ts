@@ -35,7 +35,10 @@ export class LiveKitService {
       throw new ServiceUnavailableException("LiveKit is not configured (LIVEKIT_URL/API_KEY/API_SECRET)");
     }
     const now = Math.floor(Date.now() / 1000);
-    const ttl = Math.max(60, Math.min(params.ttlSeconds, 6 * 60 * 60));
+    if (!Number.isFinite(params.ttlSeconds) || params.ttlSeconds < 1) {
+      throw new ServiceUnavailableException("Live session has expired");
+    }
+    const ttl = Math.min(Math.floor(params.ttlSeconds), 6 * 60 * 60);
     const room = this.roomName(params.tenantId, params.sessionId);
     const payload = {
       iss: this.apiKey,
@@ -83,15 +86,22 @@ export class LiveKitService {
       .createHmac("sha256", this.apiSecret)
       .update(`${h}.${p}`)
       .digest("base64url");
-    if (!crypto.timingSafeEqual(Buffer.from(s), Buffer.from(expected))) return false;
+    const signature = Buffer.from(s);
+    const expectedSignature = Buffer.from(expected);
+    if (signature.length !== expectedSignature.length || !crypto.timingSafeEqual(signature, expectedSignature)) return false;
     try {
+      const header = JSON.parse(Buffer.from(h, "base64url").toString("utf8"));
+      if (header.alg !== "HS256") return false;
       const claims = JSON.parse(Buffer.from(p, "base64url").toString("utf8")) as {
         iss?: string;
         exp?: number;
+        nbf?: number;
         sha256?: string;
       };
       if (claims.iss !== this.apiKey) return false;
-      if (claims.exp && claims.exp < Math.floor(Date.now() / 1000)) return false;
+      const now = Math.floor(Date.now() / 1000);
+      if (typeof claims.exp !== "number" || claims.exp <= now) return false;
+      if (claims.nbf !== undefined && (typeof claims.nbf !== "number" || claims.nbf > now)) return false;
       const bodyHash = crypto.createHash("sha256").update(rawBody).digest("base64");
       return claims.sha256 === bodyHash;
     } catch {

@@ -134,15 +134,20 @@ export class AuthService {
       throw new UnauthorizedException({ message: "Demo sessions are disabled" });
     }
 
-    // Skip DB session lookup — JWT signature verification is sufficient for auth.
-    // DB lookup was causing 15s hangs when Postgres is slow (Railway prod issue).
-    // Token revocation relies on short TTLs. Session cleanup runs in the background.
+    const session = await this.authRepository.findActiveSessionById(claims.sid);
+    if (!session || session.userId !== claims.userId || session.tenantId !== claims.tenantId ||
+        session.orgId !== claims.orgId || session.refreshExpiresAt.getTime() <= Date.now()) {
+      throw new UnauthorizedException({ message: "Auth session is no longer active" });
+    }
+    const currentRoles = await this.authRepository.currentRoles(session);
+    const roles = claims.roles.filter((role) => session.roles.includes(role) && currentRoles.includes(role));
+    if (roles.length === 0) throw new UnauthorizedException({ message: "Membership is no longer active" });
 
     return {
       userId: claims.userId,
       tenantId: claims.tenantId,
       orgId: claims.orgId,
-      roles: claims.roles,
+      roles,
       sessionId: claims.sid
     };
   }
@@ -157,12 +162,12 @@ export class AuthService {
   }) {
     const accessTtlSeconds = this.accessTtlSeconds(input.ttlSeconds);
     const refreshToken = generateOpaqueToken();
-    // Generate session ID upfront — DB write is non-blocking so the JWT is issued immediately
+    // Persist before issuing a token; authentication requires an active session.
     const sessionId = randomUUID();
     const accessExpiresAt = new Date(Date.now() + accessTtlSeconds * 1000);
     const refreshExpiresAt = new Date(Date.now() + this.refreshTtlSeconds() * 1000);
 
-    void this.authRepository.createSession({
+    await this.authRepository.createSession({
       id: sessionId,
       tenantId: input.tenantId,
       orgId: input.orgId,
@@ -171,7 +176,7 @@ export class AuthService {
       refreshTokenHash: sha256(refreshToken),
       accessExpiresAt,
       refreshExpiresAt,
-    }).catch((err) => this.semseLogger.warn("auth.createSession failed", { userId: input.userId, error: String(err?.message ?? err) }));
+    });
 
     // Audit is non-critical — fire-and-forget so it never blocks the token response
     void this.auditService.append({
@@ -211,6 +216,9 @@ export class AuthService {
     if (isDisabledDemoIdentity(session.userId, session.roles)) {
       throw new UnauthorizedException("Demo sessions are disabled");
     }
+    const currentRoles = await this.authRepository.currentRoles(session);
+    const roles = session.roles.filter((role) => currentRoles.includes(role));
+    if (roles.length === 0) throw new UnauthorizedException("Membership is no longer active");
 
     const refreshToken = generateOpaqueToken();
     const accessTtlSeconds = ACCESS_TOKEN_TTL_SECONDS;
@@ -238,7 +246,7 @@ export class AuthService {
       userId: session.userId,
       tenantId: session.tenantId,
       orgId: session.orgId,
-      roles: session.roles,
+      roles,
       accessTtlSeconds,
       refreshToken
     });

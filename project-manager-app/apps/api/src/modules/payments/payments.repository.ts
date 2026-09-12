@@ -363,7 +363,16 @@ export class PaymentsRepository {
     return this.toRecord(transaction);
   }
 
+  async findReleaseById(transactionId: string): Promise<PaymentTxnRecord | null> {
+    const transaction = await this.prisma.paymentTxn.findFirst({
+      where: { id: transactionId, type: "RELEASE" },
+      include: { escrow: { include: { project: true } } }
+    });
+    return transaction ? this.toRecord(transaction) : null;
+  }
+
   async releaseFunds(input: {
+    transactionId?: string;
     escrowId: string;
     milestoneId: string;
     amount: number;
@@ -378,6 +387,22 @@ export class PaymentsRepository {
 
         if (!escrow || escrow.deletedAt) {
           throw new NotFoundException(`Escrow '${input.escrowId}' not found`);
+        }
+
+        if (escrow.status !== "ACTIVE") throw new ConflictException("escrow is not active");
+        const milestone = await db.milestone.findFirst({
+          where: { id: input.milestoneId, projectId: escrow.projectId, deletedAt: null }
+        });
+        if (!milestone || milestone.status !== "APPROVED") {
+          throw new ConflictException("release requires an approved milestone in the escrow project");
+        }
+        if (!Number.isFinite(input.amount) || input.amount <= 0) throw new ConflictException("invalid release amount");
+        const milestoneHeld = await db.paymentTxn.aggregate({
+          where: { milestoneId: input.milestoneId, type: "RELEASE", status: { in: ["SUCCEEDED", "PENDING"] } },
+          _sum: { amount: true }
+        });
+        if (Math.round(Number(milestoneHeld._sum.amount ?? 0) * 100) + Math.round(input.amount * 100) > Math.round(Number(milestone.amount) * 100)) {
+          throw new ConflictException("release exceeds the unpaid milestone amount");
         }
 
         // `escrow.totalAmount` is bumped optimistically at deposit reservation
@@ -425,7 +450,7 @@ export class PaymentsRepository {
         const refundedAmount = refunded._sum.amount?.toNumber() ?? 0;
         const available = depositedAmount - releasedAmount - refundedAmount;
 
-        if (input.amount > available) {
+        if (Math.round(input.amount * 100) > Math.round(available * 100)) {
           throw new ConflictException("insufficient escrow funds for release");
         }
 
@@ -436,6 +461,7 @@ export class PaymentsRepository {
         // money actually released.
         const transaction = await db.paymentTxn.create({
           data: {
+            ...(input.transactionId ? { id: input.transactionId } : {}),
             escrowId: input.escrowId,
             milestoneId: input.milestoneId,
             type: "RELEASE",
@@ -476,6 +502,13 @@ export class PaymentsRepository {
   }): Promise<PaymentTxnRecord> {
     return this.prisma.$transaction(async (tx) => {
       const db = tx as PaymentTx;
+      const current = await db.paymentTxn.findUnique({ where: { id: input.transactionId } });
+      if (!current || current.type !== "RELEASE" || current.milestoneId !== input.milestoneId) {
+        throw new ConflictException("release transaction does not match the milestone");
+      }
+      if (current.status !== "PENDING" && input.status && current.status !== input.status) {
+        throw new ConflictException("cannot change a finalized release outcome");
+      }
       const transaction = await db.paymentTxn.update({
         where: { id: input.transactionId },
         data: { ...(input.status ? { status: input.status } : {}), ...(input.providerRef ? { providerRef: input.providerRef } : {}) },
@@ -483,14 +516,18 @@ export class PaymentsRepository {
       });
 
       if (input.status === "SUCCEEDED") {
-        await db.milestone.update({
-          where: { id: input.milestoneId },
-          data: { status: "PAID" }
+        const milestone = await db.milestone.findUnique({ where: { id: input.milestoneId } });
+        const paid = await db.paymentTxn.aggregate({
+          where: { milestoneId: input.milestoneId, type: "RELEASE", status: "SUCCEEDED" },
+          _sum: { amount: true }
         });
+        if (milestone && Math.round(Number(paid._sum.amount ?? 0) * 100) >= Math.round(Number(milestone.amount) * 100)) {
+          await db.milestone.update({ where: { id: input.milestoneId }, data: { status: "PAID" } });
+        }
       }
 
       return this.toRecord(transaction);
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async refundFunds(input: {
@@ -674,9 +711,20 @@ export class PaymentsRepository {
   async reconcileTransactionStatus(input: {
     providerRef: string;
     status: "SUCCEEDED" | "FAILED" | "REVERSED";
+    expectedType?: "DEPOSIT" | "RELEASE" | "REFUND";
+    release?: { id: string; tenantId: string; projectId: string; milestoneId: string };
   }): Promise<{ reconciled: boolean; transaction?: PaymentTxnRecord }> {
-    const existing = await this.prisma.paymentTxn.findUnique({
-      where: { providerRef: input.providerRef },
+    const existing = await this.prisma.paymentTxn.findFirst({
+      where: {
+        ...(input.expectedType ? { type: input.expectedType } : {}),
+        OR: [
+          { providerRef: input.providerRef },
+          ...(input.release ? [{
+            id: input.release.id, type: "RELEASE" as const, milestoneId: input.release.milestoneId,
+            escrow: { projectId: input.release.projectId, project: { tenantId: input.release.tenantId } }
+          }] : [])
+        ]
+      },
       include: { escrow: { include: { project: true } } }
     });
     if (!existing || existing.status !== "PENDING") {
@@ -687,7 +735,8 @@ export class PaymentsRepository {
       const record = await this.finalizeRelease({
         transactionId: existing.id,
         milestoneId: existing.milestoneId,
-        status: "SUCCEEDED"
+        status: "SUCCEEDED",
+        providerRef: input.providerRef
       });
       return { reconciled: true, transaction: record };
     }
@@ -703,9 +752,13 @@ export class PaymentsRepository {
 
     // DEPOSIT success, or any FAILED/REVERSED outcome — plain status update,
     // no milestone/escrow side effect to apply.
-    const updated = await this.prisma.paymentTxn.update({
-      where: { id: existing.id },
+    const changed = await this.prisma.paymentTxn.updateMany({
+      where: { id: existing.id, status: "PENDING" },
       data: { status: input.status },
+    });
+    if (changed.count !== 1) return { reconciled: false };
+    const updated = await this.prisma.paymentTxn.findUniqueOrThrow({
+      where: { id: existing.id },
       include: { escrow: { include: { project: true } } }
     });
     return { reconciled: true, transaction: this.toRecord(updated) };

@@ -88,6 +88,11 @@ export type TrackerStorageLike = {
 
 export const TRACKER_LOCAL_STORE_KEY = "semse.worker.tracker.failsafe.v1";
 
+export function trackerStorageKey(actorScope?: string): string {
+  // Unowned v1 queues remain intact; they must never be silently adopted by a login.
+  return actorScope ? `${TRACKER_LOCAL_STORE_KEY}.${encodeURIComponent(actorScope)}` : TRACKER_LOCAL_STORE_KEY;
+}
+
 let fallbackIdCounter = 0;
 
 export function createTrackerLocalState(): TrackerLocalState {
@@ -136,11 +141,11 @@ export function isTrackerLocalState(value: unknown): value is TrackerLocalState 
   );
 }
 
-export function readTrackerLocalState(storage: TrackerStorageLike | undefined | null): TrackerLocalState {
+export function readTrackerLocalState(storage: TrackerStorageLike | undefined | null, actorScope?: string): TrackerLocalState {
   if (!storage) return createTrackerLocalState();
 
   try {
-    const raw = storage.getItem(TRACKER_LOCAL_STORE_KEY);
+    const raw = storage.getItem(trackerStorageKey(actorScope));
     if (!raw) return createTrackerLocalState();
     const parsed = JSON.parse(raw) as unknown;
     if (!isTrackerLocalState(parsed)) return createTrackerLocalState();
@@ -154,14 +159,14 @@ export function readTrackerLocalState(storage: TrackerStorageLike | undefined | 
   }
 }
 
-export function writeTrackerLocalState(storage: TrackerStorageLike | undefined | null, state: TrackerLocalState): void {
+export function writeTrackerLocalState(storage: TrackerStorageLike | undefined | null, state: TrackerLocalState, actorScope?: string): void {
   if (!storage) return;
-  storage.setItem(TRACKER_LOCAL_STORE_KEY, JSON.stringify(state));
+  storage.setItem(trackerStorageKey(actorScope), JSON.stringify(state));
 }
 
-export function clearTrackerLocalState(storage: TrackerStorageLike | undefined | null): void {
+export function clearTrackerLocalState(storage: TrackerStorageLike | undefined | null, actorScope?: string): void {
   if (!storage) return;
-  storage.removeItem(TRACKER_LOCAL_STORE_KEY);
+  storage.removeItem(trackerStorageKey(actorScope));
 }
 
 export function hasTrackerLocalWork(state: TrackerLocalState): boolean {

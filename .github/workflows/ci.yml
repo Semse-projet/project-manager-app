@@ -77,6 +77,11 @@ jobs:
       - name: Verify workspace
         run: pnpm verify:workspace
 
+      - name: Verify Core reconciliation against PostgreSQL
+        env:
+          SEMSE_RECONCILIATION_DB_TESTS: "true"
+        run: node --experimental-strip-types --test apps/api/test/core-reconciliation-integration.test.ts
+
   unit-coverage:
     runs-on: ubuntu-latest
     permissions:

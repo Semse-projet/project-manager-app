@@ -391,7 +391,7 @@ export class MilestonesService {
     // with a reconciliation blocker (money moved, DB write failed) or throw
     // after a real Stripe transfer already happened. Both must be logged
     // loudly, not discarded (0.15 in docs/AUDIT_REMEDIATION_PLAN.md).
-    void this.escrowRelease?.tryAutoRelease(milestone.id, input.tenantId)
+    void this.escrowRelease?.tryAutoRelease(milestone.id, input)
       .then((result) => {
         if (!result.released && result.blockers.length > 0) {
           this.logger.warn(`[MilestonesService] Auto-release blocked for ${milestone.id}: ${result.blockers.join(", ")}`);

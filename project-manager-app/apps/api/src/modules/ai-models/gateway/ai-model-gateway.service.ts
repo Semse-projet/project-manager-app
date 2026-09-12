@@ -9,6 +9,7 @@ import { GlmProvider } from "../providers/glm.provider.js";
 import { createContextEngine } from "../context/token-budget-engine.js";
 import type { ContextEngine, ContextEngineStatus } from "../context/context-engine.interface.js";
 import { buildSafeSystemPrompt, wrapOperationalContext, wrapUserInput } from "../prompt-safety.js";
+import { requiresLocalProvider } from "../ai-privacy.policy.js";
 
 @Injectable()
 export class AiModelGatewayService {
@@ -85,6 +86,10 @@ export class AiModelGatewayService {
   }
 
   private async executeWithSlug(slug: string, request: AiGenerateRequest, routeReason: string, fallbackUsed: boolean): Promise<AiGenerateResponse> {
+    const localOnly = requiresLocalProvider(request);
+    if (localOnly && slug !== "ollama-local" && slug !== "glm-ollama") {
+      throw new Error("Privacy policy prohibits this model provider");
+    }
     // Prometeo-native providers
     if (slug === "deepseek-chat") {
       const resp = { ...(await this.deepseekChat.generate(request)), routeReason, fallbackUsed };
@@ -129,6 +134,8 @@ export class AiModelGatewayService {
         preferredProvider: providerName as "anthropic" | "openai" | "ollama" | "template" | undefined,
         taskType: "chat",
         requiresTools: false,
+        localOnly,
+        privacyCritical: localOnly,
       },
       maxTokens: request.maxTokens,
     });

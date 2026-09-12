@@ -1,3 +1,5 @@
+process.env.SEMSE_LIVE_SESSIONS_ENABLED = "true";
+process.env.SEMSE_LIVE_SESSIONS_CANARY_TENANT_IDS = "t1,t2";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

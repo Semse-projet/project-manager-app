@@ -1,3 +1,4 @@
+import { StorageModule } from "../../infrastructure/storage/storage.module.js";
 import { Module, forwardRef } from "@nestjs/common";
 import { BrowserAgentController } from "./browser-agent.controller.js";
 import { BrowserAgentService } from "./browser-agent.service.js";
@@ -10,6 +11,7 @@ import { EvidenceGatewayModule } from "../evidence-gateway/evidence-gateway.modu
     forwardRef(() => AgentsModule),
     AiModelsModule,
     EvidenceGatewayModule,
+    StorageModule,
   ],
   controllers: [BrowserAgentController],
   providers: [BrowserAgentService],

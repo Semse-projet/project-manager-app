@@ -82,7 +82,7 @@ export interface LiveSessionsRepository {
     endedAt: Date | null;
   }): Promise<LiveSessionRow | null>;
   /** Sesiones no terminales vencidas (`expiresAt <= now`), para el barrido. */
-  listExpired(now: Date, limit: number): Promise<LiveSessionRow[]>;
+  listExpired(now: Date, limit: number, tenantId?: string): Promise<LiveSessionRow[]>;
 }
 
 @Injectable()
@@ -171,9 +171,10 @@ export class PrismaLiveSessionsRepository implements LiveSessionsRepository {
     return this.findById(input.tenantId, input.sessionId);
   }
 
-  async listExpired(now: Date, limit: number): Promise<LiveSessionRow[]> {
+  async listExpired(now: Date, limit: number, tenantId?: string): Promise<LiveSessionRow[]> {
     return this.prisma.liveSession.findMany({
       where: {
+        ...(tenantId ? { tenantId } : {}),
         expiresAt: { not: null, lte: now },
         status: { notIn: ["ENDED", "CANCELLED", "FAILED"] },
       },

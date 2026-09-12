@@ -1,3 +1,4 @@
+import { LaborEngineService } from "../dist/modules/labor-engine/labor-engine.service.js";
 import "reflect-metadata";
 
 import test from "node:test";
@@ -233,7 +234,16 @@ function createMockFieldOpsService(overrides?: {
     },
   };
 
-  return new FieldOpsService(mockRepo as any, mockAuditService as any);
+  const labor = new LaborEngineService({
+    getActiveTimeEntry: async () => null,
+    findTimeEntryByClientEventId: async () => null,
+    isJobAssignedToWorker: async () => true,
+    getJobCoordinates: async () => null,
+    startRealtimeEntry: async (input: any) => mockRepo.createTrackerSession({ ...input, status: "RUNNING", startedAt: new Date(), resumedAt: new Date() }),
+    createTimeEntry: async (input: any) => mockRepo.createTrackerSession({ ...input, status: "STOPPED", stoppedAt: input.endedAt,
+      accumulatedSeconds: (input.endedAt.getTime() - input.startedAt.getTime()) / 1000 }),
+  } as never, {} as never);
+  return new FieldOpsService(mockRepo as any, mockAuditService as any, labor);
 }
 
 // ═════════════════════════════════════════════════════════════════════════════

@@ -123,7 +123,7 @@ export class LiveSessionsController {
   @Post("v1/prometeo/live-sessions/sweep-expired")
   @RequirePermissions("live_sessions:write")
   async sweepExpired(@Req() req: RequestLike, @Body() body: { maxItems?: number }) {
-    const closed = await this.service.sweepExpired(new Date(), Number(body?.maxItems) || 100);
+    const closed = await this.service.sweepForActor(this.actor(req), body?.maxItems ?? 100);
     return ok(resolveRequestId(req.headers ?? {}), { closed });
   }
 

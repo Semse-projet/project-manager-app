@@ -119,3 +119,16 @@ test("tracker local store normalizes object-shaped persisted errors", () => {
 
   assert.equal(restored.lastError, "Backend unavailable");
 });
+
+test("account namespaces never adopt another worker's queue or unowned legacy hours", () => {
+  const storage = new MemoryStorage();
+  const state = startTrackerLocalSession(createTrackerLocalState(), { jobId: "job_1", now: new Date("2026-09-12T09:00:00Z") }).state;
+  writeTrackerLocalState(storage, state);
+  const first = JSON.stringify(["t1", "o1", "u1"]);
+  const second = JSON.stringify(["t1", "o1", "u2"]);
+  assert.equal(readTrackerLocalState(storage, first).pendingEvents.length, 0);
+  writeTrackerLocalState(storage, state, first);
+  assert.equal(readTrackerLocalState(storage, first).pendingEvents.length, 1);
+  assert.equal(readTrackerLocalState(storage, second).pendingEvents.length, 0);
+  assert.equal(readTrackerLocalState(storage).pendingEvents.length, 1);
+});

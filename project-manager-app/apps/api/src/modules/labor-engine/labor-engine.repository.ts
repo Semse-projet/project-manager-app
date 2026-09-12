@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
+import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 import { randomUUID } from "node:crypto";
 import { jobAssignmentWhere } from "../../common/job-assignment.js";
@@ -70,6 +71,19 @@ export type FreeProjectRecord = {
   updatedAt: Date;
 };
 
+/** Bind a replay to the original actor, resource and command kind. */
+export function assertSameTimeEntryIntent(existing: TimeEntryRecord, input: {
+  orgId: string; mode: string; purpose: string; jobId?: string; freeProjectId?: string;
+  startedAt?: Date; endedAt?: Date;
+}): void {
+  if (existing.orgId !== input.orgId || existing.mode !== input.mode || existing.purpose !== input.purpose
+    || existing.jobId !== (input.jobId ?? null) || existing.freeProjectId !== (input.freeProjectId ?? null)
+    || (input.mode === "manual" && (existing.startedAt.getTime() !== input.startedAt?.getTime()
+      || existing.endedAt?.getTime() !== input.endedAt?.getTime()))) {
+    throw new ConflictException("clientEventId belongs to a different time-entry command");
+  }
+}
+
 @Injectable()
 export class LaborEngineRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -100,7 +114,15 @@ export class LaborEngineRepository {
     contextEntityId?: string;
     /** Idempotency key from the client's offline-safe event queue (Time Tracker). */
     clientEventId?: string;
-  }): Promise<TimeEntryRecord> {
+  }, tx?: Prisma.TransactionClient): Promise<TimeEntryRecord> {
+    const db = tx ?? this.prisma;
+    if (data.clientEventId) {
+      const existing = await db.timeEntry.findFirst({ where: { tenantId: data.tenantId, createdBy: data.createdBy, clientEventId: data.clientEventId } });
+      if (existing) {
+        assertSameTimeEntryIntent(existing as unknown as TimeEntryRecord, data);
+        return existing as unknown as TimeEntryRecord;
+      }
+    }
     const now = new Date();
     const breakMinutes = Math.max(0, data.breakMinutes ?? 0);
     const duration = data.durationMinutes
@@ -138,8 +160,8 @@ export class LaborEngineRepository {
       updatedAt: now,
     };
 
-    if (!data.clientEventId) {
-      return this.prisma.timeEntry.create({ data: createData }) as unknown as TimeEntryRecord;
+    if (!data.clientEventId || tx) {
+      return db.timeEntry.create({ data: createData }) as unknown as TimeEntryRecord;
     }
 
     // Idempotent insert: a client-supplied event id is unique per (tenant, worker).
@@ -147,14 +169,20 @@ export class LaborEngineRepository {
     // failure, or the success response never reached the client), return that row
     // instead of inserting a duplicate payable time entry.
     try {
-      return await this.prisma.timeEntry.create({ data: createData }) as unknown as TimeEntryRecord;
+      return await db.timeEntry.create({ data: createData }) as unknown as TimeEntryRecord;
     } catch (error) {
       if (isUniqueConstraintError(error)) {
         const existing = await this.findTimeEntryByClientEventId(data.tenantId, data.createdBy, data.clientEventId);
-        if (existing) return existing;
+        if (existing) { assertSameTimeEntryIntent(existing, data); return existing; }
       }
       throw error;
     }
+  }
+
+  async getEntryForWorker(id: string, tenantId: string, createdBy: string): Promise<TimeEntryRecord> {
+    const entry = await this.prisma.timeEntry.findFirst({ where: { id, tenantId, createdBy } });
+    if (!entry) throw new NotFoundException("TimeEntry not found");
+    return entry as unknown as TimeEntryRecord;
   }
 
   async findTimeEntryByClientEventId(tenantId: string, createdBy: string, clientEventId: string): Promise<TimeEntryRecord | null> {
@@ -221,11 +249,25 @@ export class LaborEngineRepository {
     contextEntityId?: string;
     clientEventId?: string;
   }): Promise<TimeEntryRecord> {
-    return this.createTimeEntry({
-      ...data,
-      mode: "realtime",
-      startedAt: new Date(),
-    });
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        if (data.clientEventId) {
+          const replay = await tx.timeEntry.findFirst({ where: { tenantId: data.tenantId, createdBy: data.createdBy, clientEventId: data.clientEventId } });
+          if (replay) {
+            assertSameTimeEntryIntent(replay as unknown as TimeEntryRecord, { ...data, mode: "realtime" });
+            return replay as unknown as TimeEntryRecord;
+          }
+        }
+        const active = await tx.timeEntry.findFirst({ where: { tenantId: data.tenantId, createdBy: data.createdBy, status: { in: ["running", "paused"] } } });
+        if (active) throw new ConflictException("An active timer already exists; close it first");
+        return this.createTimeEntry({ ...data, mode: "realtime", startedAt: new Date() }, tx);
+      }, { isolationLevel: "Serializable" });
+    } catch (error) {
+      if (typeof error === "object" && error && "code" in error && error.code === "P2034") {
+        throw new ConflictException("Concurrent timer command; retry with the same clientEventId");
+      }
+      throw error;
+    }
   }
 
   async pauseTimeEntry(id: string, tenantId: string, createdBy: string): Promise<TimeEntryRecord> {
@@ -240,30 +282,29 @@ export class LaborEngineRepository {
     return this.pauseTimeEntryInternal(entry);
   }
 
-  private async pauseTimeEntryInternal(entry: { id: string; status: string; resumedAt: Date | null; startedAt: Date; accumulatedSeconds: number }): Promise<TimeEntryRecord> {
+  private async pauseTimeEntryInternal(entry: { id: string; status: string; resumedAt: Date | null; startedAt: Date; accumulatedSeconds: number; updatedAt: Date }): Promise<TimeEntryRecord> {
+    if (entry.status === "completed") throw new ConflictException("Completed time entries cannot be paused");
+    if (entry.status === "paused") return this.prisma.timeEntry.findUniqueOrThrow({ where: { id: entry.id } }) as unknown as TimeEntryRecord;
     const now = new Date();
     const elapsed = entry.status === "running"
       ? Math.max(0, Math.floor((now.getTime() - (entry.resumedAt ?? entry.startedAt).getTime()) / 1000))
       : 0;
-    return this.prisma.timeEntry.update({
-      where: { id: entry.id },
-      data: {
+    return this.transitionTimeEntry(entry, {
         status: "paused",
         pausedAt: now,
+        resumedAt: null,
         accumulatedSeconds: entry.accumulatedSeconds + elapsed,
         updatedAt: now,
-      },
-    }) as unknown as TimeEntryRecord;
+    });
   }
 
   async resumeTimeEntry(id: string, tenantId: string, createdBy: string): Promise<TimeEntryRecord> {
     const entry = await this.prisma.timeEntry.findFirst({ where: { id, tenantId, createdBy } });
     if (!entry) throw new NotFoundException("TimeEntry not found");
+    if (entry.status === "completed") throw new ConflictException("Completed time entries cannot be resumed");
+    if (entry.status === "running") return entry as unknown as TimeEntryRecord;
     const now = new Date();
-    return this.prisma.timeEntry.update({
-      where: { id },
-      data: { status: "running", resumedAt: now, pausedAt: null, updatedAt: now },
-    }) as unknown as TimeEntryRecord;
+    return this.transitionTimeEntry(entry, { status: "running", resumedAt: now, pausedAt: null, updatedAt: now });
   }
 
   async updateTimeEntryNotes(id: string, tenantId: string, createdBy: string, notes: string): Promise<TimeEntryRecord> {
@@ -287,24 +328,31 @@ export class LaborEngineRepository {
     return this.stopTimeEntryInternal(entry, notes);
   }
 
-  private async stopTimeEntryInternal(entry: { id: string; status: string; resumedAt: Date | null; startedAt: Date; accumulatedSeconds: number; notes: string | null }, notes?: string): Promise<TimeEntryRecord> {
+  private async stopTimeEntryInternal(entry: { id: string; status: string; resumedAt: Date | null; startedAt: Date; accumulatedSeconds: number; notes: string | null; updatedAt: Date }, notes?: string): Promise<TimeEntryRecord> {
+    if (entry.status === "completed") return this.prisma.timeEntry.findUniqueOrThrow({ where: { id: entry.id } }) as unknown as TimeEntryRecord;
     const now = new Date();
     const lastResume = entry.resumedAt ?? entry.startedAt;
     const additionalSeconds = entry.status === "running"
-      ? Math.floor((now.getTime() - lastResume.getTime()) / 1000)
+      ? Math.max(0, Math.floor((now.getTime() - lastResume.getTime()) / 1000))
       : 0;
     const totalSeconds = entry.accumulatedSeconds + additionalSeconds;
-    return this.prisma.timeEntry.update({
-      where: { id: entry.id },
-      data: {
+    return this.transitionTimeEntry(entry, {
         status: "completed",
         endedAt: now,
+        resumedAt: null,
         accumulatedSeconds: totalSeconds,
         durationMinutes: Math.floor(totalSeconds / 60),
         notes: notes?.trim() || entry.notes,
         updatedAt: now,
-      },
-    }) as unknown as TimeEntryRecord;
+    });
+  }
+
+  private async transitionTimeEntry(entry: { id: string; status: string; updatedAt: Date }, data: Prisma.TimeEntryUpdateManyMutationInput): Promise<TimeEntryRecord> {
+    const result = await this.prisma.timeEntry.updateMany({
+      where: { id: entry.id, status: entry.status, updatedAt: entry.updatedAt }, data,
+    });
+    if (result.count !== 1) throw new ConflictException("Time entry changed; reload before retrying");
+    return this.prisma.timeEntry.findUniqueOrThrow({ where: { id: entry.id } }) as unknown as TimeEntryRecord;
   }
 
   async listTimeEntries(params: {

@@ -7,8 +7,10 @@ export async function GET(
 ) {
   try {
     const { escrowId } = await context.params;
+    const milestoneId = request.nextUrl.searchParams.get("milestoneId");
+    const suffix = milestoneId ? `?milestoneId=${encodeURIComponent(milestoneId)}` : "";
     const data = await fetchSemseDataForRequest<unknown>(
-      `/v1/payments/escrow/${encodeURIComponent(escrowId)}/score`,
+      `/v1/payments/escrow/${encodeURIComponent(escrowId)}/score${suffix}`,
       request,
     );
     return NextResponse.json({ data });

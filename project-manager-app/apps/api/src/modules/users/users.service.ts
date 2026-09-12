@@ -1,9 +1,10 @@
-import { ForbiddenException, Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { AuditService } from "../../infrastructure/audit/audit.service.js";
 import type { OperationalContextService } from "../ai-models/context/operational-context.service.js";
 import { OPERATIONAL_CONTEXT_SERVICE } from "../ai-models/context/operational-context.token.js";
 import { DomainEventBus } from "../domain-events/domain-event-bus.service.js";
 import { WorkspaceMemoryRepository } from "../knowledge/workspace-memory.repository.js";
+import type { WorkspaceMemoryRecord } from "@semse/knowledge";
 import { buildVerificationRequestWorkspaceMemoryRecord } from "../knowledge/workspace-memory.business-records.js";
 import {
   canReadUser,
@@ -105,11 +106,26 @@ export class UsersService {
       throw new ForbiddenException("Cannot verify users");
     }
 
+    if (ATTESTABLE_VERIFICATION_TYPES.has(input.verificationType)) {
+      throw new ConflictException("Identity documents require approval of a verification request");
+    }
+    return this.completeVerification(input);
+  }
+
+  private async completeVerification(input: UserActor & {
+    targetUserId: string;
+    verificationType: "email" | "phone" | "id_document" | "background_check";
+    requestId: string;
+  }, attestation?: Omit<IdentityAttestationRecord, "id" | "createdAt">,
+  review?: { record: WorkspaceMemoryRecord; expectedBody?: string }): Promise<UserRecord> {
+
     const user = await this.usersRepository.verifyUser({
       tenantId: input.tenantId,
       orgId: input.orgId,
       userId: input.userId,
-      targetUserId: input.targetUserId
+      targetUserId: input.targetUserId,
+      attestation,
+      review
     });
 
     await this.auditService.append({
@@ -157,21 +173,20 @@ export class UsersService {
   /**
    * Produces the cryptographic evidence behind an `id_document` approval —
    * called only from reviewVerificationRequest(), never reachable directly
-   * from the controller, so it can only ever run right after an OPS_ADMIN
-   * (never the user themselves) has approved a real review. See
+   * from the controller. Signing happens before any verification write. See
    * docs/specs/core/identity-attestation.spec.md.
    */
-  private async createIdentityAttestation(input: {
+  private prepareIdentityAttestation(input: {
     tenantId: string;
     userId: string;
     verifiedByUserId: string;
     verificationType: string;
-  }): Promise<IdentityAttestationRecord> {
+  }): Omit<IdentityAttestationRecord, "id" | "createdAt"> {
     const timestamp = new Date().toISOString();
     const message = buildAttestationMessage({ ...input, timestamp });
     const { keyId, signature } = signAttestationMessage(message);
 
-    return this.usersRepository.createIdentityAttestation({
+    return {
       tenantId: input.tenantId,
       userId: input.userId,
       verifiedByUserId: input.verifiedByUserId,
@@ -179,7 +194,7 @@ export class UsersService {
       keyId,
       message,
       signature
-    });
+    };
   }
 
   /** Self or OPS_ADMIN only — same boundary as getUser(). */
@@ -282,9 +297,14 @@ export class UsersService {
       throw new NotFoundException("No verification request found for this user/type");
     }
 
-    const requestedAt = existing[0].body
-      ? (JSON.parse(existing[0].body) as { requestedAt?: string }).requestedAt
-      : undefined;
+    const previous = existing[0].body
+      ? JSON.parse(existing[0].body) as { requestedAt?: string; status?: string }
+      : {};
+    if (previous.status === input.decision) return { status: input.decision };
+    if (previous.status !== "pending") {
+      throw new ConflictException("Verification request has already been reviewed");
+    }
+    const requestedAt = previous.requestedAt;
 
     const record = buildVerificationRequestWorkspaceMemoryRecord({
       tenantId: input.tenantId,
@@ -297,10 +317,16 @@ export class UsersService {
       reviewedAt: new Date().toISOString(),
       reviewNote: input.note
     });
-    await this.workspaceMemory.append(record);
-
     if (input.decision === "approved") {
-      await this.verifyUser({
+      const attestation = ATTESTABLE_VERIFICATION_TYPES.has(input.verificationType)
+        ? this.prepareIdentityAttestation({
+            tenantId: input.tenantId,
+            userId: input.targetUserId,
+            verifiedByUserId: input.userId,
+            verificationType: input.verificationType
+          })
+        : undefined;
+      await this.completeVerification({
         tenantId: input.tenantId,
         orgId: input.orgId,
         userId: input.userId,
@@ -308,16 +334,9 @@ export class UsersService {
         targetUserId: input.targetUserId,
         verificationType: input.verificationType,
         requestId: input.requestId
-      });
-
-      if (ATTESTABLE_VERIFICATION_TYPES.has(input.verificationType)) {
-        await this.createIdentityAttestation({
-          tenantId: input.tenantId,
-          userId: input.targetUserId,
-          verifiedByUserId: input.userId,
-          verificationType: input.verificationType
-        });
-      }
+      }, attestation, { record, expectedBody: existing[0].body });
+    } else {
+      await this.workspaceMemory.replaceDecision(record, existing[0].body);
     }
 
     return { status: input.decision };

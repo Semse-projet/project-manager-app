@@ -31,7 +31,8 @@ export class EvidenceGatewayController {
     const ctx = actor(req);
 
     const result = await this.service.uploadEvidence({
-      tenantId: ctx.tenantId,
+      ...ctx,
+      requestId: rid,
       projectId: String(body.projectId ?? ""),
       milestoneId: body.milestoneId ? String(body.milestoneId) : undefined,
       uploadedById: ctx.userId,
@@ -42,7 +43,7 @@ export class EvidenceGatewayController {
 
     // Trigger async validation (fire-and-forget)
     this.service
-      .validateEvidenceAsync(result.evidenceId, String(body.projectId ?? ""))
+      .validateEvidenceAsync(result.evidenceId, String(body.projectId ?? ""), ctx)
       .catch((err) => {
         console.error("Async validation failed:", err);
       });
@@ -58,38 +59,26 @@ export class EvidenceGatewayController {
     @Param("projectId") projectId: string,
   ) {
     const safeProjectId = assertSafeRouteId(projectId, "projectId");
-    // Set SSE headers
+    await this.service.authorizeProject(safeProjectId, actor(req));
     res.header("Content-Type", "text/event-stream");
     res.header("Cache-Control", "no-cache");
     res.header("Connection", "keep-alive");
-
-    // Send initial connection message
-    res.send(
-      `data: ${JSON.stringify({
-        event: "connected",
-        projectId: safeProjectId,
-        timestamp: new Date().toISOString(),
-      })}\n\n`,
-    );
-
-    // Note: In a real implementation, this would subscribe to SSE bus events
-    // For now, we'll keep the connection open for manual testing
-    // In production, this would listen to this.sseBus.on("evidence")
-    // and forward events to the client
-
-    // Keep connection alive for 5 minutes
-    const interval = setInterval(() => {
-      res.send(
-        `data: ${JSON.stringify({
-          event: "heartbeat",
-          projectId: safeProjectId,
-          timestamp: new Date().toISOString(),
-        })}\n\n`,
-      );
-    }, 30000); // Send heartbeat every 30s
-
-    req.raw.on("close", () => {
-      clearInterval(interval);
+    res.hijack();
+    for (const [name, value] of Object.entries(res.getHeaders())) {
+      if (value !== undefined) res.raw.setHeader(name, value);
+    }
+    res.raw.writeHead(200);
+    res.raw.write(`data: ${JSON.stringify({ event: "connected", projectId: safeProjectId })}\n\n`);
+    const subscription = this.service.validationEvents(safeProjectId)?.subscribe((event) => {
+      if (!event.event.startsWith("evidence.")) return;
+      res.raw.write(`event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`);
+    });
+    const heartbeat = setInterval(() => res.raw.write(": heartbeat\n\n"), 30_000);
+    const expiry = setTimeout(() => res.raw.end(), 5 * 60_000);
+    res.raw.on("close", () => {
+      subscription?.unsubscribe();
+      clearInterval(heartbeat);
+      clearTimeout(expiry);
     });
   }
 
@@ -105,6 +94,7 @@ export class EvidenceGatewayController {
     const status = await this.service.getMilestoneValidationStatus(
       projectId,
       milestoneId,
+      actor(req),
     );
 
     return ok(rid, status);
@@ -118,7 +108,7 @@ export class EvidenceGatewayController {
   ) {
     const rid = resolveRequestId(req.headers ?? {});
 
-    const evidence = await this.service.getPassedEvidence(projectId);
+    const evidence = await this.service.getPassedEvidence(projectId, actor(req));
 
     return ok(rid, { count: evidence.length, items: evidence });
   }
@@ -131,7 +121,7 @@ export class EvidenceGatewayController {
   ) {
     const rid = resolveRequestId(req.headers ?? {});
 
-    const evidence = await this.service.getFailedEvidence(projectId);
+    const evidence = await this.service.getFailedEvidence(projectId, actor(req));
 
     return ok(rid, { count: evidence.length, items: evidence });
   }
@@ -144,7 +134,7 @@ export class EvidenceGatewayController {
   ) {
     const rid = resolveRequestId(req.headers ?? {});
 
-    const evidence = await this.service.getPendingEvidence(projectId);
+    const evidence = await this.service.getPendingEvidence(projectId, actor(req));
 
     return ok(rid, { count: evidence.length, items: evidence });
   }

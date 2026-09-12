@@ -287,6 +287,10 @@ export async function fetchSemseDataForRequest<T>(
   if (!config) {
     throw new Error("SEMSE server runtime is not configured");
   }
+  const expectedActor = req.headers.get("x-semse-expected-actor");
+  if (expectedActor && expectedActor !== JSON.stringify([config.tenantId, config.orgId, config.userId])) {
+    throw new SemseProxyError(409, path, "La cuenta cambió. Vuelve a la cuenta que guardó estas horas para sincronizarlas.");
+  }
   return doFetch<T>(config, path, init);
 }
 
