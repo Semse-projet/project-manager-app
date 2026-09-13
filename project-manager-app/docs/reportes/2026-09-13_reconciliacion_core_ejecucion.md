@@ -108,6 +108,8 @@ Core posee identidad/sesiones y autorización por recurso, pagos, evidencia, tie
 
 ## Estados independientes
 
-Código del alcance: implementado. Validación local: ejecutada con los límites anteriores. CI de esta rama: pendiente. Merge: no realizado. Deploy de esta rama: no realizado. Activación: no realizada. Cambios de schema: ninguno.
+Código del alcance: implementado y comprometido en la rama local. Validación local: ejecutada con los límites anteriores. Publicación de rama/PR: bloqueada por acceso. CI de esta rama: no ejecutado. Merge: no realizado. Deploy de esta rama: no realizado. Activación: no realizada. Cambios de schema: ninguno.
+
+El intento de `git push` terminó sin credenciales de escritura disponibles. La creación del tree mediante la conexión GitHub devolvió HTTP 403, `Resource not accessible by integration`. No se creó rama remota ni PR y no se intentaron vías para eludir esa restricción. El paquete de entrega permite aplicar el mismo contenido sobre la base indicada desde una cuenta con escritura. Después de publicarlo se deben ejecutar los checks propios de la rama, incluido PostgreSQL; el resultado de main no sustituye esa aceptación.
 
 Rollback propuesto: revertir el lote de código revisado y volver a un artefacto previamente comprobado; no ejecutar migraciones inversas ni limpiar datos automáticamente. Los efectos económicos externos y los datos ya comprometidos requieren su propia reconciliación. Conservar siempre las colas antiguas mientras se determina su propietario.
