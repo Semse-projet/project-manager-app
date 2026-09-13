@@ -76,9 +76,10 @@ class FakeRepo implements LiveSessionsRepository {
     if (input.endedAt) s.endedAt = input.endedAt;
     return { ...s };
   }
-  async listExpired(now: Date, limit: number) {
+  async listExpired(now: Date, limit: number, tenantId?: string) {
     return [...this.sessions.values()]
       .filter((s) => s.expiresAt && s.expiresAt <= now && !["ENDED", "CANCELLED", "FAILED"].includes(s.status))
+      .filter((s) => !tenantId || s.tenantId === tenantId)
       .slice(0, limit)
       .map((s) => ({ ...s }));
   }
@@ -296,6 +297,44 @@ test("sweepExpired: expired CONNECTING -> FAILED", async () => {
   repo.sessions.get(created.id)!.expiresAt = new Date(Date.now() - 1000);
   await s.sweepExpired();
   assert.equal(repo.sessions.get(created.id)!.status, "FAILED");
+});
+
+// F613-style regression: the worker's cron authenticates as one fixed
+// tenant but must sweep every tenant's expired sessions, not just its own.
+function seedExpiredSession(repo: FakeRepo, id: string, tenantId: string) {
+  repo.sessions.set(id, {
+    id, tenantId, scopeType: "job", scopeId: "job_1", purpose: "inspection",
+    status: "CONNECTING", version: 0, createdById: "u_client", idempotencyKey: `k_${id}`,
+    expiresAt: new Date(Date.now() - 1000), endedAt: null, createdAt: new Date(), updatedAt: new Date(),
+  });
+}
+
+test("sweepForActor: the worker's system identity sweeps every tenant, not just its own", async () => {
+  const repo = new FakeRepo();
+  seedExpiredSession(repo, "ls_t1", "t1");
+  seedExpiredSession(repo, "ls_t2", "t2");
+  const s = svc(repo, new AllowAllAccess());
+  const WORKER = { userId: "usr_worker_system", tenantId: "t1", orgId: "o_system", roles: ["OPS_ADMIN"] };
+
+  const closed = await s.sweepForActor(WORKER as any, 100);
+
+  assert.equal(closed, 2, "both tenants' expired sessions must close");
+  assert.equal(repo.sessions.get("ls_t1")!.status, "FAILED");
+  assert.equal(repo.sessions.get("ls_t2")!.status, "FAILED");
+});
+
+test("sweepForActor: an ordinary OPS_ADMIN only sweeps their own tenant (system-identity bypass is not a general hole)", async () => {
+  const repo = new FakeRepo();
+  seedExpiredSession(repo, "ls_t1", "t1");
+  seedExpiredSession(repo, "ls_t2", "t2");
+  const s = svc(repo, new AllowAllAccess());
+  const ADMIN = { userId: "u_admin", tenantId: "t1", orgId: "o1", roles: ["OPS_ADMIN"] };
+
+  const closed = await s.sweepForActor(ADMIN as any, 100);
+
+  assert.equal(closed, 1);
+  assert.equal(repo.sessions.get("ls_t1")!.status, "FAILED");
+  assert.equal(repo.sessions.get("ls_t2")!.status, "CONNECTING", "another tenant's session must be untouched");
 });
 
 // ── add participant ──────────────────────────────────────────────────────

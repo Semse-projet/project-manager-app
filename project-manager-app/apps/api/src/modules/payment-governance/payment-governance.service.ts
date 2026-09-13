@@ -1,4 +1,4 @@
-import { Injectable, Optional } from "@nestjs/common";
+import { BadRequestException, Injectable, Optional } from "@nestjs/common";
 import { PaymentGovernanceRepository, type PaymentReleaseInput } from "./payment-governance.repository.js";
 import { PaymentGovernanceDiagnosticsService } from "./diagnostics.service.js";
 import { SseEventBusService } from "../../infrastructure/sse/sse-event-bus.service.js";
@@ -41,6 +41,7 @@ export class PaymentGovernanceService {
   }
 
   async calculatePaymentScore(escrowId: string, milestoneId: string | undefined, actor: ProjectActor) {
+    if (!milestoneId) throw new BadRequestException("milestoneId query parameter is required");
     const escrow = await this.repository.getEscrow(escrowId, actor);
     const milestone = await this.repository.requireMilestone(escrow.projectId, milestoneId);
     const result = await this.governance.evaluate(milestone.id, actor.tenantId);

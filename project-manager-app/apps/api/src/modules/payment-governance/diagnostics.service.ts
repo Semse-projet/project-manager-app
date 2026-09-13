@@ -29,9 +29,9 @@ export class PaymentGovernanceDiagnosticsService {
       limit: 100,
       blockedMilestones: blocked.map((r) => ({
         milestoneId: r.milestoneId, releaseStatus: r.releaseStatus, canRelease: r.canRelease,
-        blockers: r.blockers, missingEvidenceTypes: [],
-        rejectedEvidenceCount: r.evidenceSummary.rejected, needsReuploadEvidenceIds: [],
-        pendingChangeOrderCount: r.changeOrderBlockers, criticalOperationalSignals: [],
+        blockers: r.blockers, missingEvidenceTypes: r.missingEvidenceTypes,
+        rejectedEvidenceCount: r.evidenceSummary.rejected, needsReuploadEvidenceIds: r.rejectedEvidenceIds,
+        pendingChangeOrderCount: r.changeOrderBlockers, criticalOperationalSignals: r.criticalSignalTypes,
         auditReason: r.auditReason, nextBestAction: r.nextBestAction
       }))
     };

@@ -34,7 +34,7 @@ function makeService(opts: { waiverApproved: boolean; waiverReason?: string }) {
   const prisma = {
     milestone: { findFirst: async () => milestoneRecord },
     changeOrderCandidate: { count: async () => 0 },
-    operationalSignal: { count: async () => 0 },
+    operationalSignal: { count: async () => 0, findMany: async () => [] },
   };
   const waiverGate = {
     authorizeRelease: async (projectId: string, releaseAmount: number) => {

@@ -17,6 +17,8 @@ import { StripeConnectService } from "./stripe-connect.service.js";
 import { ProjectLifecycleProjectionEventProducer } from "../domain-events/project-lifecycle-projection-event-producer.service.js";
 import { OriginatorService } from "../originator/originator.service.js";
 import { PaymentGovernanceService } from "./payment-governance.service.js";
+import { PaymentProviderRejectedError } from "./providers/payment-provider.port.js";
+import type { NotificationsService } from "../notifications/notifications.service.js";
 
 /**
  * Maps a provider webhook event to the PaymentTxn status it confirms.
@@ -70,6 +72,7 @@ export class PaymentsService {
     private readonly lifecycleProjectionEvents?: ProjectLifecycleProjectionEventProducer,
     @Optional() private readonly originator?: OriginatorService,
     @Optional() private readonly governance?: PaymentGovernanceService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   async paymentReadinessByJob(input: {
@@ -485,7 +488,7 @@ export class PaymentsService {
       amount: input.amount,
       currency,
       action: "funded",
-    }));
+    })).catch(() => undefined);
     await this.lifecycleProjectionEvents?.emit({
       tenantId: input.tenantId,
       orgId: input.orgId,
@@ -775,9 +778,24 @@ export class PaymentsService {
           last4: payoutMethod?.last4
         }
       });
-    } catch {
-      // A timeout does not establish that the provider failed to move money.
-      // Keep the durable hold; retries with this key only return its state.
+    } catch (err) {
+      if (err instanceof PaymentProviderRejectedError) {
+        // The provider refused before attempting to move any money — not
+        // ambiguous, so the reservation must not stay PENDING forever (it
+        // would otherwise permanently block this milestone via
+        // releaseFunds()'s milestoneHeld guard). Finalize as FAILED so a
+        // corrected retry (e.g. after the recipient connects Stripe) can
+        // proceed.
+        await this.paymentsRepository.finalizeRelease({
+          transactionId: reservation.id,
+          milestoneId: milestone.id,
+          status: "FAILED"
+        });
+        throw new ConflictException({ message: err.message, transactionId: reservation.id });
+      }
+      // Anything else (network timeout, in-flight API error) does not
+      // establish that the provider failed to move money. Keep the durable
+      // hold; retries with this key only return its state.
       throw new ServiceUnavailableException({
         message: "Payment outcome requires reconciliation; funds remain reserved",
         transactionId: reservation.id
@@ -816,7 +834,11 @@ export class PaymentsService {
     });
 
     if (transaction.status === "succeeded") {
-      await this.workspaceMemory.append(buildPaymentWorkspaceMemoryRecord({
+      // Fire-and-forget, same as the other workspaceMemory.append call sites
+      // in this file (deposit(), line ~479): the transfer and DB finalize
+      // above already succeeded, so a workspace-memory write failure here
+      // must not turn into a 500 for a request whose money already moved.
+      void this.workspaceMemory.append(buildPaymentWorkspaceMemoryRecord({
         tenantId: input.tenantId,
         orgId: input.orgId,
         userId: input.userId,
@@ -827,7 +849,7 @@ export class PaymentsService {
         amount,
         currency: escrow.currency,
         action: "released",
-    }));
+    })).catch(() => undefined);
 
     this.sse?.emit(`project:${milestone.projectId}`, "payment.released", {
       milestoneId: milestone.id,
@@ -836,6 +858,21 @@ export class PaymentsService {
       currency: escrow.currency,
       transactionId: transaction.id,
     });
+
+    // Notify the paid professional. This is the single canonical release
+    // path (manual release and EscrowReleaseService.tryAutoRelease both
+    // call here), so this is the one place that needs to send it.
+    void this.notifications?.handleEvent({
+      tenantId: input.tenantId,
+      eventType: "payment.released",
+      payload: {
+        proUserId: recipient?.userId,
+        milestoneId: milestone.id,
+        projectId: milestone.projectId,
+        amount,
+        currency: escrow.currency,
+      },
+    }).catch(() => undefined);
     }
     await this.lifecycleProjectionEvents?.emit({
       tenantId: input.tenantId,
@@ -982,7 +1019,7 @@ export class PaymentsService {
       amount: input.amount,
       currency: context.currency,
       action: "refunded",
-    }));
+    })).catch(() => undefined);
 
     this.sse?.emit(`project:${context.projectId}`, "payment.refunded", {
       projectId: context.projectId,

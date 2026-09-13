@@ -15,6 +15,7 @@ import { type RequestContext, parseHeaderRequestContext } from "../../common/req
 import {
   isDisabledDemoIdentity,
   isLegacyDemoLoginEnabled,
+  isSystemIdentity,
   LEGACY_DEMO_ACCOUNTS,
 } from "./auth-demo-mode.js";
 import { AuthRepository } from "./auth.repository.js";
@@ -22,6 +23,30 @@ import { AuthRepository } from "./auth.repository.js";
 const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
 const REFRESH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30;
 const PASSWORD_RESET_TTL_SECONDS = 60 * 30;
+
+// Bounds the per-request session/membership DB check below so a slow
+// Postgres cannot hang every authenticated request — this reproduced a real
+// production incident (Railway) before revocation checking existed at all;
+// see the deleted comment this replaces, still visible in git history at
+// 68f27f8a. On timeout we fall back to trusting the signed JWT claims,
+// exactly the tradeoff this endpoint already made before revocation
+// checking existed — now scoped to only the window where the DB is
+// actually unhealthy, instead of always.
+// Read at call time, not module load — lets tests override it via
+// SEMSE_AUTH_SESSION_CHECK_TIMEOUT_MS without waiting out the real default.
+function sessionCheckTimeoutMs(): number {
+  return Number(process.env.SEMSE_AUTH_SESSION_CHECK_TIMEOUT_MS) || 3000;
+}
+const SESSION_CHECK_TIMED_OUT = Symbol("session-check-timed-out");
+
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | typeof SESSION_CHECK_TIMED_OUT> {
+  return Promise.race([
+    promise,
+    new Promise<typeof SESSION_CHECK_TIMED_OUT>((resolve) => {
+      setTimeout(() => resolve(SESSION_CHECK_TIMED_OUT), ms);
+    }),
+  ]);
+}
 
 type RequestLike = {
   headers?: Record<string, unknown>;
@@ -134,11 +159,49 @@ export class AuthService {
       throw new UnauthorizedException({ message: "Demo sessions are disabled" });
     }
 
+    const checked = await withTimeout(
+      this.checkSessionAndRoles({ ...claims, sid: claims.sid }),
+      sessionCheckTimeoutMs()
+    );
+    if (checked === SESSION_CHECK_TIMED_OUT) {
+      this.semseLogger.warn("auth.sessionCheck timed out — falling back to signed JWT claims", {
+        userId: claims.userId,
+        sessionId: claims.sid
+      });
+      return {
+        userId: claims.userId,
+        tenantId: claims.tenantId,
+        orgId: claims.orgId,
+        roles: claims.roles,
+        sessionId: claims.sid
+      };
+    }
+    return checked;
+  }
+
+  private async checkSessionAndRoles(claims: {
+    sid: string;
+    userId: string;
+    tenantId: string;
+    orgId: string;
+    roles: string[];
+  }): Promise<RequestContext> {
     const session = await this.authRepository.findActiveSessionById(claims.sid);
     if (!session || session.userId !== claims.userId || session.tenantId !== claims.tenantId ||
         session.orgId !== claims.orgId || session.refreshExpiresAt.getTime() <= Date.now()) {
       throw new UnauthorizedException({ message: "Auth session is no longer active" });
     }
+
+    if (isSystemIdentity(claims.userId)) {
+      return {
+        userId: claims.userId,
+        tenantId: claims.tenantId,
+        orgId: claims.orgId,
+        roles: session.roles,
+        sessionId: claims.sid
+      };
+    }
+
     const currentRoles = await this.authRepository.currentRoles(session);
     const roles = claims.roles.filter((role) => session.roles.includes(role) && currentRoles.includes(role));
     if (roles.length === 0) throw new UnauthorizedException({ message: "Membership is no longer active" });
@@ -216,9 +279,12 @@ export class AuthService {
     if (isDisabledDemoIdentity(session.userId, session.roles)) {
       throw new UnauthorizedException("Demo sessions are disabled");
     }
-    const currentRoles = await this.authRepository.currentRoles(session);
-    const roles = session.roles.filter((role) => currentRoles.includes(role));
-    if (roles.length === 0) throw new UnauthorizedException("Membership is no longer active");
+    let roles = session.roles;
+    if (!isSystemIdentity(session.userId)) {
+      const currentRoles = await this.authRepository.currentRoles(session);
+      roles = session.roles.filter((role) => currentRoles.includes(role));
+      if (roles.length === 0) throw new UnauthorizedException("Membership is no longer active");
+    }
 
     const refreshToken = generateOpaqueToken();
     const accessTtlSeconds = ACCESS_TOKEN_TTL_SECONDS;

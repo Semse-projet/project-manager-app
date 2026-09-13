@@ -39,3 +39,20 @@ export function isDisabledDemoIdentity(userId: string, roles: string[]): boolean
     process.env.DEMO_MODE_ENABLED === "true" || process.env.NODE_ENV !== "production";
   return roles.includes("DEMO_AGRO") && !agroDemoEnabled;
 }
+
+// Service/process identities (e.g. apps/worker, authenticated via
+// SEMSE_USER_ID + the bootstrap token — see auth.controller.ts
+// requireBootstrapToken) have no org Membership row by design: they are not
+// a person joining an org, they are internal infrastructure. See
+// packages/db/prisma/seed.ts's "usr_worker_system" upsert, which
+// deliberately creates the User without a matching Membership, and
+// docs/reportes/2026-07-31_worker_bloqueado_por_hardening_demo_accounts.md
+// for the incident this identity was introduced to fix. Their roles are
+// gated at session-issuance time by the bootstrap token instead — a
+// stronger trust boundary than a typical membership check — so
+// AuthService skips the per-request Membership lookup for them.
+const SYSTEM_IDENTITY_USER_IDS = new Set(["usr_worker_system"]);
+
+export function isSystemIdentity(userId: string): boolean {
+  return SYSTEM_IDENTITY_USER_IDS.has(userId);
+}

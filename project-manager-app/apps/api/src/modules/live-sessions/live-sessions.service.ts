@@ -34,6 +34,7 @@ import {
   type LiveSessionResourceAccess,
 } from "./live-sessions.resource-access.js";
 import { assertLiveSessionsEnabled, liveSessionsEnabledFor } from "./live-sessions.activation.js";
+import { isSystemIdentity } from "../auth/auth-demo-mode.js";
 
 export type LiveSessionActor = {
   userId: string;
@@ -433,8 +434,17 @@ export class LiveSessionsService {
   /** Barrido de sesiones vencidas -> terminal (spec §13.4). Devuelve cuántas cerró. */
   async sweepForActor(actor: LiveSessionActor, limit: number): Promise<number> {
     if (!actor.roles.includes("OPS_ADMIN")) throw new ForbiddenException("Live session sweep requires OPS_ADMIN");
-    assertLiveSessionsEnabled(actor.tenantId);
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new BadRequestException("maxItems must be between 1 and 100");
+    if (isSystemIdentity(actor.userId)) {
+      // The worker cron authenticates as one fixed tenant (SEMSE_TENANT_ID)
+      // but must sweep every tenant's expired sessions, not just its own —
+      // there is no single "actor tenant" a global sweep could gate on.
+      // sweepExpired()'s own per-row liveSessionsEnabledFor(row.tenantId)
+      // check already scopes each closure to tenants where the canary flag
+      // is on, so this path is still safe with no tenant filter here.
+      return this.sweepExpired(new Date(), limit);
+    }
+    assertLiveSessionsEnabled(actor.tenantId);
     return this.sweepExpired(new Date(), limit, actor.tenantId);
   }
 

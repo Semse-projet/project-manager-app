@@ -113,3 +113,58 @@ Código del alcance: implementado y comprometido en la rama local. Validación l
 El intento de `git push` terminó sin credenciales de escritura disponibles. La creación del tree mediante la conexión GitHub devolvió HTTP 403, `Resource not accessible by integration`. No se creó rama remota ni PR y no se intentaron vías para eludir esa restricción. El paquete de entrega permite aplicar el mismo contenido sobre la base indicada desde una cuenta con escritura. Después de publicarlo se deben ejecutar los checks propios de la rama, incluido PostgreSQL; el resultado de main no sustituye esa aceptación.
 
 Rollback propuesto: revertir el lote de código revisado y volver a un artefacto previamente comprobado; no ejecutar migraciones inversas ni limpiar datos automáticamente. Los efectos económicos externos y los datos ya comprometidos requieren su propia reconciliación. Conservar siempre las colas antiguas mientras se determina su propietario.
+
+---
+
+## Revisión y correcciones — 2026-09-13, segunda pasada (Claude)
+
+Continuación explícitamente solicitada por el propietario sobre el paquete de entrega de arriba, importado vía `reconciliacion.bundle` en un worktree aislado (`codex/reconcile-core-review`), sin repetir el diagnóstico desde cero. Se revisó el diff completo (`68f27f8a..HEAD`, 83 archivos) con el skill `code-review` en nivel `high`, verificado independientemente leyendo el código real. Se encontraron y corrigieron 10 problemas — dos de ellos revertían incidentes de producción ya cerrados. Cada uno se corrigió, se le agregó una prueba de regresión, y se validó con PostgreSQL real (no solo mocks).
+
+### Hallazgos, causa, corrección y evidencia
+
+1. **`AuthService.currentRoles()` bloqueaba permanentemente la identidad de sistema `usr_worker_system`.** Causa: la nueva comprobación de membresía (`apps/api/src/modules/auth/auth.repository.ts` `currentRoles()`) exige una fila `Membership` real; `usr_worker_system` nunca tiene una por diseño (`packages/db/prisma/seed.ts`), reproduciendo exactamente el incidente de `docs/reportes/2026-07-31_worker_bloqueado_por_hardening_demo_accounts.md`. Corrección: `auth-demo-mode.ts` agrega `isSystemIdentity()`, un allowlist explícito (mismo patrón que `LEGACY_DEMO_ACCOUNTS`); `AuthService.checkSessionAndRoles()`/`refreshSession()` saltan la consulta de membresía para esas identidades y confían en `session.roles` (ya validados por el bootstrap token al emitir la sesión — un límite de confianza más fuerte que una membresía típica). Evidencia: `apps/api/test/auth-session-reconciliation.test.ts` — nuevo test reproduce el bloqueo con `currentRoles` vacío y confirma que ya no bloquea; un segundo test confirma que un usuario normal con el mismo resultado vacío SÍ sigue siendo rechazado (el bypass no es un agujero general).
+
+2. **La misma comprobación reintrodujo el colgado de 15s bajo Postgres lento.** Causa: se borró el comentario/diseño que evitaba la consulta a DB en cada request autenticado por ese motivo exacto ("DB lookup was causing 15s hangs when Postgres is slow"), sin agregar ningún timeout. Corrección: `withTimeout()` + `sessionCheckTimeoutMs()` (configurable vía `SEMSE_AUTH_SESSION_CHECK_TIMEOUT_MS`, 3s por defecto) — ante un timeout, cae de vuelta a confiar en los claims del JWT firmado (el mismo trade-off que ya existía antes, ahora acotado solo a la ventana en que la DB está realmente degradada). Evidencia: nuevo test simula una consulta que nunca resuelve y confirma que `authenticateRequest` responde en <1s con los claims del JWT; otro test confirma que un rechazo real (sesión revocada) sigue respondiendo de inmediato, sin esperar el timeout.
+
+3. **Un rechazo del proveedor de pago antes de intentar transferir dejaba la reserva PENDING para siempre.** Causa: `payments.service.ts`'s `release()` trataba todo error del proveedor como ambiguo (mismo manejo que un timeout real), pero `stripe.provider.ts` puede lanzar de forma síncrona, sin llamar a Stripe, cuando el destinatario no tiene cuenta Connect activa — no es ambiguo, no se intentó nada. Corrección: nueva clase `PaymentProviderRejectedError` (`payment-provider.port.ts`) para que los providers distingan "rechazado antes de intentar" de "resultado ambiguo"; `release()` la captura específicamente y finaliza la reserva como FAILED (liberando el milestone para un reintento corregido) en vez de dejarla PENDING para siempre. Evidencia: nuevo test confirma `status: "failed"`, no `"pending"`, tras el rechazo.
+
+4. **Un fallo al escribir en workspace memory después de una liberación exitosa podía devolver 500 con el dinero ya movido.** Causa: ese `await this.workspaceMemory.append(...)` no tenía `.catch()`, a diferencia de los otros dos sitios del mismo archivo. Corrección: se cambió a `void ... .catch(() => undefined)` (más seguro que el propio patrón hermano, que tampoco tenía catch — se corrigieron los tres sitios del archivo). Evidencia: nuevo test con un stub que hace fallar el append confirma que `release()` igual resuelve con éxito y el SSE se emite.
+
+5. *(Mismo hallazgo que el punto 2 — auth.service.ts.)*
+
+6. **`verify-release-schema.mjs` no comprobaba si `_prisma_migrations` existía antes de consultarla.** Causa: en una DB nueva o recién restaurada, la tabla puede no existir todavía, y el error crudo de Postgres oscurecía la causa real. Corrección: comprobación explícita `EXISTS` con mensaje claro ("scripts/release-migrate.mjs (preDeployCommand) did not run or did not complete"). Evidencia: `node scripts/verify-release-schema.mjs` corrido contra Postgres local real, tras aplicar las 87 migraciones — pasa limpio.
+
+   **Hallazgo relacionado, no numerado por el revisor pero es la causa raíz real:** el propio arranque de solo lectura nunca tuvo un paso que aplicara migraciones — `Dockerfile.api`/`infra/railway/api.railway.json` solo corrían `verify-release-schema.mjs && node dist/main.js`, y ningún workflow/Dockerfile invocaba `prisma migrate deploy` en ningún lado. Una migración nueva pasaría el CI pero bloquearía el arranque para siempre. Corrección: `scripts/release-migrate.mjs` (nuevo) — solo aplica `prisma migrate deploy`, sin baseline/dedup/reparación automática, tal como pidió el propietario — cableado como `preDeployCommand` en `infra/railway/api.railway.json`. Evidencia: corrido contra Postgres local real — aplicó las 5 migraciones pendientes limpiamente la primera vez, y confirmó "no pending migrations" en una segunda corrida (idempotente).
+
+7. **`EscrowReleaseService.tryAutoRelease` perdió la notificación al profesional pagado y el motivo específico de bloqueo de governance.** Causa: la nueva versión delega todo a `PaymentsService.release()` (correcto — es el comando canónico único, cierra F03) pero `release()` no notificaba, y cualquier `ConflictException` con `blockers` se perdía en un `.catch((err) => log(err.message))` genérico en `milestones.service.ts`. Corrección: la notificación se movió al comando canónico (`payments.service.ts`, una sola vez, para ambas rutas manual y automática); `tryAutoRelease` ahora captura cualquier excepción y extrae su `blockers` estructurado (o el mensaje) en vez de dejarla propagar. Evidencia: dos tests nuevos confirman la notificación y la extracción de blockers.
+
+8. **`PaymentGovernanceDiagnosticsService.getDiagnostics` reportaba conteos reales pero arrays vacíos para los IDs/tipos específicos.** Causa: la nueva implementación usa `governance.evaluate()` (correcto, comando único canónico) pero ese resultado nunca expuso los IDs de evidencia rechazada ni los tipos de señales críticas — solo conteos. Corrección: se enriqueció `PaymentGovernanceResult` (`payments/payment-governance.service.ts`) con `rejectedEvidenceIds`, `missingEvidenceTypes`, `criticalSignalTypes` — campos nuevos, no rompen ningún consumidor existente — y diagnostics.service.ts ahora los pasa a través en vez de hardcodear `[]`. Evidencia: nuevo test confirma que la respuesta lleva los IDs/tipos reales, no arrays vacíos.
+
+9. **El sweep de Live Sessions del worker solo barría su propio tenant fijo.** Causa: `sweepForActor` siempre acota a `actor.tenantId`; el cron del worker se autentica contra un único tenant fijo (`SEMSE_TENANT_ID`), así que las sesiones vencidas de cualquier otro tenant nunca se cerraban. Corrección: cuando el actor es una identidad de sistema, `sweepForActor` barre todos los tenants (`sweepExpired` sin filtro) — el chequeo por fila `liveSessionsEnabledFor(row.tenantId)` que ya existía sigue acotando cada cierre al tenant correcto. Evidencia: dos tests nuevos — la identidad de sistema cierra sesiones vencidas en dos tenants distintos; un OPS_ADMIN normal solo cierra las de su propio tenant.
+
+10. **`requireMilestone` con `milestoneId` omitido devolvía un milestone arbitrario del proyecto en vez de rechazar.** Causa: `where: { ...(milestoneId ? { id: milestoneId } : {}), projectId }` — un valor falsy (`undefined`, `""`) degradaba a "cualquier milestone del proyecto" en vez de fallar. Alcanzable desde `GET /v1/payments/escrow/:escrowId/score` con el query param opcional omitido. Corrección: `milestoneId` ahora requerido, con `BadRequestException` explícito si falta — tanto en el repositorio como en el servicio. Evidencia: nuevo test confirma el rechazo con `milestoneId` omitido/vacío, y que la resolución correcta sigue funcionando con un ID real.
+
+### Validación actualizada (reemplaza la tabla de la primera entrega para estos puntos)
+
+| Comprobación | Resultado |
+|---|---|
+| Build de API | PASS |
+| Build de Web (Next 15.5.24) | PASS |
+| `pnpm typecheck` (workspace completo) | PASS |
+| `pnpm lint` | PASS, 0 errores (39 warnings preexistentes, no relacionados) |
+| Suite API completa, **con PostgreSQL real** (antes: `postgres_acceptance: NOT_RUN`) | 2.286 tests: **2.285 PASS, 0 FAIL**, 1 skip |
+| Suite raíz completa | 1.060 tests: **1.047 PASS, 0 FAIL**, 4 skip |
+| `apps/api/test/core-reconciliation-integration.test.ts` contra Postgres real | **PASS** — las 4 pruebas de concurrencia (reservas simultáneas, timer único, rollback/competencia de identidad) corridas de verdad, no solo preparadas |
+| `scripts/release-migrate.mjs` contra Postgres real | Aplicó 5 migraciones pendientes limpio; segunda corrida confirma idempotencia |
+| `scripts/verify-release-schema.mjs` contra Postgres real, post-migración | PASS — 87 checksums verificados |
+| Regresiones nuevas de esta pasada (los 10 hallazgos) | 17 tests nuevos, todos PASS, ninguno mockeado más allá de lo necesario para aislar cada causa |
+
+Las 9 fallas DNS que reportaba la entrega original (`dns_resolution_failed` en SAT-007 y en resolución de `google.com`) no se reprodujeron en este entorno — este worktree corre con acceso real a internet, a diferencia del sandbox donde se preparó la entrega original. No se investigó más a fondo por no ser parte del alcance de esta pasada.
+
+### Pendiente, marcado explícitamente (no resuelto en esta pasada)
+
+Por instrucción explícita del propietario, no se integra ni se despliega mientras esto siga abierto:
+
+- **Validar historial/checksums/schema de la DB productiva real y una recuperación probada** — esta pasada corrió todo contra Postgres local limpio, no contra producción. Ver `docs/reportes/2026-09-13_f06_revision_pre_migrate.md` y `docs/reportes/2026-09-13_f07_revision_backups.md` para el estado real de producción (incidente P3018 ya ocurrido una vez; backups ad-hoc, sin PITR).
+- **Probar pagos reales (Stripe) en un entorno controlado** — todo lo de arriba se validó con providers stub; ningún cobro/transferencia real se ejecutó.
+- Los P1/P2 de la tabla de arriba (revocación Web/BFF, continuidad offline, ledger F5, etc.) siguen sin tocar — fuera del alcance de esta pasada de corrección de los 10 hallazgos.

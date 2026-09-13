@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ForbiddenException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { PaymentGovernanceService } from "../dist/modules/payment-governance/payment-governance.service.js";
 import { PaymentGovernanceRepository } from "../dist/modules/payment-governance/payment-governance.repository.js";
 
@@ -15,10 +15,15 @@ function harness() {
   const db: any = { paymentEscrow: {
     findFirst: async ({ where }: any) => where.id === escrow.id && where.project.tenantId === escrow.project.tenantId ? escrow : null,
     update: async () => { writes.push("block"); return { ...escrow, status: "PENDING_SETTLEMENT" }; },
-  }, auditLog: { create: async () => { writes.push("audit"); } } };
+  }, auditLog: { create: async () => { writes.push("audit"); } },
+  milestone: { findFirst: async ({ where }: any) => where.id === "ms_1" && where.projectId === escrow.projectId ? { id: "ms_1" } : null } };
   db.$transaction = async (fn: any) => fn(db);
   const repo = new PaymentGovernanceRepository(db);
-  const service = new PaymentGovernanceService(repo, {} as never, { release: async () => { writes.push("release"); } } as never, {} as never);
+  const governance = { evaluate: async (milestoneId: string) => ({
+    milestoneId, canRelease: true, riskLevel: "low", nextBestAction: "none", blockers: [],
+    evidenceSummary: { required: 0, approved: 0 },
+  }) };
+  const service = new PaymentGovernanceService(repo, {} as never, { release: async () => { writes.push("release"); } } as never, governance as never);
   return { service, writes };
 }
 test("blockPayment on another tenant's escrow throws 404 and never mutates it", async () => {
@@ -43,6 +48,16 @@ test("history and scores conceal another tenant's escrow", async () => {
 });
 test("history is returned to the owning client", async () => {
   assert.equal((await harness().service.getPaymentHistory("escrow_1", owner)).id, "escrow_1");
+});
+test("calculatePaymentScore with a real milestoneId still resolves it correctly", async () => {
+  const h = harness();
+  const score = await h.service.calculatePaymentScore("escrow_1", "ms_1", owner);
+  assert.equal(score.milestoneId, "ms_1");
+});
+test("calculatePaymentScore with an omitted milestoneId rejects instead of silently matching an arbitrary milestone", async () => {
+  const h = harness();
+  await assert.rejects(h.service.calculatePaymentScore("escrow_1", undefined, owner), BadRequestException);
+  await assert.rejects(h.service.calculatePaymentScore("escrow_1", "", owner), BadRequestException);
 });
 test("another organization and the assigned PRO still lack financial access within the same tenant", async () => {
   const h = harness();

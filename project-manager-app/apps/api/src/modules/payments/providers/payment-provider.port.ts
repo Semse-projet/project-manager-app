@@ -46,3 +46,19 @@ export interface PaymentProviderPort {
   createPayoutIntent(input: CreatePayoutIntentInput): Promise<PayoutIntentRecord>;
   createRefundIntent(input: CreateRefundIntentInput): Promise<RefundIntentRecord>;
 }
+
+/**
+ * A provider refused the request before attempting to move any money — e.g.
+ * no active Stripe Connect account for the recipient. Unlike a network
+ * timeout or an in-flight API error, this is not ambiguous: nothing was
+ * attempted, so it is safe (and necessary) to finalize the reservation as
+ * FAILED instead of leaving it PENDING forever. Providers must throw this
+ * specific class for pre-flight refusals, not a generic Error, so callers
+ * can tell the two failure shapes apart.
+ */
+export class PaymentProviderRejectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PaymentProviderRejectedError";
+  }
+}

@@ -17,6 +17,14 @@ try {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
   const expected = new Map(readdirSync(migrations, { withFileTypes: true }).filter((entry) => entry.isDirectory())
     .map((entry) => [entry.name, createHash("sha256").update(readFileSync(join(migrations, entry.name, "migration.sql"))).digest("hex")]));
+  const [{ exists: migrationsTableExists }] = await prisma.$queryRaw`
+    SELECT EXISTS (
+      SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = '_prisma_migrations'
+    ) AS exists
+  `;
+  if (!migrationsTableExists) {
+    throw new Error("Migration history table is missing — scripts/release-migrate.mjs (preDeployCommand) did not run or did not complete");
+  }
   const rows = await prisma.$queryRaw`SELECT migration_name, checksum, finished_at, rolled_back_at FROM "_prisma_migrations"`;
   const problems = migrationHistoryProblems(expected, rows);
   if (problems.length) {
@@ -33,7 +41,8 @@ try {
   console.log(`[release-schema] ${expected.size} migration checksums and database schema verified; no writes performed`);
 } catch (error) {
   const message = error instanceof Error && ["DATABASE_URL is required", "Migration history does not match this release",
-    "Database schema drift detected", "Unable to verify database schema"].includes(error.message)
+    "Database schema drift detected", "Unable to verify database schema",
+    "Migration history table is missing — scripts/release-migrate.mjs (preDeployCommand) did not run or did not complete"].includes(error.message)
     ? error.message : "Database migration history could not be verified";
   console.error(`[release-schema] Startup blocked: ${message}. Reconcile the release database before deployment.`);
   process.exitCode = 1;

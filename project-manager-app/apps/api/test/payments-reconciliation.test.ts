@@ -6,14 +6,16 @@ import { PaymentsRepository } from "../dist/modules/payments/payments.repository
 import { PaymentGovernanceService as Adapter } from "../dist/modules/payment-governance/payment-governance.service.js";
 import { PaymentGovernanceRepository as AdapterRepository } from "../dist/modules/payment-governance/payment-governance.repository.js";
 import { EscrowReleaseService } from "../dist/modules/payments/escrow-release.service.js";
+import { PaymentProviderRejectedError } from "../dist/modules/payments/providers/payment-provider.port.js";
 
 const actor = { tenantId: "t1", orgId: "client", userId: "u1", roles: ["CLIENT"], requestId: "req1" };
 const command = { ...actor, milestoneId: "m1", amount: 100, idempotencyKey: "release-1" };
 
-function harness(options: { status?: string; blocked?: boolean; timeout?: boolean; recipient?: boolean; forbidden?: boolean; escrowStatus?: string } = {}) {
+function harness(options: { status?: string; blocked?: boolean; timeout?: boolean; rejected?: boolean; recipient?: boolean; forbidden?: boolean; escrowStatus?: string; memoryFails?: boolean } = {}) {
   const records = new Map<string, any>();
   const events: string[] = [];
   const memories: unknown[] = [];
+  const notifications: any[] = [];
   const calls: any[] = [];
   const repository = {
     ensureMilestone: async () => ({ id: "m1", projectId: "p1", amount: 100, status: "APPROVED" }),
@@ -44,16 +46,21 @@ function harness(options: { status?: string; blocked?: boolean; timeout?: boolea
     createPayoutIntent: async (input: any) => {
       calls.push(input);
       if (options.timeout) throw new Error("provider timeout");
+      if (options.rejected) throw new PaymentProviderRejectedError("no active Stripe Connect account");
       return { status: options.status ?? "paid", providerRef: "transfer-1" };
     }
   };
   const service = new PaymentsService(repository as never, { append: async () => {} } as never,
     { resolve: () => provider } as never, {} as never,
     { findCurrentByJob: async () => ({ id: "contract1", signedClientAt: new Date(), signedProAt: new Date() }) } as never,
-    {} as never, { query: async () => [], append: async (r: unknown) => memories.push(r) } as never,
+    {} as never, { query: async () => [], append: async (r: unknown) => {
+      memories.push(r);
+      if (options.memoryFails) throw new Error("workspace memory write failed");
+    } } as never,
     { emit: (_: string, event: string) => events.push(event) } as never, undefined, undefined, undefined,
-    { evaluate: async () => ({ canRelease: !options.blocked, blockers: options.blocked ? ["waiver"] : [] }) } as never);
-  return { service, records, events, memories, calls };
+    { evaluate: async () => ({ canRelease: !options.blocked, blockers: options.blocked ? ["waiver"] : [] }) } as never,
+    { handleEvent: async (input: unknown) => { notifications.push(input); } } as never);
+  return { service, records, events, memories, notifications, calls };
 }
 
 for (const status of ["pending", "processing", "failed", "cancelled"]) {
@@ -75,6 +82,31 @@ test("successful release reserves a durable provider key and replays without tra
   assert.equal(h.calls[0].externalRef, first.transaction.id);
   assert.deepEqual(h.events, ["payment.released"]);
   await assert.rejects(h.service.release({ ...command, amount: 99 }), /different release/);
+});
+
+test("a provider rejection before any attempt (no Connect account) finalizes FAILED instead of PENDING forever", async () => {
+  const h = harness({ rejected: true });
+  await assert.rejects(h.service.release(command), /no active Stripe Connect account/);
+  const [record] = h.records.values();
+  assert.equal(record.status, "failed");
+  // Unlike the ambiguous-timeout case, a corrected retry must be able to proceed —
+  // finalizing FAILED drops this reservation out of releaseFunds()'s milestoneHeld sum.
+  assert.notEqual(record.status, "pending");
+});
+
+test("a workspaceMemory write failure after a successful release does not turn the response into a 500", async () => {
+  const h = harness({ memoryFails: true });
+  const result = await h.service.release(command);
+  assert.equal(result.transaction.status, "succeeded");
+  assert.deepEqual(h.events, ["payment.released"], "SSE emit still runs even though the memory write failed");
+});
+
+test("a successful release notifies the paid professional", async () => {
+  const h = harness();
+  await h.service.release(command);
+  assert.equal(h.notifications.length, 1);
+  assert.equal(h.notifications[0].eventType, "payment.released");
+  assert.equal(h.notifications[0].payload.proUserId, "pro1");
 });
 
 test("a lost provider response retains PENDING and retry does not move money again", async () => {
@@ -121,6 +153,15 @@ test("compatibility and automatic release delegate the real actor and report pen
   assert.equal(calls[0].userId, actor.userId);
   assert.deepEqual(calls[1].roles, actor.roles);
   assert.equal(calls[1].idempotencyKey, "approval:m1");
+});
+
+test("tryAutoRelease surfaces the real governance blocker list instead of a generic rejection", async () => {
+  const core = { release: async () => {
+    throw new ConflictException({ message: "escrow release is blocked", blockers: ["2 change order candidate(s) pending — must be resolved before payment"] });
+  } };
+  const result = await new EscrowReleaseService(core as never).tryAutoRelease("m1", actor);
+  assert.equal(result.released, false);
+  assert.deepEqual(result.blockers, ["2 change order candidate(s) pending — must be resolved before payment"]);
 });
 
 test("compatibility repository rejects another organization and scopes missing escrows by tenant", async () => {

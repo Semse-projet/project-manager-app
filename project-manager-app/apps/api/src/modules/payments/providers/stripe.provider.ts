@@ -6,6 +6,7 @@ import type {
   CreateRefundIntentInput,
   PaymentProviderPort,
 } from "./payment-provider.port.js";
+import { PaymentProviderRejectedError } from "./payment-provider.port.js";
 import type { FundingIntentRecord, PayoutIntentRecord, RefundIntentRecord } from "../payments.types.js";
 import { StripeConnectService } from "../stripe-connect.service.js";
 
@@ -84,7 +85,9 @@ export class StripePaymentProvider implements PaymentProviderPort {
         ? await this.connectService.getStripeAccountId(input.recipientUserId)
         : null;
       if (!perAccountId) {
-        throw new Error(
+        // Refused before any Stripe call — not ambiguous, nothing was
+        // attempted, so this must not leave the release reservation PENDING.
+        throw new PaymentProviderRejectedError(
           `Cannot pay out to recipient '${input.recipientUserId}': no active Stripe Connect account. ` +
           `Refusing to fall back to the shared platform account.`
         );

@@ -5,6 +5,7 @@
     "dockerfilePath": "Dockerfile.api"
   },
   "deploy": {
+    "preDeployCommand": ["node scripts/release-migrate.mjs"],
     "startCommand": "node scripts/verify-release-schema.mjs && node apps/api/dist/main.js",
     "healthcheckPath": "/v1/health",
     "healthcheckTimeout": 300,

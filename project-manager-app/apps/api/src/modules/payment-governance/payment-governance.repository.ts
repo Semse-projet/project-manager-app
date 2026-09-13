@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 import { assertProjectFinancialsReadable, type ProjectActor } from "../projects/projects.policy.js";
 
@@ -27,10 +27,14 @@ export class PaymentGovernanceRepository {
     return escrow;
   }
 
-  async requireMilestone(projectId: string, milestoneId?: string) {
+  async requireMilestone(projectId: string, milestoneId: string) {
+    // milestoneId must always narrow the query — an omitted/empty value used
+    // to fall through to `{}`, which matched (and silently returned) an
+    // arbitrary milestone in the project instead of the one the caller asked
+    // for, or a 404 if there was genuinely none specified.
+    if (!milestoneId) throw new BadRequestException("milestoneId is required");
     const milestone = await this.prisma.milestone.findFirst({
-      where: { ...(milestoneId ? { id: milestoneId } : {}), projectId, deletedAt: null },
-      orderBy: { sequence: "asc" }
+      where: { id: milestoneId, projectId, deletedAt: null }
     });
     if (!milestone) throw new NotFoundException("Milestone not found in escrow project");
     return milestone;

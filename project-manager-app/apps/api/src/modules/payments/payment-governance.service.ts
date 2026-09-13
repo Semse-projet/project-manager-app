@@ -25,9 +25,15 @@ export type PaymentGovernanceResult = {
     rejected:  number;
     submitted: number;
   };
+  /** Evidence item ids currently rejected — the specific items that need reupload. */
+  rejectedEvidenceIds: string[];
+  /** Distinct evidence types still missing (required, no submission yet). */
+  missingEvidenceTypes: string[];
   changeOrderBlockers: number;
   openSignals:     number;
   criticalSignals: number;
+  /** Distinct signal types behind criticalSignals, for surfacing which ones. */
+  criticalSignalTypes: string[];
   disputeRisk:     boolean;
   nextBestAction:  string;
   auditReason:     string;
@@ -52,7 +58,7 @@ export class PaymentGovernanceService {
       where: { id: milestoneId, project: { tenantId } },
       include: {
         project: { select: { id: true, jobId: true } },
-        evidenceItems: { select: { status: true, required: true, label: true } },
+        evidenceItems: { select: { id: true, status: true, required: true, label: true } },
       },
     });
 
@@ -81,6 +87,10 @@ export class PaymentGovernanceService {
       submitted: required.filter((e) => e.status === "submitted").length,
       archived:  required.filter((e) => e.status === "archived").length,
     };
+    const rejectedEvidenceIds = required.filter((e) => e.status === "rejected").map((e) => e.id);
+    const missingEvidenceTypes = [...new Set(
+      required.filter((e) => e.status === "missing" || e.status === "archived").map((e) => e.label),
+    )];
 
     // 4. Open change order candidates that could block payment
     const changeOrderBlockers = await this.prisma.changeOrderCandidate.count({
@@ -92,14 +102,17 @@ export class PaymentGovernanceService {
     });
 
     // 5. Operational signals (critical/high on this milestone)
-    const [openSignals, criticalSignals] = await Promise.all([
+    const [openSignals, criticalSignalRows] = await Promise.all([
       this.prisma.operationalSignal.count({
         where: { tenantId, milestoneId, status: "open" },
       }),
-      this.prisma.operationalSignal.count({
+      this.prisma.operationalSignal.findMany({
         where: { tenantId, milestoneId, status: "open", severity: { in: ["critical", "high"] } },
+        select: { type: true },
       }),
     ]);
+    const criticalSignals = criticalSignalRows.length;
+    const criticalSignalTypes = [...new Set(criticalSignalRows.map((s) => s.type))];
 
     // 6. Assemble blockers from all sources
     const blockers = [...readiness.blockers];
@@ -173,9 +186,12 @@ export class PaymentGovernanceService {
       requiredActions,
       riskLevel,
       evidenceSummary,
+      rejectedEvidenceIds,
+      missingEvidenceTypes,
       changeOrderBlockers,
       openSignals,
       criticalSignals,
+      criticalSignalTypes,
       disputeRisk: readiness.status === "disputed",
       nextBestAction,
       auditReason,
