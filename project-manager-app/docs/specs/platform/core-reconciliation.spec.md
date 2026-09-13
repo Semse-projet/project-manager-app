@@ -4,10 +4,10 @@ title: "Reconciliación de controles Core tras auditoría GitHub/Railway"
 domain: "platform"
 sdd_version: "2.0"
 version: "1.0"
-status: "APPROVED"
+status: "IMPLEMENTED"
 owner: "semse-core"
 risk: "critical"
-code_status: "IN_PROGRESS"
+code_status: "COMPLETE"
 ci_status: "NOT_RUN"
 merge_status: "UNMERGED"
 deploy_status: "NOT_DEPLOYED"
@@ -23,17 +23,29 @@ related_files:
 related_tests:
   - apps/api/test/ai-model-router-privacy.test.ts
   - apps/api/test/agro-farm.service.test.ts
+  - apps/api/test/ai-model-gateway-privacy.test.ts
+  - apps/api/test/auth-session-reconciliation.test.ts
+  - apps/api/test/payments-reconciliation.test.ts
+  - apps/api/test/identity-reconciliation.test.ts
+  - apps/api/test/evidence-reconciliation.test.ts
+  - apps/api/test/labor-reconciliation.test.ts
+  - apps/api/test/live-reconciliation.test.ts
+  - apps/api/test/core-reconciliation-integration.test.ts
+  - tests/unit/tracker-local-store.test.ts
+  - tests/unit/release-schema-contract.test.mjs
 related_endpoints:
   - v1/payments/release
   - v1/milestones/:milestoneId/escrow/release
 related_events: []
 related_agents: []
-last_verified: "2026-09-12"
+last_verified: "2026-09-13"
 ---
 
 # Reconciliación Core
 
 Autorización: el propietario solicitó «ejecuta la reconciliacion» después de recibir el paquete R0–R6 el 11 de septiembre de 2026. Este contrato concreta esa autorización; no acredita CI, despliegue ni activación. Base: edfc19ef015d027d02d65f5766a12f0edf9ae158.
+
+Actualización 2026-09-13: incorporado main hasta 68f27f8aac2a8c7f73e4a38e12da7e3e3db506a9, incluidas las correcciones P0, lockfile y arranque aportadas por otras ramas. COMPLETE describe el código de este alcance; la aceptación con PostgreSQL y la entrega productiva siguen separadas. Evidencias y límites: docs/reportes/2026-09-13_reconciliacion_core_ejecucion.md.
 
 ## Problema y alcance
 

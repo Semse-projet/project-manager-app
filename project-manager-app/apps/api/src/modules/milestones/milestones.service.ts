@@ -387,10 +387,8 @@ export class MilestonesService {
     }).catch(() => undefined);
 
     // 1.3.B/C: Try automatic escrow release after approval (non-blocking).
-    // Never swallow this silently — tryAutoRelease can return released:true
-    // with a reconciliation blocker (money moved, DB write failed) or throw
-    // after a real Stripe transfer already happened. Both must be logged
-    // loudly, not discarded (0.15 in docs/AUDIT_REMEDIATION_PLAN.md).
+    // Only a confirmed canonical transaction reports released:true. Pending
+    // results and ambiguous provider failures remain visible for reconciliation.
     void this.escrowRelease?.tryAutoRelease(milestone.id, input)
       .then((result) => {
         if (!result.released && result.blockers.length > 0) {

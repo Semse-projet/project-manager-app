@@ -369,6 +369,7 @@ export default function WorkerTrackerClient({ actorScope }: { actorScope: string
   const [trackerLocalState, setTrackerLocalState] = useState<TrackerLocalState>(() => createTrackerLocalState());
   const [isOnline, setIsOnline] = useState(true);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [hasUnassignedLocalWork, setHasUnassignedLocalWork] = useState(false);
   const [autoSyncStopped, setAutoSyncStopped] = useState(false);
   const [proximityCheckInMode, setProximityCheckInMode] = useState<ProximityCheckInMode>("ask");
   const [proximityConfig, setProximityConfig] = useState<ProximityConfigView | null>(null);
@@ -394,7 +395,7 @@ export default function WorkerTrackerClient({ actorScope }: { actorScope: string
     } else {
       clearTrackerLocalState(window.localStorage, actorScope);
     }
-  }, []);
+  }, [actorScope]);
 
   const loadTracker = useCallback(async () => {
     // fetchActiveTimer() gets its own .catch() (not a bare call inside Promise.all)
@@ -587,6 +588,9 @@ export default function WorkerTrackerClient({ actorScope }: { actorScope: string
 
   useEffect(() => {
     const storedState = readTrackerLocalState(window.localStorage, actorScope);
+    // Historical queues have no owner. Preserve them without adopting their data
+    // into the current account or displaying another person's hours.
+    setHasUnassignedLocalWork(hasTrackerLocalWork(readTrackerLocalState(window.localStorage)));
     setTrackerLocalState(storedState);
     setIsOnline(navigator.onLine);
 
@@ -1227,6 +1231,16 @@ export default function WorkerTrackerClient({ actorScope }: { actorScope: string
               Reintentar ahora
             </button>
           ) : null}
+        </div>
+      ) : null}
+
+      {hasUnassignedLocalWork ? (
+        <div role="status" style={syncBannerStyle("warning")}>
+          <strong style={{ color: "var(--ink)", fontSize: "13px" }}>Jornada anterior conservada</strong>
+          <span style={{ color: "var(--muted)", fontSize: "13px", lineHeight: 1.45 }}>
+            Hay tiempo guardado en este dispositivo cuya cuenta necesita verificarse antes de sincronizarlo.
+            Conserva los datos del navegador y solicita ayuda para recuperar esa jornada.
+          </span>
         </div>
       ) : null}
 
