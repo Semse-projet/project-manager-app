@@ -154,7 +154,7 @@ test("getMyCapabilities requests memberships scoped to the actor's own userId an
 
 // ── Verification requests (AUDIT_REMEDIATION_PLAN.md 2.28) ────────────────────
 
-function createServiceWithWorkspaceMemory() {
+function createServiceWithWorkspaceMemory(options: { attestationFails?: boolean } = {}) {
   const stored = new Map<string, { id: string; body?: string }>();
   const workspaceMemory = {
     async replaceDecision(record: { id: string; body?: string }, expectedBody: string | undefined) {
@@ -176,6 +176,7 @@ function createServiceWithWorkspaceMemory() {
   const repository = {
     async findUserById() { return { id: "usr_target", verificationStatus: "unverified" }; },
     async verifyUser(input: Record<string, unknown>) {
+      if (options.attestationFails && input.attestation) throw new Error("Attestation transaction failed");
       if (input.review) {
         const review = input.review as { record: { id: string; body?: string }; expectedBody?: string };
         await workspaceMemory.replaceDecision(review.record, review.expectedBody);
@@ -367,4 +368,14 @@ void test("getIdentityAttestation rejects reading someone else's attestation wit
     ),
     /Cannot read this user/,
   );
+});
+
+// #609 regression retained against the new atomic repository contract.
+test("a failed attestation transaction leaves the request pending and no attestation", async () => {
+  const { service, attestations } = createServiceWithWorkspaceMemory({ attestationFails: true });
+  await service.requestVerification({ tenantId: "tnt", orgId: "org", userId: "usr_pro", roles: ["PRO"], targetUserId: "usr_pro", verificationType: "id_document" });
+  await assert.rejects(service.reviewVerificationRequest({ tenantId: "tnt", orgId: "org", userId: "admin", roles: ["OPS_ADMIN"], targetUserId: "usr_pro", verificationType: "id_document", decision: "approved", requestId: "r1" }), /Attestation transaction failed/);
+  assert.equal(attestations.length, 0);
+  const pending = await service.listVerificationRequests({ tenantId: "tnt", orgId: "org", userId: "admin", roles: ["OPS_ADMIN"] });
+  assert.equal(pending.length, 1);
 });

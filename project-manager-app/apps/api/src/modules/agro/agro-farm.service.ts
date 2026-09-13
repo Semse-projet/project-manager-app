@@ -85,9 +85,7 @@ export class AgroFarmService {
     const unit = await this.repo.findUnit(unitId);
     if (!unit) throw new NotFoundException(`Farm unit not found: ${unitId}`);
     const farm = await this.repo.findFarm(unit.farmId);
-    if (!ownerId || !farm || farm.ownerId !== ownerId) {
-      throw new NotFoundException(`Farm unit not found: ${unitId}`);
-    }
+    if (!farm || farm.ownerId !== ownerId) throw new NotFoundException(`Farm unit not found: ${unitId}`);
     return unit;
   }
 
