@@ -5,7 +5,7 @@ import { DeveloperRuntimeShellService } from "../dist/modules/developer-runtime/
 import { DeveloperRuntimeService } from "../dist/modules/developer-runtime/developer-runtime.service.js";
 import { DeveloperRuntimeValidationService } from "../dist/modules/developer-runtime/developer-runtime.validation.service.js";
 
-function createService() {
+function createService(skillMatcher?: any) {
   const sessions = new Map();
   const missions = new Map();
   const repository = {
@@ -36,6 +36,7 @@ function createService() {
     { enqueueExecution: async () => undefined } as any,
     new DeveloperRuntimeShellService(),
     new DeveloperRuntimeValidationService(),
+    skillMatcher ?? { matchForAgent: () => [], listForAgent: () => [] },
   );
 }
 
@@ -88,4 +89,64 @@ test("developer runtime service exposes catalog with tools", () => {
   assert.ok(Array.isArray(catalog.tools));
   assert.ok(catalog.tools?.includes("runBuild"));
   assert.ok(catalog.agents.some((agent) => agent.role === "qa-agent"));
+});
+
+test("developer runtime service attaches matched skills to each plan step", async () => {
+  const skillMatcher = {
+    matchForAgent(_intent, agent) {
+      if (agent === "qa-agent") return [{ skill: { name: "qa-release-aaa" } }];
+      return [];
+    },
+    listForAgent: () => [],
+  };
+  const service = createService(skillMatcher);
+  const session = await service.createSession(
+    {
+      repoId: "project-manager-app",
+      branch: "main",
+      goal: "Corrige el build del repo",
+      selectedAgents: [],
+    },
+    { tenantId: "tnt_test", orgId: "org_test", userId: "usr_test" },
+    "req_test",
+  );
+
+  const mission = await service.createMission(
+    session.id,
+    {
+      intent: {
+        goal: "Corrige el build del repo",
+        category: "bugfix",
+        confidence: 0.9,
+        riskLevel: "medium",
+        requiresApproval: true,
+        repoId: "project-manager-app",
+        branch: "main",
+      },
+    },
+    { tenantId: "tnt_test", orgId: "org_test", userId: "usr_test" },
+    "req_test",
+  );
+
+  const qaStep = mission.plan.find((step) => step.agent === "qa-agent");
+  const otherStep = mission.plan.find((step) => step.agent !== "qa-agent");
+  assert.ok(qaStep, "expected a qa-agent step in the bugfix plan");
+  assert.deepEqual(qaStep.skills, ["qa-release-aaa"]);
+  assert.deepEqual(otherStep?.skills, []);
+});
+
+test("developer runtime service catalog exposes each agent's compatible skills", () => {
+  const skillMatcher = {
+    matchForAgent: () => [],
+    listForAgent(agentRole) {
+      return agentRole === "qa-agent" ? [{ name: "qa-release-aaa" }] : [];
+    },
+  };
+  const service = createService(skillMatcher);
+  const catalog = service.getCatalog() as { agents: Array<{ role: string; skills: string[] }> };
+
+  const qaAgent = catalog.agents.find((agent) => agent.role === "qa-agent");
+  const otherAgent = catalog.agents.find((agent) => agent.role !== "qa-agent");
+  assert.deepEqual(qaAgent?.skills, ["qa-release-aaa"]);
+  assert.deepEqual(otherAgent?.skills, []);
 });

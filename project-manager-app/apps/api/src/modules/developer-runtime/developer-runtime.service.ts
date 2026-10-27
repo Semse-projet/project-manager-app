@@ -31,6 +31,7 @@ import { DeveloperRuntimeQueueService } from "../../infrastructure/queue/develop
 import { DeveloperRuntimeRepository } from "./developer-runtime.repository.js";
 import { DeveloperRuntimeShellService } from "./developer-runtime.shell.service.js";
 import { DeveloperRuntimeValidationService } from "./developer-runtime.validation.service.js";
+import { SkillMatcherService } from "../skills/skill-matcher.service.js";
 
 function nowIso() {
   return new Date().toISOString();
@@ -102,6 +103,7 @@ function buildPlanForCategory(intent: DeveloperRuntimeIntentTask): DeveloperRunt
     riskLevel: step.riskLevel,
     approvalRequired: step.approvalRequired,
     verificationRule: step.verificationRule,
+    skills: [],
     status: "pending",
   }));
 }
@@ -114,6 +116,7 @@ export class DeveloperRuntimeService {
     private readonly queueService: DeveloperRuntimeQueueService,
     private readonly shellService: DeveloperRuntimeShellService,
     private readonly validationService: DeveloperRuntimeValidationService,
+    private readonly skillMatcher: SkillMatcherService,
   ) {}
 
   async listSessions(input: {
@@ -176,11 +179,17 @@ export class DeveloperRuntimeService {
     };
 
     const missionId = session.missionId;
-    const plan = buildPlanForCategory(intent).map((step) => ({
-      ...step,
-      missionId,
-      approvalRequired: this.approvalService.evaluateStep(step).approvalRequired,
-    }));
+    const plan = buildPlanForCategory(intent).map((step) => {
+      const skills = this.skillMatcher
+        .matchForAgent(intent.category, step.agent, intent.goal)
+        .map((match) => match.skill.name);
+      return {
+        ...step,
+        missionId,
+        skills,
+        approvalRequired: this.approvalService.evaluateStep(step).approvalRequired,
+      };
+    });
     const validationPreview = this.validationService.buildPreview({
       id: missionId,
       sessionId,
@@ -242,7 +251,10 @@ export class DeveloperRuntimeService {
     return {
       autonomyLevels: SEMSE_DEVELOPER_RUNTIME_AUTONOMY_ORDER,
       events: SEMSE_DEVELOPER_RUNTIME_EVENTS,
-      agents: Object.values(DEVELOPER_RUNTIME_AGENTS),
+      agents: Object.values(DEVELOPER_RUNTIME_AGENTS).map((agent) => ({
+        ...agent,
+        skills: this.skillMatcher.listForAgent(agent.role).map((skill) => skill.name),
+      })),
       tools: this.shellService.getSupportedTools(),
       commandTemplates: SEMSE_DEVELOPER_RUNTIME_COMMAND_TEMPLATES,
       commandTemplatePolicies: SEMSE_DEVELOPER_RUNTIME_COMMAND_TEMPLATE_POLICIES,

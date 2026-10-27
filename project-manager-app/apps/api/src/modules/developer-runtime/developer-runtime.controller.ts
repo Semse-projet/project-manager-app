@@ -270,7 +270,7 @@ export class DeveloperRuntimeController {
           },
           mission: {
             ...parsed.mission,
-            plan: parsed.mission.plan ?? [],
+            plan: (parsed.mission.plan ?? []).map((step) => ({ ...step, skills: step.skills ?? [] })),
           },
           logs: parsed.logs ?? [],
           validations: parsed.validations ?? [],
@@ -310,7 +310,7 @@ export class DeveloperRuntimeController {
           },
           mission: {
             ...parsed.mission,
-            plan: parsed.mission.plan ?? [],
+            plan: (parsed.mission.plan ?? []).map((step) => ({ ...step, skills: step.skills ?? [] })),
           },
           logs: parsed.logs ?? [],
           validations: parsed.validations ?? [],

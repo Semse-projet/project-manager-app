@@ -9,6 +9,7 @@ type MockSkill = {
   description: string;
   intents: string[];
   tags: string[];
+  agents: string[];
   body: string;
   version: string;
   relatedSkills: string[];
@@ -22,6 +23,7 @@ function makeSkill(overrides: Partial<MockSkill>): MockSkill {
     description: overrides.description ?? "A test skill",
     intents: overrides.intents ?? [],
     tags: overrides.tags ?? [],
+    agents: overrides.agents ?? [],
     body: overrides.body ?? "This skill helps with testing.",
     version: "1.0.0",
     relatedSkills: [],
@@ -163,4 +165,93 @@ test("skill-matcher: listAvailable returns skill metadata without body", () => {
   assert.ok(!("body" in list[0]!));
   assert.ok(Array.isArray(list[0]!.tags));
   assert.ok(Array.isArray(list[0]!.intents));
+});
+
+// ── matchForAgent (agents.agent-skills-aaa) ────────────────────────────────────
+
+test("skill-matcher: matchForAgent prioritizes agent affinity over intent alone", () => {
+  const skills = [
+    makeSkill({ name: "backend-skill", intents: ["build_api"], agents: ["backend-agent"] }),
+    makeSkill({ name: "generic-skill", intents: ["build_api"], agents: [] }),
+  ];
+  const service = new SkillMatcherService(makeLoader(skills));
+
+  const results = service.matchForAgent("build_api", "backend-agent");
+
+  assert.equal(results[0]!.skill.name, "backend-skill");
+  assert.equal(results[0]!.matchedBy, "agent");
+});
+
+test("skill-matcher: matchForAgent excludes skills affine to a different agent", () => {
+  const skills = [
+    makeSkill({ name: "frontend-only", intents: ["build_api"], agents: ["frontend-agent"] }),
+  ];
+  const service = new SkillMatcherService(makeLoader(skills));
+
+  const results = service.matchForAgent("build_api", "backend-agent");
+
+  assert.equal(results.length, 0);
+});
+
+test("skill-matcher: matchForAgent still includes skills with no declared agents", () => {
+  const skills = [
+    makeSkill({ name: "generic-skill", intents: ["build_api"], agents: [] }),
+  ];
+  const service = new SkillMatcherService(makeLoader(skills));
+
+  const results = service.matchForAgent("build_api", "backend-agent");
+
+  assert.equal(results.length, 1);
+  assert.equal(results[0]!.skill.name, "generic-skill");
+});
+
+test("skill-matcher: matchForAgent is case-insensitive", () => {
+  const skills = [makeSkill({ name: "backend-skill", intents: ["build_api"], agents: ["Backend-Agent"] })];
+  const service = new SkillMatcherService(makeLoader(skills));
+
+  const results = service.matchForAgent("build_api", "backend-agent");
+
+  assert.equal(results.length, 1);
+  assert.equal(results[0]!.matchedBy, "agent");
+});
+
+test("skill-matcher: matchForIntent without an agent behaves exactly as before this change", () => {
+  const skills = [
+    makeSkill({ name: "backend-skill", intents: ["build_api"], agents: ["backend-agent"] }),
+    makeSkill({ name: "frontend-skill", intents: ["build_api"], agents: ["frontend-agent"] }),
+  ];
+  const service = new SkillMatcherService(makeLoader(skills));
+
+  const results = service.matchForIntent("build_api");
+
+  assert.equal(results.length, 2);
+  assert.ok(results.every((r) => r.matchedBy === "intent"));
+});
+
+test("skill-matcher: buildForAgent combines matchForAgent and context build", () => {
+  const skill = makeSkill({
+    name: "backend-skill",
+    intents: ["build_api"],
+    agents: ["backend-agent"],
+    body: "Backend build guide.",
+  });
+  const service = new SkillMatcherService(makeLoader([skill]));
+
+  const result = service.buildForAgent("build_api", "backend-agent");
+
+  assert.ok(result.includes("Backend build guide."));
+});
+
+test("skill-matcher: listForAgent returns only skills affine to that agent", () => {
+  const skills = [
+    makeSkill({ name: "backend-skill", agents: ["backend-agent"] }),
+    makeSkill({ name: "frontend-skill", agents: ["frontend-agent"] }),
+    makeSkill({ name: "generic-skill", agents: [] }),
+  ];
+  const service = new SkillMatcherService(makeLoader(skills));
+
+  const list = service.listForAgent("backend-agent");
+
+  assert.equal(list.length, 1);
+  assert.equal(list[0]!.name, "backend-skill");
 });
