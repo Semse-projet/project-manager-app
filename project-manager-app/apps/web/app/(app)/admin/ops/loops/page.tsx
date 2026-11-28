@@ -6,8 +6,9 @@
  * de propuestas (aceptar/rechazar alimenta la memoria de rechazos).
  */
 import { useCallback, useEffect, useState } from "react";
-import { Pause, Play, RefreshCw, Repeat } from "lucide-react";
+import { Check, Pause, Play, Power, RefreshCw, Repeat, X } from "lucide-react";
 import { AdminPageHeader } from "../../../../components/admin/AdminPageHeader";
+import { Banner, Button, Empty, PageStack, Panel, Pill, toneFill } from "../../../../../components/module-surface/ui";
 
 type LoopState = {
   paused: boolean;
@@ -48,14 +49,6 @@ function formatTimestamp(value?: string | null) {
   if (!value) return "—";
   return new Date(value).toLocaleString("es-MX", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 }
-
-const cardStyle: React.CSSProperties = {
-  border: "1px solid rgba(148,163,184,0.2)",
-  borderRadius: 12,
-  padding: 16,
-  marginBottom: 16,
-  background: "rgba(15,23,42,0.4)"
-};
 
 export default function PermanentLoopsPage() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
@@ -117,109 +110,153 @@ export default function PermanentLoopsPage() {
   };
 
   return (
-    <div style={{ padding: 24, maxWidth: 960 }}>
-      <AdminPageHeader
-        title="Permanent Loops"
-        subtitle="Agentes de fondo que detectan problemas y proponen — nunca mergean (ADR-021 P4)."
-        icon={Repeat}
-        iconColor="#22d3ee"
-        iconBg="rgba(34,211,238,.12)"
-        showBack={false}
-        actions={
-          <button onClick={() => void load()} title="Refrescar" style={{ background: "none", border: "none", cursor: "pointer", color: "inherit" }}>
-            <RefreshCw size={18} />
-          </button>
-        }
-      />
-      <p style={{ marginBottom: 20 }}>
-        Kill switch global:{" "}
-        <strong style={{ color: enabled ? "#34d399" : "#fbbf24" }}>
-          {enabled === null ? "…" : enabled ? "ACTIVO (AUTONOMY_LOOPS_ENABLED=true)" : "APAGADO"}
-        </strong>
-      </p>
-      {error ? <p style={{ color: "#f87171" }}>Error: {error}</p> : null}
+    <div style={{ padding: 24 }}>
+      <PageStack maxWidth={960}>
+        <AdminPageHeader
+          title="Permanent Loops"
+          subtitle="Agentes de fondo que detectan problemas y proponen — nunca mergean (ADR-021 P4)."
+          icon={Repeat}
+          iconColor="var(--signal)"
+          iconBg={toneFill("signal", 14)}
+          showBack={false}
+          actions={
+            <Button icon={RefreshCw} onClick={() => void load()}>Refrescar</Button>
+          }
+        />
 
-      {loops.map((loop) => {
-        const loopDecisions = decisions[loop.definition.id];
-        return (
-          <div key={loop.definition.id} style={cardStyle}>
-            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-              <h2 style={{ fontSize: 16, fontWeight: 600, margin: 0, fontFamily: "monospace" }}>{loop.definition.id}</h2>
-              <span style={{ fontSize: 12, opacity: 0.7 }}>cron {loop.definition.schedule}</span>
-              {loop.state?.paused ? (
-                <span style={{ fontSize: 12, color: "#fbbf24" }}>PAUSADO</span>
-              ) : null}
-              <button
-                onClick={() => void togglePause(loop)}
-                disabled={busy === loop.definition.id}
-                style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, border: "1px solid rgba(148,163,184,0.3)", background: "none", color: "inherit", cursor: "pointer" }}
-              >
-                {loop.state?.paused ? <Play size={14} /> : <Pause size={14} />}
-                {loop.state?.paused ? "Reanudar" : "Pausar"}
-              </button>
-            </div>
-
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12, marginTop: 12, fontSize: 13 }}>
-              <div>Último ciclo<br /><strong>{formatTimestamp(loop.state?.lastCycleAt)}</strong> {loop.state?.lastCycleStatus ? `(${loop.state.lastCycleStatus})` : ""}</div>
-              <div>Ciclos ✓ / skip<br /><strong>{loop.state?.cyclesCompleted ?? 0} / {loop.state?.cyclesSkipped ?? 0}</strong></div>
-              <div>Hallazgos<br /><strong>{loop.state?.findingsRecorded ?? 0}</strong></div>
-              <div>Propuestas abiertas<br /><strong>{loop.openProposals} / {loop.definition.stopCriteria.maxOpenProposals}</strong></div>
-              <div>Tokens consumidos<br /><strong>{loop.state?.tokensConsumed ?? 0} / {loop.definition.budgetPerCycle.maxTokens} por ciclo</strong></div>
-              <div>Métrica de éxito<br /><strong style={{ fontFamily: "monospace" }}>{loop.definition.successMetric}</strong></div>
-            </div>
-
-            <div style={{ marginTop: 12 }}>
-              {loopDecisions ? (
-                loopDecisions.length === 0 ? (
-                  <p style={{ fontSize: 13, opacity: 0.6 }}>Sin hallazgos registrados.</p>
-                ) : (
-                  <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 8 }}>
-                    {loopDecisions.map((decision) => (
-                      <li key={decision.id} style={{ fontSize: 13, border: "1px solid rgba(148,163,184,0.15)", borderRadius: 8, padding: 10 }}>
-                        <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
-                          <span style={{ fontFamily: "monospace", fontSize: 11, opacity: 0.7 }}>[{decision.kind}]</span>
-                          <span>{decision.rationale}</span>
-                          {decision.confidence !== null ? <span style={{ opacity: 0.6 }}>conf {decision.confidence}</span> : null}
-                          <span style={{ marginLeft: "auto", opacity: 0.6 }}>{formatTimestamp(decision.createdAt)}</span>
-                        </div>
-                        {decision.decision === "proposed" && decision.outcome === "pending_review" ? (
-                          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                            <button
-                              onClick={() => void resolveDecision(loop.definition.id, decision.id, "accepted")}
-                              disabled={busy === decision.id}
-                              style={{ padding: "4px 10px", borderRadius: 6, border: "1px solid rgba(16,185,129,0.4)", background: "rgba(16,185,129,0.12)", color: "#34d399", cursor: "pointer" }}
-                            >
-                              Aceptar
-                            </button>
-                            <button
-                              onClick={() => void resolveDecision(loop.definition.id, decision.id, "rejected")}
-                              disabled={busy === decision.id}
-                              style={{ padding: "4px 10px", borderRadius: 6, border: "1px solid rgba(239,68,68,0.4)", background: "rgba(239,68,68,0.12)", color: "#f87171", cursor: "pointer" }}
-                            >
-                              Rechazar
-                            </button>
-                          </div>
-                        ) : (
-                          <div style={{ marginTop: 4, fontSize: 12, opacity: 0.6 }}>
-                            {decision.decision}{decision.outcome ? ` → ${decision.outcome}` : ""}
-                          </div>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )
-              ) : (
-                <button
-                  onClick={() => void loadDecisions(loop.definition.id)}
-                  style={{ fontSize: 13, background: "none", border: "none", color: "#60a5fa", cursor: "pointer", padding: 0 }}
-                >
-                  Ver hallazgos y propuestas →
-                </button>
-              )}
-            </div>
+        <Panel>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <Power size={16} style={{ color: enabled ? "var(--ok)" : "var(--warn)" }} aria-hidden />
+            <span style={{ fontSize: 13, fontWeight: 700, color: "var(--ink)" }}>Kill switch global</span>
+            {enabled === null ? (
+              <Pill tone="muted">Consultando…</Pill>
+            ) : enabled ? (
+              <Pill tone="ok">ACTIVO</Pill>
+            ) : (
+              <Pill tone="warn">APAGADO</Pill>
+            )}
+            <span style={{ fontSize: 12, color: "var(--faint)", fontFamily: "var(--font-mono)" }}>
+              AUTONOMY_LOOPS_ENABLED={enabled ? "true" : "false"}
+            </span>
           </div>
-        );
-      })}
+        </Panel>
+
+        {error ? <Banner tone="error">No se pudieron cargar los loops: {error}</Banner> : null}
+
+        {!error && enabled !== null && loops.length === 0 ? (
+          <Panel>
+            <Empty icon={Repeat} title="Sin loops registrados" description="Cuando se registre un Permanent Loop aparecerá aquí con sus métricas y propuestas." />
+          </Panel>
+        ) : null}
+
+        {loops.map((loop) => {
+          const loopDecisions = decisions[loop.definition.id];
+          const paused = Boolean(loop.state?.paused);
+          return (
+            <Panel
+              key={loop.definition.id}
+              title={<span style={{ fontFamily: "var(--font-mono)" }}>{loop.definition.id}</span>}
+              icon={Repeat}
+              actions={
+                <>
+                  <Pill tone="muted">cron {loop.definition.schedule}</Pill>
+                  {paused ? <Pill tone="warn">PAUSADO</Pill> : <Pill tone="ok">EN MARCHA</Pill>}
+                  <Button
+                    icon={paused ? Play : Pause}
+                    onClick={() => void togglePause(loop)}
+                    busy={busy === loop.definition.id}
+                  >
+                    {paused ? "Reanudar" : "Pausar"}
+                  </Button>
+                </>
+              }
+            >
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
+                <Metric label="Último ciclo" value={formatTimestamp(loop.state?.lastCycleAt)} hint={loop.state?.lastCycleStatus ?? undefined} />
+                <Metric label="Ciclos ✓ / skip" value={`${loop.state?.cyclesCompleted ?? 0} / ${loop.state?.cyclesSkipped ?? 0}`} />
+                <Metric label="Hallazgos" value={String(loop.state?.findingsRecorded ?? 0)} />
+                <Metric
+                  label="Propuestas abiertas"
+                  value={`${loop.openProposals} / ${loop.definition.stopCriteria.maxOpenProposals}`}
+                  tone={loop.openProposals >= loop.definition.stopCriteria.maxOpenProposals ? "warn" : undefined}
+                />
+                <Metric label="Tokens consumidos" value={`${loop.state?.tokensConsumed ?? 0}`} hint={`máx. ${loop.definition.budgetPerCycle.maxTokens} por ciclo`} />
+                <Metric label="Métrica de éxito" value={loop.definition.successMetric} mono />
+              </div>
+
+              <div style={{ marginTop: 14 }}>
+                {loopDecisions ? (
+                  loopDecisions.length === 0 ? (
+                    <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>Sin hallazgos registrados.</p>
+                  ) : (
+                    <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 8 }}>
+                      {loopDecisions.map((decision) => (
+                        <li key={decision.id} style={{ fontSize: 13, border: "1px solid var(--border)", background: "var(--raised)", borderRadius: 10, padding: 12, color: "var(--ink)" }}>
+                          <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+                            <Pill tone="violet">{decision.kind}</Pill>
+                            <span style={{ flex: "1 1 240px", minWidth: 0 }}>{decision.rationale}</span>
+                            {decision.confidence !== null ? <span style={{ color: "var(--muted)", fontSize: 12 }}>conf {decision.confidence}</span> : null}
+                            <span style={{ color: "var(--faint)", fontSize: 12 }}>{formatTimestamp(decision.createdAt)}</span>
+                          </div>
+                          {decision.decision === "proposed" && decision.outcome === "pending_review" ? (
+                            <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                              <Button
+                                variant="primary"
+                                icon={Check}
+                                onClick={() => void resolveDecision(loop.definition.id, decision.id, "accepted")}
+                                busy={busy === decision.id}
+                              >
+                                Aceptar
+                              </Button>
+                              <Button
+                                variant="danger"
+                                icon={X}
+                                onClick={() => void resolveDecision(loop.definition.id, decision.id, "rejected")}
+                                disabled={busy === decision.id}
+                              >
+                                Rechazar
+                              </Button>
+                            </div>
+                          ) : (
+                            <div style={{ marginTop: 6, fontSize: 12, color: "var(--muted)" }}>
+                              {decision.decision}{decision.outcome ? ` → ${decision.outcome}` : ""}
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )
+                ) : (
+                  <Button variant="ghost" onClick={() => void loadDecisions(loop.definition.id)}>
+                    Ver hallazgos y propuestas →
+                  </Button>
+                )}
+              </div>
+            </Panel>
+          );
+        })}
+      </PageStack>
+    </div>
+  );
+}
+
+function Metric({ label, value, hint, tone, mono }: { label: string; value: string; hint?: string; tone?: "warn"; mono?: boolean }) {
+  return (
+    <div style={{ background: "var(--raised)", border: "1px solid var(--border)", borderRadius: 10, padding: "10px 12px", minWidth: 0 }}>
+      <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".04em", textTransform: "uppercase", color: "var(--muted)" }}>{label}</div>
+      <div
+        style={{
+          marginTop: 4,
+          fontSize: mono ? 12 : 15,
+          fontWeight: 800,
+          color: tone ? `var(--${tone})` : "var(--ink)",
+          fontFamily: mono ? "var(--font-mono)" : undefined,
+          overflowWrap: "anywhere"
+        }}
+      >
+        {value}
+      </div>
+      {hint ? <div style={{ marginTop: 2, fontSize: 11, color: "var(--faint)" }}>{hint}</div> : null}
     </div>
   );
 }
