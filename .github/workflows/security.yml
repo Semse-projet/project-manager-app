@@ -6,15 +6,14 @@ name: Security scans
 #    and uploaded so it can be triaged without blocking unrelated work.
 #  - secret-scan: gitleaks over the commits a PR or push adds (not the whole
 #    history, whose known false positives were reviewed in the audit).
-#  - codeql: JavaScript/TypeScript SAST on pushes to main, weekly and on
-#    demand; results land in the repository's Security tab.
+#  - SAST: not added here. The repository already runs GitHub's CodeQL
+#    "default setup" (javascript-typescript + python) on PRs and main; an
+#    extra advanced CodeQL workflow would be rejected while default setup is on.
 
 on:
   pull_request:
   push:
     branches: [main]
-  schedule:
-    - cron: "17 6 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -26,7 +25,6 @@ concurrency:
 
 jobs:
   dependency-audit:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -104,40 +102,3 @@ jobs:
           fi
           echo "Scanning ${range}"
           gitleaks git --redact --no-banner --log-opts="${range}" --exit-code 1
-
-  codeql:
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      security-events: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
-        with:
-          languages: javascript-typescript
-          build-mode: none
-          config: |
-            paths:
-              - project-manager-app/apps/api/src
-              - project-manager-app/apps/web
-              - project-manager-app/apps/worker/src
-              - project-manager-app/packages
-            paths-ignore:
-              - "**/node_modules/**"
-              - "**/dist/**"
-              - "**/.next/**"
-              - "**/test/**"
-              - "**/tests/**"
-              - "**/*.test.ts"
-
-      - name: Analyze
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
-        with:
-          category: "/language:javascript-typescript"
