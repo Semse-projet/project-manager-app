@@ -1,0 +1,143 @@
+name: Security scans
+
+# Audit M7 (2026-11-25): CI had no dependency audit, secret scanning or SAST.
+#  - dependency-audit: `pnpm audit --prod` on every PR/push. Blocks only on
+#    CRITICAL advisories; the full report (high/moderate included) is printed
+#    and uploaded so it can be triaged without blocking unrelated work.
+#  - secret-scan: gitleaks over the commits a PR or push adds (not the whole
+#    history, whose known false positives were reviewed in the audit).
+#  - codeql: JavaScript/TypeScript SAST on pushes to main, weekly and on
+#    demand; results land in the repository's Security tab.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-audit:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: project-manager-app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.33.0
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+
+      - name: pnpm audit (production dependencies)
+        run: |
+          set +e
+          pnpm audit --prod --json > pnpm-audit.json
+          pnpm audit --prod
+          pnpm audit --prod --audit-level=critical > /dev/null
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Critical advisories in production dependencies (see report above)."
+          fi
+          exit "$status"
+
+      - name: Upload audit report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pnpm-audit
+          path: project-manager-app/pnpm-audit.json
+          retention-days: 14
+
+  secret-scan:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: 8.30.1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks (checksum verified)
+        run: |
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSLO "${base}/${tarball}"
+          curl -fsSLO "${base}/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep " ${tarball}\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum -c -
+          tar -xzf "${tarball}" gitleaks
+          sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: Scan new commits for secrets
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            range="${HEAD_SHA}~1..${HEAD_SHA}"
+          else
+            range="${BASE_SHA}..${HEAD_SHA}"
+          fi
+          echo "Scanning ${range}"
+          gitleaks git --redact --no-banner --log-opts="${range}" --exit-code 1
+
+  codeql:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          config: |
+            paths:
+              - project-manager-app/apps/api/src
+              - project-manager-app/apps/web
+              - project-manager-app/apps/worker/src
+              - project-manager-app/packages
+            paths-ignore:
+              - "**/node_modules/**"
+              - "**/dist/**"
+              - "**/.next/**"
+              - "**/test/**"
+              - "**/tests/**"
+              - "**/*.test.ts"
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          category: "/language:javascript-typescript"
