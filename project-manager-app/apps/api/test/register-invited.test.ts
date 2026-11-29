@@ -4,6 +4,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { InvitationsService } from "../dist/modules/organizations/invitations.service.js";
 
+// Audit M6: contact hashing has no hard-coded key any more.
+process.env.SEMSE_INVITATION_HASH_KEY ??= "test-invitation-hash-key-0123456789";
+
 type Row = Record<string, any>;
 
 function makeWorld(opts: { emailOk?: boolean; existingUserEmail?: string } = {}) {

@@ -68,9 +68,17 @@ export function hashToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
+// Audit M6: no hard-coded fallback key. Without SEMSE_INVITATION_HASH_KEY or
+// AUTH_SECRET the contact hashes would be reproducible by anyone reading the
+// repo, so we fail loudly instead (same rule as trust-passport.service.ts).
+export function invitationHashKey(env: NodeJS.ProcessEnv = process.env): string {
+  const key = env.SEMSE_INVITATION_HASH_KEY?.trim() || env.AUTH_SECRET?.trim();
+  if (!key) throw new Error("SEMSE_INVITATION_HASH_KEY or AUTH_SECRET must be set");
+  return key;
+}
+
 function hashContact(email: string): string {
-  const key = process.env.SEMSE_INVITATION_HASH_KEY ?? process.env.AUTH_SECRET ?? "semse-invitation-dev-key";
-  return crypto.createHmac("sha256", key).update(email).digest("hex");
+  return crypto.createHmac("sha256", invitationHashKey()).update(email).digest("hex");
 }
 
 function newToken(): string {

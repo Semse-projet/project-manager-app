@@ -24,6 +24,7 @@ import { SemseLoggerService } from "./infrastructure/observability/semse-logger.
 import { resolveRequestId, resolveTraceId } from "./common/request-id.js";
 import { HEADER_IDENTITY_OPT_IN_ENV, headerIdentityAllowed } from "./common/request-context.js";
 import { assertUploadsSigningConfiguration, resolveSignedGetMode } from "./infrastructure/storage/signed-url.js";
+import { API_DOCS_JSON_PATH, API_DOCS_PATH, apiDocsEnabled } from "./config/api-docs.js";
 
 type ObservableRequest = FastifyRequest & {
   requestId?: string;
@@ -33,6 +34,8 @@ type ObservableRequest = FastifyRequest & {
 };
 
 async function bootstrap(): Promise<void> {
+  // Audit M2: Swagger is not mounted in production unless SEMSE_API_DOCS_ENABLED=true.
+  const docsEnabled = apiDocsEnabled();
   // Audit A1: refuse to boot in production with signed reads on and no signing secret.
   const uploadsSigning = assertUploadsSigningConfiguration();
   const app = await NestFactory.create<NestFastifyApplication>(
@@ -116,7 +119,7 @@ async function bootstrap(): Promise<void> {
         status: "ok",
         service: "semse-api",
         health: "/v1/health",
-        docs: "/v1/docs"
+        ...(docsEnabled ? { docs: `/${API_DOCS_PATH}` } : {})
       }
     });
   });
@@ -161,20 +164,27 @@ async function bootstrap(): Promise<void> {
     done();
   });
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle("SEMSE API")
-    .setDescription("Operational API for the SEMSE platform runtime")
-    .setVersion("1.0.0")
-    .addBearerAuth()
-    .addSecurityRequirements("bearer")
-    .build();
-  const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup("v1/docs", app, swaggerDocument, {
-    jsonDocumentUrl: "v1/docs-json"
-  });
+  if (docsEnabled) {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle("SEMSE API")
+      .setDescription("Operational API for the SEMSE platform runtime")
+      .setVersion("1.0.0")
+      .addBearerAuth()
+      .addSecurityRequirements("bearer")
+      .build();
+    const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup(API_DOCS_PATH, app, swaggerDocument, {
+      jsonDocumentUrl: API_DOCS_JSON_PATH
+    });
+  }
 
   await app.listen(port, host);
-  logger.info("api_bootstrap_complete", { host, port, docsPath: "/v1/docs", docsJsonPath: "/v1/docs-json" });
+  logger.info("api_bootstrap_complete", {
+    host,
+    port,
+    docsPath: docsEnabled ? `/${API_DOCS_PATH}` : null,
+    docsJsonPath: docsEnabled ? `/${API_DOCS_JSON_PATH}` : null
+  });
 }
 
 bootstrap().catch((error) => {
