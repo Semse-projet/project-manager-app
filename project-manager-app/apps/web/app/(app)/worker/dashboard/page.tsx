@@ -364,7 +364,7 @@ export default function WorkerDashboardPage() {
                     padding: "14px",
                     borderRadius: "12px",
                     border: "1px solid var(--border)",
-                    background: "#0d1220",
+                    background: "var(--surface)",
                     textDecoration: "none",
                     color: "var(--ink)",
                   }}

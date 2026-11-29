@@ -11,8 +11,8 @@ import Link from "next/link";
  * Every color resolves to a theme token from apps/web/app/globals.css
  * (`--ok`, `--warn`, `--error`, `--brand`, `--violet`, `--signal`, `--muted`),
  * and translucent fills use `color-mix()` over the same token, so the screens
- * stay correct in both the dark (default) and light themes — unlike the
- * `@semse/ui` StatusBadge, which hardcodes dark-theme Tailwind shades.
+ * stay correct in both the dark (default) and light themes. `@semse/ui`
+ * StatusBadge/StatCard follow the same tokens too (with dark fallbacks).
  */
 
 export type Tone = "ok" | "warn" | "error" | "brand" | "violet" | "signal" | "muted";

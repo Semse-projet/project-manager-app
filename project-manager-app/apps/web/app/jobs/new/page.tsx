@@ -83,7 +83,7 @@ function StepIndicator({ current }: { current: number }) {
                     "flex h-9 w-9 items-center justify-center rounded-full border-2 text-sm font-bold transition-all",
                     done   && "border-emerald-500 bg-emerald-500 text-white",
                     active && "border-brand bg-brand/20 text-brand",
-                    pending && "border-white/[0.12] bg-transparent text-muted"
+                    pending && "border-[var(--border)] bg-transparent text-muted"
                   )}
                   aria-current={active ? "step" : undefined}
                 >
@@ -108,7 +108,7 @@ function StepIndicator({ current }: { current: number }) {
                 <div
                   className={cn(
                     "mx-2 h-0.5 flex-1 rounded-full transition-all",
-                    done ? "bg-emerald-500/50" : "bg-white/[0.07]"
+                    done ? "bg-emerald-500/50" : "bg-[var(--overlay)]"
                   )}
                   aria-hidden
                 />
@@ -204,7 +204,7 @@ export default function PublishJobPage() {
       {/* Breadcrumb */}
       <nav aria-label="Breadcrumb" className="mb-6 flex items-center gap-2 text-xs text-muted">
         <Link href="/" className="hover:text-brand transition-colors">Jobs</Link>
-        <span aria-hidden className="text-white/20">/</span>
+        <span aria-hidden className="text-faint">/</span>
         <span className="text-ink font-medium">Publicar trabajo</span>
       </nav>
 
@@ -222,8 +222,8 @@ export default function PublishJobPage() {
       {/* Runtime banner */}
       {!runtimeEnabled && (
         <div className="mb-5 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-4 py-3">
-          <p className="text-xs font-semibold text-amber-300">Modo simulación</p>
-          <p className="mt-0.5 text-xs text-amber-300/70">
+          <p className="text-xs font-semibold text-[var(--warn)]">Modo simulación</p>
+          <p className="mt-0.5 text-xs text-[var(--warn)] opacity-80">
             Configura NEXT_PUBLIC_SEMSE_RUNTIME_ENABLED=true para crear jobs reales.
           </p>
         </div>
@@ -233,7 +233,7 @@ export default function PublishJobPage() {
       <StepIndicator current={step} />
 
       {/* ── Panel del paso ──────────────────────────────── */}
-      <HtmlInCanvasPanel as="section" className="rounded-2xl border border-white/[0.08] bg-[#0d0d20] p-6" canvasClassName="rounded-2xl" minHeight={360}>
+      <HtmlInCanvasPanel as="section" className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6" canvasClassName="rounded-2xl" minHeight={360}>
         {/* Error */}
         {error && <div className="mb-4"><FeedbackBanner type="error" message={error} /></div>}
 
@@ -285,7 +285,7 @@ export default function PublishJobPage() {
                       "rounded-xl border p-3 text-left transition-all",
                       form.budgetType === opt.value
                         ? "border-brand/50 bg-brand/10"
-                        : "border-white/[0.08] bg-[#131328] hover:border-white/20"
+                        : "border-[var(--border)] bg-[var(--raised)] hover:border-[var(--border-2)]"
                     )}
                   >
                     <p className={cn("text-xs font-semibold", form.budgetType === opt.value ? "text-brand" : "text-ink")}>
@@ -330,7 +330,7 @@ export default function PublishJobPage() {
                       "rounded-xl border p-3 text-left transition-all",
                       form.urgency === opt.value
                         ? opt.color
-                        : "border-white/[0.08] bg-[#131328] hover:border-white/20"
+                        : "border-[var(--border)] bg-[var(--raised)] hover:border-[var(--border-2)]"
                     )}
                   >
                     <p className="text-xs font-semibold text-ink">{opt.label}</p>
@@ -358,7 +358,7 @@ export default function PublishJobPage() {
               <p className="mt-0.5 text-xs text-muted">Confirma que todo está correcto.</p>
             </div>
 
-            <div className="grid gap-3 rounded-xl border border-white/[0.06] bg-[#131328] p-4 text-sm">
+            <div className="grid gap-3 rounded-xl border border-[var(--border)] bg-[var(--raised)] p-4 text-sm">
               {[
                 { label: "Título",       value: form.title },
                 {
@@ -376,7 +376,7 @@ export default function PublishJobPage() {
                   value: new Date(form.deadline).toLocaleDateString("es-MX")
                 }] : []),
               ].map(({ label, value }) => (
-                <div key={label} className="flex items-start justify-between gap-4 border-b border-white/[0.04] pb-3 last:border-0 last:pb-0">
+                <div key={label} className="flex items-start justify-between gap-4 border-b border-[var(--line)] pb-3 last:border-0 last:pb-0">
                   <span className="text-xs text-muted">{label}</span>
                   <span className="text-right text-xs font-medium text-ink max-w-[60%]">{value}</span>
                 </div>
@@ -384,11 +384,11 @@ export default function PublishJobPage() {
             </div>
 
             {/* Alcance colapsado */}
-            <details className="rounded-xl border border-white/[0.06] bg-[#131328]">
+            <details className="rounded-xl border border-[var(--border)] bg-[var(--raised)]">
               <summary className="cursor-pointer px-4 py-3 text-xs font-semibold text-muted hover:text-ink">
                 Ver descripción completa
               </summary>
-              <p className="border-t border-white/[0.04] px-4 py-3 text-xs leading-relaxed text-ink/80">
+              <p className="border-t border-[var(--line)] px-4 py-3 text-xs leading-relaxed text-ink/80">
                 {form.scope}
               </p>
             </details>

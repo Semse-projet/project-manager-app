@@ -131,6 +131,36 @@
   --error:      #dc2626;
   --signal:     #0e7490;
   --violet:     #7c3aed;
+
+  /* Tailwind @theme palette (bg-surface, text-ink, text-muted, border-border…) follows the
+     light theme too; without this, every Tailwind-styled card kept its dark surface and
+     light text when the user switched to "Claro". Values mirror the tokens above. */
+  --color-brand:        #2563eb;
+  --color-brand-dim:    rgba(37,99,235,.10);
+  --color-brand-glow:   rgba(37,99,235,.20);
+  --color-brand-bright: #1d4ed8;
+  --color-accent:       #c2410c;
+  --color-accent-dim:   rgba(194,65,12,.10);
+  --color-base:     #f4f7fb;
+  --color-surface:  #ffffff;
+  --color-raised:   #eef3f9;
+  --color-overlay:  #e6edf7;
+  --color-border:   #d7e0ea;
+  --color-border-2: #7e8da1;
+  --color-line:     rgba(15,23,42,.08);
+  --color-ink:   #0f172a;
+  --color-muted: #475569;
+  --color-faint: #617087;
+  --color-ok:      #047857;
+  --color-ok-dim:  rgba(4,120,87,.10);
+  --color-warn:    #b45309;
+  --color-warn-dim:rgba(180,83,9,.10);
+  --color-error:   #dc2626;
+  --color-error-dim:rgba(220,38,38,.10);
+  --color-info:    #0e7490;
+  --color-info-dim:rgba(14,116,144,.10);
+  --color-violet:     #7c3aed;
+  --color-violet-dim: rgba(124,58,237,.10);
 }
 
 .public-theme {
