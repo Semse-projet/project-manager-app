@@ -100,6 +100,7 @@
   --warn:       #f59e0b;
   --error:      #ef4444;
   --signal:     #06b6d4;
+  --info:       #06b6d4;
   --violet:     #8b5cf6;
   --radius:     10px;
   --radius-sm:  6px;
@@ -130,6 +131,7 @@
   --warn:       #b45309;
   --error:      #dc2626;
   --signal:     #0e7490;
+  --info:       #0e7490;
   --violet:     #7c3aed;
 
   /* Tailwind @theme palette (bg-surface, text-ink, text-muted, border-border…) follows the
@@ -186,6 +188,7 @@
   --warn:       #b45309;
   --error:      #dc2626;
   --signal:     #0e7490;
+  --info:       #0e7490;
   --violet:     #7c3aed;
 }
 
@@ -213,6 +216,7 @@ html[data-theme="dark"] .public-theme,
   --warn:       #f59e0b;
   --error:      #ef4444;
   --signal:     #06b6d4;
+  --info:       #06b6d4;
   --violet:     #8b5cf6;
 }
 

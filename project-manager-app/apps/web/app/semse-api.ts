@@ -543,7 +543,10 @@ export type MyBidView = {
 };
 
 export async function fetchMyBids(): Promise<MyBidView[]> {
-  const r = await fetchSemse<MyBidView[] | { data: MyBidView[] } | { bids: MyBidView[]; total: number }>("/api/semse/my-bids").catch(() => []);
+  // Los errores se propagan: si se tragaran aquí, un fallo de red se vería como
+  // "Aún no tienes trabajos" y el trabajador no sabría que debe reintentar.
+  // Todos los consumidores (dashboard, mis trabajos, propuestas) ya manejan el rechazo.
+  const r = await fetchSemse<MyBidView[] | { data: MyBidView[] } | { bids: MyBidView[]; total: number }>("/api/semse/my-bids");
   if (Array.isArray(r)) return r;
   const bids = (r as { bids?: MyBidView[] }).bids;
   if (Array.isArray(bids)) return bids;

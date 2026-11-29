@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { JobRecordView } from "@semse/schemas";
 import { ErrorState } from "@semse/ui";
+import { ActionErrorBanner, RetryButton } from "../../../../components/feedback/ActionErrorBanner";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -226,6 +227,9 @@ export default function ClientJobDetailPage() {
   const [agentSignals, setAgentSignals] = useState<JobAgentSignal[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Errores de acciones (aprobar, aceptar propuesta, publicar...). Se muestran
+  // sobre el contenido: antes reemplazaban toda la página y se perdía lo escrito.
+  const [actionError, setActionError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [changeReasons, setChangeReasons] = useState<Record<string, string>>({});
   const [showChangeForm, setShowChangeForm] = useState<Record<string, boolean>>({});
@@ -331,13 +335,13 @@ export default function ClientJobDetailPage() {
     if (action === "request-changes") {
       const reason = changeReasons[milestoneId]?.trim();
       if (!reason) {
-        setError("Escribe una razón para pedir cambios.");
+        setActionError("Escribe una razón para pedir cambios.");
         return;
       }
     }
 
     setPendingAction(`${action}:${milestoneId}`);
-    setError(null);
+    setActionError(null);
     try {
       await mutateMilestone(
         milestoneId,
@@ -347,7 +351,7 @@ export default function ClientJobDetailPage() {
       setShowChangeForm((current) => ({ ...current, [milestoneId]: false }));
       await loadDetail();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudo actualizar el milestone.");
+      setActionError(caught instanceof Error ? caught.message : "No se pudo actualizar el milestone.");
     } finally {
       setPendingAction(null);
     }
@@ -356,7 +360,7 @@ export default function ClientJobDetailPage() {
   async function confirmRelease(milestoneId: string) {
     if (pendingAction) return;
     setPendingAction(`release:${milestoneId}`);
-    setError(null);
+    setActionError(null);
     try {
       await releaseMilestoneEscrow(milestoneId);
       const ms = milestones.find(m => asString(m.id) === milestoneId);
@@ -372,7 +376,7 @@ export default function ClientJobDetailPage() {
       await loadDetail();
     } catch (caught) {
       const releaseError = caught instanceof Error ? caught : new Error("No se pudo liberar el pago.");
-      setError(releaseError.message);
+      setActionError(releaseError.message);
       throw releaseError;
     } finally {
       setPendingAction(null);
@@ -381,7 +385,7 @@ export default function ClientJobDetailPage() {
   async function handleAcceptBid(bid: BidView) {
     if (pendingAction || acceptingBidId || bid.status !== "submitted") return;
     setAcceptingBidId(bid.id);
-    setError(null);
+    setActionError(null);
     try {
       await acceptBid(bid.id);
       const proName = bid.proEmail ?? bid.professionalUserId ?? "Profesional";
@@ -395,7 +399,7 @@ export default function ClientJobDetailPage() {
       }).catch(() => {});
       await loadDetail();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudo aceptar la propuesta.");
+      setActionError(caught instanceof Error ? caught.message : "No se pudo aceptar la propuesta.");
     } finally {
       setAcceptingBidId(null);
     }
@@ -404,12 +408,12 @@ export default function ClientJobDetailPage() {
   async function handlePublishJob() {
     if (pendingAction) return;
     setPendingAction("publish-job");
-    setError(null);
+    setActionError(null);
     try {
       await transitionJobStatus(jobId, "posted");
       await loadDetail();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudo publicar el trabajo.");
+      setActionError(caught instanceof Error ? caught.message : "No se pudo publicar el trabajo.");
     } finally {
       setPendingAction(null);
     }
@@ -419,16 +423,16 @@ export default function ClientJobDetailPage() {
     if (pendingAction || !newMilestone.title.trim()) return;
     const amount = Number(newMilestone.amount);
     const sequence = newMilestone.sequence ? Number(newMilestone.sequence) : milestones.length + 1;
-    if (!amount || amount <= 0) { setError("El monto debe ser mayor a cero."); return; }
+    if (!amount || amount <= 0) { setActionError("El monto debe ser mayor a cero."); return; }
     setPendingAction("create-milestone");
-    setError(null);
+    setActionError(null);
     try {
       await createJobMilestone(jobId, { title: newMilestone.title.trim(), amount, sequence });
       setNewMilestone({ title: "", amount: "", sequence: "" });
       setShowMilestoneForm(false);
       await loadDetail();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudo crear el milestone.");
+      setActionError(caught instanceof Error ? caught.message : "No se pudo crear el milestone.");
     } finally {
       setPendingAction(null);
     }
@@ -504,7 +508,7 @@ export default function ClientJobDetailPage() {
                 color: jobStatusMeta.color,
                 fontSize: "11px",
                 fontWeight: 700,
-                border: `1px solid ${jobStatusMeta.color}30`
+                border: `1px solid color-mix(in srgb, ${jobStatusMeta.color} 19%, transparent)`
               }}
             >
               {jobStatusMeta.label}
@@ -552,11 +556,12 @@ export default function ClientJobDetailPage() {
           ))}
         </div>
       ) : error ? (
-        <ErrorState message={error} />
+        <ErrorState message={error} action={<RetryButton onRetry={() => void loadDetail()} />} />
       ) : (
         <>
+          <ActionErrorBanner message={actionError} onDismiss={() => setActionError(null)} />
           {nextActionGuide ? (
-            <div style={{ borderRadius: "14px", border: `1px solid ${nextActionGuide.tone}44`, background: `${nextActionGuide.tone}11`, padding: "14px 18px", display: "flex", gap: "10px", alignItems: "flex-start" }}>
+            <div style={{ borderRadius: "14px", border: `1px solid color-mix(in srgb, ${nextActionGuide.tone} 27%, transparent)`, background: `color-mix(in srgb, ${nextActionGuide.tone} 7%, transparent)`, padding: "14px 18px", display: "flex", gap: "10px", alignItems: "flex-start" }}>
               <span style={{ fontSize: "16px", lineHeight: 1 }}>▶</span>
               <div style={{ flex: 1 }}>
                 <strong style={{ fontSize: "14px", color: nextActionGuide.tone, display: "block", marginBottom: "2px" }}>{nextActionGuide.label}</strong>
