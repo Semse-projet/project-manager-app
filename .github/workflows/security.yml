@@ -19,9 +19,12 @@ on:
 permissions:
   contents: read
 
+# PR runs supersede each other; every push to main keeps its own run, because
+# each scan only covers the commits of its own push (cancelling one would
+# leave those commits unscanned).
 concurrency:
-  group: security-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: security-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   dependency-audit:
@@ -101,4 +104,6 @@ jobs:
             range="${BASE_SHA}..${HEAD_SHA}"
           fi
           echo "Scanning ${range}"
-          gitleaks git --redact --no-banner --log-opts="${range}" --exit-code 1
+          # --diff-merges=first-parent: without it `git log -p` shows no diff for
+          # merge commits, so a secret added while resolving a merge was missed.
+          gitleaks git --redact --no-banner --log-opts="--diff-merges=first-parent ${range}" --exit-code 1
