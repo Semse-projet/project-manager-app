@@ -4,7 +4,7 @@ title: "Conciliación semanal del Time Tracker"
 domain: "labor"
 sdd_version: "2.0"
 version: "0.24"
-status: "REVIEW"
+status: "APPROVED"
 owner: "semse-core"
 risk: "critical"
 code_status: "NOT_STARTED"
@@ -48,9 +48,9 @@ related_agents: []
 last_verified: "2026-11-30"
 ---
 
-# Conciliación semanal · en revisión (v0.24 REVIEW)
+# Conciliación semanal · aprobada (v0.24 APPROVED)
 
-> **REVIEW / NO IMPLEMENTAR.** v0.24 pasa a `REVIEW` con las decisiones del propietario del 30-11-2026 (§10.22). `REVIEW` no es `APPROVED`. Esta SDD no autoriza código, migraciones, grants, membresías, flags, pruebas funcionales, CI, despliegue ni activación. B4-11/B4-12 siguen abiertos. Plan 3 sigue abierto.
+> **APPROVED como contrato (nivel 1 de `DEC-PLATFORM-001`, 30-11-2026); código `NOT_STARTED`.** Aprobar la SDD no abre la puerta del Plan 13. Esta SDD no autoriza por sí sola código, migraciones, grants, membresías, flags, pruebas funcionales, CI, despliegue ni activación. B4-11/B4-12 siguen abiertos. Plan 3 sigue abierto.
 
 ## 0. Control de versión, linaje y fuentes de esta revisión
 
@@ -1252,3 +1252,13 @@ Esta sección no crea modelos, migraciones ni rutas. Las revisiones y su backfil
 ## Estado de salida de v0.24
 
 `REVIEW`. Registra las decisiones D-A…D-G del propietario del 30-11-2026 (§10.22), fija los valores V-01…V-08 y cierra A-02…A-06, OPEN-SUP-01 y G46 a nivel de contrato. No hay implementación, migración, prueba funcional ni activación. Para `APPROVED` hace falta el nivel 1 de `DEC-PLATFORM-001` sobre el SHA del PR. Aun aprobada, la recuperación del dueño y el sello HMAC esperan la revisión humana externa (R-C317-31). La puerta global del Plan 13 sigue **CERRADA**.
+
+## Aprobación de v0.24 (nivel 1 de `DEC-PLATFORM-001`)
+
+| Control | Evidencia |
+|---|---|
+| CI verde en el SHA aprobado | PR #1210, `7647eb274254abbd1962797ec7b450e755889fa7`: `quality-gates`, `unit-coverage`, `e2e`, `Analyze (javascript-typescript)`, `Analyze (python)`, `dependency-audit` y `secret-scan` en success (30-11-2026, 05:45–05:56 UTC) |
+| Revisión automática sin hallazgos bloqueantes | Codex Code Review sobre `7647eb2`: completada sin hallazgos (30-11-2026, 06:00 UTC) |
+| Comentario del propietario con SHA, fecha y alcance | Cuenta `Samuelcastella`, comentario 7270466003 en #1210 (30-11-2026, 01:15 America/New_York (06:15 UTC)): «Apruebo labor.weekly-reconciliation v0.24 (nivel 1 DEC-PLATFORM-001) sobre el SHA 7647eb27…, 30-11-2026. Alcance: solo documentación (spec + SPEC_INDEX); no autoriza código, migraciones, flags ni activación.» |
+
+Es una revisión de la misma cuenta, no independiente, como admite `DEC-PLATFORM-001` para el nivel 1. Este commit solo cambia `status` a `APPROVED` y añade esta sección. El contenido aprobado es el de `7647eb27`. La implementación sigue sujeta a la puerta del Plan 13, al nivel 2 por bloque y a R-C317-31.
