@@ -28,6 +28,12 @@ import { OpsRepository } from "../dist/modules/ops/ops.repository.js";
 test("F4 policy: feature remains default-off and supports an exact tenant canary", () => {
   assert.equal(isMissionControlV2Enabled("tenant_default", {}), false);
   assert.equal(isMissionControlV2Enabled("tenant_default", {
+    SEMSE_MISSION_CONTROL_V2_CANARY_TENANT_IDS: "tenant_default",
+  }), true);
+  assert.equal(isMissionControlV2Enabled("tenant_other", {
+    SEMSE_MISSION_CONTROL_V2_CANARY_TENANT_IDS: "tenant_default",
+  }), false);
+  assert.equal(isMissionControlV2Enabled("tenant_default", {
     SEMSE_MISSION_CONTROL_V2_ENABLED: "false",
     SEMSE_MISSION_CONTROL_V2_CANARY_TENANT_IDS: "tenant_default,tenant_2",
   }), true);

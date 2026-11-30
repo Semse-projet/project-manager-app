@@ -17,6 +17,13 @@ Para specs SDD 2.0 mandan las columnas separadas de
 
 ## Producción observada
 
+Actualización puntual 2026-09-08: `main` remoto está en `1863d36c`, PR #598
+fusionada (`a42600ec`), y el run de Actions `34296804079` terminó en
+`startup_failure` sin jobs. `/v1/health` público responde `ok`; no se revalidaron
+los deployments ni flags de Railway por falta de sesión autorizada. El resto
+de esta tabla conserva el corte histórico de julio. Detalle y orden de cierre:
+[`roadmap_execution_2026-09-08.md`](../reportes/roadmap_execution_2026-09-08.md).
+
 | Superficie | Evidencia |
 |---|---|
 | API | `575a82f1-ac99-4d60-a5d2-e6aeb645e096`, `114cb9ca`, `SUCCESS`; health Railway/custom `/v1/health` = 200 |
@@ -116,6 +123,13 @@ Tiempo validator estricto:          ~2.1 s (antes ~106 s)
     `code_status: IN_PROGRESS`). El "PASS" de tests es verificación local, no
     un run real del pipeline (mismo hallazgo §9). Ninguna fuente/checkout
     móvil se borró (`docs/consolidation/MOBILE_SOURCE_REGISTER.md`).
+
+11. **Corrección de avance (2026-09-08):** el estado «sin merge» de PR #598
+    en la fila móvil y §10 es histórico: GitHub confirma merge `a42600ec`.
+    No implica release ni canary en device. F4 admite canary mediante la
+    allowlist con flag global false/unset (`isMissionControlV2Enabled`);
+    no se debe encender globalmente para comprobar `tenant_default`.
+    El gate pendiente es evidencia funcional autenticada de producción.
 
 ## Protocolo de actualización
 

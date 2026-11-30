@@ -1,6 +1,6 @@
 # Roadmap maestro de SEMSEproject
 
-**Actualizado:** 2026-09-07
+**Actualizado:** 2026-09-08
 **Arquitectura:** [`docs/architecture/CURRENT_ARCHITECTURE.md`](docs/architecture/CURRENT_ARCHITECTURE.md)
 **Matriz:** [`docs/architecture/IMPLEMENTATION_STATUS_MATRIX.md`](docs/architecture/IMPLEMENTATION_STATUS_MATRIX.md)
 
@@ -8,13 +8,30 @@ El roadmap anterior describia una migracion futura hacia monorepo, API, Prisma y
 RBAC. Esas fundaciones ya existen. El programa activo consolida el ecosistema
 actual sin reescritura ni renombramiento masivo.
 
+## Corte de ejecución — 2026-09-08
+
+La revisión actual y la secuencia de cierre están en
+[`docs/reportes/roadmap_execution_2026-09-08.md`](docs/reportes/roadmap_execution_2026-09-08.md).
+Los SHA/deployments de julio citados más abajo son evidencia histórica.
+
+- `main` remoto comprobado: `1863d36c8ebe359abc6feedbafdfe06809133968`.
+- Consolidación móvil PR #598 fusionada en `a42600ec` el 2026-09-08 UTC;
+  sus builds/canaries/release siguen siendo gates independientes.
+- GitHub Actions: run `34296804079`, `startup_failure`, sin jobs ejecutados.
+- API pública: `/v1/health` responde `ok` con persistencia Prisma; esto no
+  identifica el SHA desplegado ni verifica F4.
+- Siguiente gate secuencial: canary autenticado F4. La allowlist habilita
+  `tenant_default` con el flag global apagado; no hace falta habilitación global.
+  Preflight de lectura preparado en `scripts/mission-control-preflight.mjs`.
+- F5–F9 conservan sus dependencias aprobadas; falta evidencia de cierre F4.
+
 ## Estado base
 
 - Monorepo pnpm, Next.js, NestJS, Prisma, PostgreSQL, Redis y BullMQ existen.
 - Core, Connect, Payments, Trust, AI, Agro, BuildOps, Knowledge e Integrations
   tienen implementacion real en distintos grados.
 - Prometeo Runtime P2 esta fusionado y desplegado.
-- `origin/main` y API/Web/Worker/Vision están en `114cb9ca`, todos con
+- En el corte histórico de julio, `origin/main` y API/Web/Worker/Vision estaban en `114cb9ca`, todos con
   deployments terminales `SUCCESS`; ese SHA contiene F3 (`f1234291`).
 - F1-D y Product Intelligence PI-00..PI-06 están integrados. Los switches del
   Event Backbone se activaron con allowlists acotadas para Evidence y F3; esto
@@ -192,8 +209,8 @@ antes de `APPROVED`):
 Contrato: [`docs/specs/ui/mobile-product-consolidation.spec.md`](docs/specs/ui/mobile-product-consolidation.spec.md)
 (`APPROVED`, `risk: high`) + plan/tasks/checklist/analyze +
 [`docs/consolidation/MOBILE_SOURCE_REGISTER.md`](docs/consolidation/MOBILE_SOURCE_REGISTER.md).
-Rama de integración `feat/semse-product-consolidation-20260906`, **PR draft #598**,
-base `main@88171003`.
+Rama de integración `feat/semse-product-consolidation-20260906`, **PR #598
+fusionada** el 2026-09-08 UTC (`a42600ec`), base histórica `main@88171003`.
 
 Entregables al corte (2026-09-07):
 
