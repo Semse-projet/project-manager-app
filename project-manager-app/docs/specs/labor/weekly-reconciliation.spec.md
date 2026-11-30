@@ -1178,7 +1178,7 @@ Esta sección no crea modelos, migraciones ni rutas. Las revisiones y su backfil
 
 ### 10.22.3 Cierre de gaps a nivel de contrato (D-G)
 
-- **A-03, eventos.** Nombres **propuestos**, con el formato `aggregate.action`, para incorporarlos a `EVENT_CATALOG.md` en el mismo PR que apruebe esta SDD. No se emiten hasta que estén en el catálogo:
+- **A-03, eventos.** Nombres con el formato `aggregate.action`, **incorporados a `EVENT_CATALOG.md`** en el PR #1210 que aprueba esta SDD (sección «Labor — conciliación semanal»). No se emiten hasta que exista el código:
   - `labor_correction.stale`
   - `labor_reconciliation_cut.created`
   - `labor_reconciliation_cut.expired`
@@ -1261,4 +1261,4 @@ Esta sección no crea modelos, migraciones ni rutas. Las revisiones y su backfil
 | Revisión automática sin hallazgos bloqueantes | Codex Code Review sobre `7647eb2`: completada sin hallazgos (30-11-2026, 06:00 UTC) |
 | Comentario del propietario con SHA, fecha y alcance | Cuenta `Samuelcastella`, comentario 7270466003 en #1210 (30-11-2026, 01:15 America/New_York (06:15 UTC)): «Apruebo labor.weekly-reconciliation v0.24 (nivel 1 DEC-PLATFORM-001) sobre el SHA 7647eb27…, 30-11-2026. Alcance: solo documentación (spec + SPEC_INDEX); no autoriza código, migraciones, flags ni activación.» |
 
-Es una revisión de la misma cuenta, no independiente, como admite `DEC-PLATFORM-001` para el nivel 1. Este commit solo cambia `status` a `APPROVED` y añade esta sección. El contenido aprobado es el de `7647eb27`. La implementación sigue sujeta a la puerta del Plan 13, al nivel 2 por bloque y a R-C317-31.
+Es una revisión de la misma cuenta, no independiente, como admite `DEC-PLATFORM-001` para el nivel 1. El commit de aprobación solo cambió `status` y añadió esta sección. A raíz de la revisión de Codex sobre ese commit, el mismo PR incorpora además los 13 eventos de §10.22.3 a `EVENT_CATALOG.md`. Ese cambio requiere la confirmación del propietario sobre el SHA final del PR antes de fusionar. La implementación sigue sujeta a la puerta del Plan 13, al nivel 2 por bloque y a R-C317-31.
