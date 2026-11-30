@@ -138,6 +138,8 @@ test("cliente fondea escrow y libera milestone desde pagos", async ({ page }) =>
 
   await expect(page.getByTestId("client-payments-milestones-title")).toContainText("1", { timeout: 15000 });
   await page.getByTestId(`client-payments-release-${milestone.id}`).click();
+  // Liberar dinero es irreversible: la UI pide confirmación explícita.
+  await page.getByTestId(`client-payments-release-confirm-${milestone.id}`).click();
 
   await page.getByTestId("client-payments-refresh-button").click();
   await page.waitForLoadState("networkidle");
