@@ -6,6 +6,9 @@ import { REQUIRED_PERMISSIONS_KEY } from "../src/common/permissions.decorator.ts
 import { InvitationsService } from "../dist/modules/organizations/invitations.service.js";
 import { OrgInvitationsController } from "../dist/modules/organizations/invitations.controller.js";
 
+// Audit M6: contact hashing has no hard-coded key any more.
+process.env.SEMSE_INVITATION_HASH_KEY ??= "test-invitation-hash-key-0123456789";
+
 type Inv = Record<string, any>;
 
 function makeWorld() {
@@ -189,4 +192,12 @@ test("controller declara permisos RBAC", () => {
     const meta = Reflect.getMetadata(REQUIRED_PERMISSIONS_KEY, (OrgInvitationsController.prototype as any)[method]);
     assert.deepEqual(meta, [permission]);
   }
+});
+
+test("audit M6: invitation hash key has no hard-coded fallback", async () => {
+  const { invitationHashKey } = await import("../dist/modules/organizations/invitations.service.js");
+  assert.throws(() => invitationHashKey({}), /SEMSE_INVITATION_HASH_KEY or AUTH_SECRET must be set/);
+  assert.throws(() => invitationHashKey({ SEMSE_INVITATION_HASH_KEY: "  ", AUTH_SECRET: "" }), /must be set/);
+  assert.equal(invitationHashKey({ AUTH_SECRET: "auth-secret" }), "auth-secret");
+  assert.equal(invitationHashKey({ SEMSE_INVITATION_HASH_KEY: "inv-key", AUTH_SECRET: "auth-secret" }), "inv-key");
 });

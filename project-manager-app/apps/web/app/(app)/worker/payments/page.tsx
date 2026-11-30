@@ -8,6 +8,7 @@ import { ErrorState, HtmlInCanvasPanel, StatCard, StatusBadge } from "@semse/ui"
 import { PayoutMethodForm, type PayoutMethod } from "../../../components/payments/PayoutMethodForm";
 import { fetchMyJobs, fetchJobPayments, fetchDisputes, fetchProjects, fetchMyConnectAccount, createMyConnectAccount, createOnboardingLink, syncConnectAccount, fetchPaymentProviderReadiness, type StripeConnectAccountView, type PaymentProviderReadiness } from "../../../semse-api";
 import { NotificationBanner } from "../../../components/notifications/NotificationBanner";
+import { RetryButton } from "../../../components/feedback/ActionErrorBanner";
 import { connectPayoutPresentation } from "../../../../lib/worker-money-trust-ui";
 
 type PayRow = {
@@ -26,12 +27,26 @@ const STATUS_CONFIG: Record<string, { variant: "success" | "warning" | "info" | 
   failed:    { variant: "error",   label: "Fallido / revertido", icon: AlertTriangle },
 };
 
+function formatUsd(value: number): string {
+  return new Intl.NumberFormat("es-MX", { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(value);
+}
+
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("es-MX", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+const TAB_LABEL = { todos: "Todos", liberados: "Liberados", escrow: "Por cobrar" } as const;
+
 export default function WorkerPaymentsPage() {
   const { t } = useLanguage();
   const [tab, setTab]             = useState<"todos" | "liberados" | "escrow">("todos");
   const [showPayout, setShowPayout] = useState(false);
   const [payments, setPayments]   = useState<PayRow[]>([]);
   const [loading, setLoading]     = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [partialJobs, setPartialJobs] = useState<string[]>([]);
   const [payoutSaved, setPayoutSaved] = useState(false);
   const [filterJobId, setFilterJobId] = useState<string>("");
   const [jobTitles, setJobTitles] = useState<{ id: string; title: string }[]>([]);
@@ -46,6 +61,8 @@ export default function WorkerPaymentsPage() {
 
   const loadPayments = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
+    setPartialJobs([]);
     try {
       const [jobs, disputes, projects] = await Promise.all([
         fetchMyJobs(),
@@ -75,9 +92,15 @@ export default function WorkerPaymentsPage() {
       setDisputedJobIds(dJobIds);
       setJobTitles(jobs.map(j => ({ id: j.id, title: j.title })));
       const rows: PayRow[] = [];
-      for (const job of jobs) {
-        const txns = await fetchJobPayments(job.id);
-        for (const t of txns) {
+      // Antes un solo trabajo con error vaciaba toda la lista y se veía como
+      // "Sin movimientos" ($0). Ahora se cargan en paralelo y se avisa de los
+      // trabajos que no respondieron, sin ocultar el resto.
+      const results = await Promise.allSettled(jobs.map(job => fetchJobPayments(job.id)));
+      const failedTitles: string[] = [];
+      results.forEach((result, index) => {
+        const job = jobs[index];
+        if (result.status === "rejected") { failedTitles.push(job.title); return; }
+        for (const t of result.value) {
           const row = t as Record<string, unknown>;
           const txType = String(row.type ?? "DEPOSIT");
           // status must be read from the real provider status (PENDING/SUCCEEDED/
@@ -90,18 +113,21 @@ export default function WorkerPaymentsPage() {
             txType === "DEPOSIT" && txStatus === "SUCCEEDED" ? "in_escrow" :
             "pending";
           rows.push({
-            id: String(row.id ?? Math.random()),
+            id: String(row.id ?? `${job.id}-${rows.length}`),
             description: `${job.title} – ${txType === "RELEASE" ? "Liberación" : txType === "DEPOSIT" ? "Escrow depositado" : txType}`,
             amount: typeof row.amount === "number" ? row.amount : Number(row.amount ?? 0),
-            date: typeof row.createdAt === "string" ? row.createdAt.slice(0, 10) : "—",
+            date: typeof row.createdAt === "string" ? row.createdAt : "",
             status,
             jobId: job.id,
           });
         }
-      }
+      });
+      rows.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+      setPartialJobs(failedTitles);
       setPayments(rows);
     } catch {
       setPayments([]);
+      setLoadError("No pudimos cargar tus pagos. Revisa tu conexión e inténtalo de nuevo.");
     }
     setLoading(false);
   }, []);
@@ -155,7 +181,7 @@ export default function WorkerPaymentsPage() {
   const filtered = payments.filter(p => {
     if (filterJobId && p.jobId && p.jobId !== filterJobId) return false;
     if (tab === "liberados") return p.status === "released";
-    if (tab === "escrow")    return p.status !== "released";
+    if (tab === "escrow")    return p.status === "in_escrow" || p.status === "pending";
     return true;
   });
 
@@ -182,12 +208,14 @@ export default function WorkerPaymentsPage() {
             disabled={loading}
             style={{ padding: "8px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--surface)", color: "var(--muted)", cursor: "pointer", display: "flex" }}
             title="Recargar"
+            aria-label="Recargar pagos"
           >
             <RefreshCw size={15} className={loading ? "animate-spin" : undefined} />
           </button>
           <button
             data-testid="worker-payments-payout-toggle"
             onClick={() => setShowPayout(v => !v)}
+            aria-expanded={showPayout}
             style={{ display: "flex", alignItems: "center", gap: "6px", padding: "9px 16px", borderRadius: "10px", border: "1px solid var(--border)", background: "var(--surface)", color: "var(--ink)", fontSize: "13px", fontWeight: 600, cursor: "pointer" }}
           >
             <Settings2 size={14} />
@@ -198,10 +226,10 @@ export default function WorkerPaymentsPage() {
 
       {/* Stats */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: "12px", marginBottom: "24px" }}>
-        <StatCard label="Total liberado"  value={`$${totalReleased.toLocaleString()}`} icon={CheckCircle}  color="green"  loading={loading} />
-        <StatCard label="En escrow"       value={`$${totalEscrow.toLocaleString()}`}   icon={Clock}        color="blue"   loading={loading} />
-        <StatCard label="Pendiente cobro" value={`$${totalPending.toLocaleString()}`}  icon={AlertTriangle} color="amber" loading={loading} />
-        <StatCard label="Pagos recibidos" value={released.length}                      icon={TrendingUp}   color="violet" loading={loading} />
+        <StatCard label="Total liberado"  value={loadError ? "—" : formatUsd(totalReleased)} icon={CheckCircle}  color="green"  loading={loading} />
+        <StatCard label="En escrow"       value={loadError ? "—" : formatUsd(totalEscrow)}   icon={Clock}        color="blue"   loading={loading} />
+        <StatCard label="Pendiente cobro" value={loadError ? "—" : formatUsd(totalPending)}  icon={AlertTriangle} color="amber" loading={loading} />
+        <StatCard label="Pagos recibidos" value={loadError ? "—" : released.length}                      icon={TrendingUp}   color="violet" loading={loading} />
       </div>
 
       {paymentReadiness && (
@@ -214,7 +242,7 @@ export default function WorkerPaymentsPage() {
               </div>
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              {paymentReadiness.rails.filter((rail) => rail.professionalPayout).map((rail) => (
+              {(paymentReadiness.rails ?? []).filter((rail) => rail.professionalPayout).map((rail) => (
                 <span key={rail.key} style={{ padding: "4px 8px", borderRadius: 999, fontSize: 11, fontWeight: 800, color: rail.ready ? "var(--ok)" : "var(--warn)", background: rail.ready ? "rgba(16,185,129,.10)" : "rgba(245,158,11,.10)", border: `1px solid ${rail.ready ? "rgba(16,185,129,.25)" : "rgba(245,158,11,.25)"}` }}>
                   {rail.label}{rail.automatic ? "" : " · manual"}
                 </span>
@@ -228,7 +256,7 @@ export default function WorkerPaymentsPage() {
       {showPayout && (
         <HtmlInCanvasPanel as="section" style={{ ...card, padding: "22px", marginBottom: "20px" }} canvasClassName="rounded-2xl" minHeight={320}>
           <h2 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)", marginBottom: "4px" }}>Configurar método de cobro</h2>
-          <p style={{ fontSize: "12px", color: "var(--muted)", marginBottom: "20px" }}>Aquí se depositarán los pagos cuando el cliente apruebe un milestone</p>
+          <p style={{ fontSize: "12px", color: "var(--muted)", marginBottom: "20px" }}>Aquí se depositarán los pagos cuando el cliente apruebe un hito</p>
           <PayoutMethodForm
             currentMethod={currentMethod}
             onSave={(method) => {
@@ -272,7 +300,7 @@ export default function WorkerPaymentsPage() {
                 try {
                   const r = await createMyConnectAccount();
                   setConnectAccount(r.account);
-                } catch (e) { setConnectError(e instanceof Error ? e.message : "Error"); }
+                } catch (e) { setConnectError(e instanceof Error ? e.message : "No se pudo completar la acción con Stripe. Inténtalo de nuevo."); }
                 setConnectLoading(false);
               }}
               style={{ padding: "8px 14px", borderRadius: 8, border: "none", background: "#6366f1", color: "#fff", fontSize: 12, fontWeight: 700, cursor: connectBusy ? "not-allowed" : "pointer", opacity: connectBusy ? 0.7 : 1 }}
@@ -288,7 +316,7 @@ export default function WorkerPaymentsPage() {
                 try {
                   const r = await createOnboardingLink();
                   window.open(r.onboardingUrl, "_blank", "noopener,noreferrer");
-                } catch (e) { setConnectError(e instanceof Error ? e.message : "Error"); }
+                } catch (e) { setConnectError(e instanceof Error ? e.message : "No se pudo completar la acción con Stripe. Inténtalo de nuevo."); }
                 setConnectLoading(false);
               }}
               style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 8, border: "none", background: "#6366f1", color: "#fff", fontSize: 12, fontWeight: 700, cursor: connectLoading ? "not-allowed" : "pointer", opacity: connectLoading ? 0.7 : 1 }}
@@ -304,7 +332,7 @@ export default function WorkerPaymentsPage() {
                 try {
                   const r = await syncConnectAccount();
                   setConnectAccount(r.account);
-                } catch (e) { setConnectError(e instanceof Error ? e.message : "Error"); }
+                } catch (e) { setConnectError(e instanceof Error ? e.message : "No se pudo completar la acción con Stripe. Inténtalo de nuevo."); }
                 setConnectLoading(false);
               }}
               style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 8, border: "1.5px solid var(--border)", background: "transparent", color: "var(--muted)", fontSize: 12, fontWeight: 700, cursor: connectLoading ? "not-allowed" : "pointer" }}
@@ -322,10 +350,10 @@ export default function WorkerPaymentsPage() {
         <HtmlInCanvasPanel as="section" style={{ ...card, padding: "14px 18px", marginBottom: "20px", background: "rgba(245,158,11,.08)", borderColor: "rgba(245,158,11,.3)", display: "flex", alignItems: "center", gap: "12px" }} canvasClassName="rounded-2xl" minHeight={66}>
           <AlertTriangle size={18} color="var(--warn)" style={{ flexShrink: 0 }} />
           <p style={{ fontSize: "13px", color: "var(--ink)", lineHeight: 1.5 }}>
-            <strong style={{ color: "var(--warn)" }}>${totalEscrow.toLocaleString()} en escrow no se podrán cobrar todavía.</strong>{" "}
+            <strong style={{ color: "var(--warn)" }}>{formatUsd(totalEscrow)} en escrow no se podrán cobrar todavía.</strong>{" "}
             {connectAccount
               ? "Tu cuenta Stripe Connect no está activa — completa el onboarding arriba para desbloquear el cobro."
-              : "No tienes una cuenta Stripe Connect — créala arriba para poder cobrar cuando el cliente apruebe cada milestone."}
+              : "No tienes una cuenta Stripe Connect — créala arriba para poder cobrar cuando el cliente apruebe cada hito."}
           </p>
         </HtmlInCanvasPanel>
       )}
@@ -333,7 +361,7 @@ export default function WorkerPaymentsPage() {
         <HtmlInCanvasPanel as="section" style={{ ...card, padding: "14px 18px", marginBottom: "20px", background: "rgba(16,185,129,.07)", borderColor: "rgba(16,185,129,.25)", display: "flex", alignItems: "center", gap: "12px" }} canvasClassName="rounded-2xl" minHeight={66}>
           <ArrowDownLeft size={18} color="var(--ok)" style={{ flexShrink: 0 }} />
           <p style={{ fontSize: "13px", color: "var(--ink)", lineHeight: 1.5 }}>
-            <strong style={{ color: "var(--ok)" }}>${totalEscrow.toLocaleString()} en escrow</strong> — se liberan a tu cuenta Stripe Connect cuando el cliente aprueba cada milestone.
+            <strong style={{ color: "var(--ok)" }}>{formatUsd(totalEscrow)} en escrow</strong> — se liberan a tu cuenta Stripe Connect cuando el cliente aprueba cada hito.
           </p>
         </HtmlInCanvasPanel>
       )}
@@ -342,19 +370,20 @@ export default function WorkerPaymentsPage() {
       <div style={{ display: "flex", gap: "10px", alignItems: "center", marginBottom: "14px", flexWrap: "wrap" }}>
         <div style={{ display: "flex", gap: "4px", background: "var(--surface)", padding: "4px", borderRadius: "10px", border: "1px solid var(--border)", width: "fit-content" }}>
           {(["todos", "liberados", "escrow"] as const).map(t => (
-            <button key={t} onClick={() => setTab(t)} style={{
+            <button key={t} type="button" onClick={() => setTab(t)} aria-pressed={tab === t} style={{
               padding: "6px 14px", borderRadius: "7px", border: "none",
               background: tab === t ? "var(--brand)" : "transparent",
               color: tab === t ? "#fff" : "var(--muted)",
               fontSize: "13px", fontWeight: 600, cursor: "pointer",
             }}>
-              {t === "todos" ? "Todos" : t === "liberados" ? "Liberados" : "En escrow"}
+              {TAB_LABEL[t]}
             </button>
           ))}
         </div>
         {jobTitles.length > 1 && (
           <select
             data-testid="worker-payments-job-filter"
+            aria-label="Filtrar por trabajo"
             value={filterJobId}
             onChange={e => setFilterJobId(e.target.value)}
             style={{ padding: "8px 12px", borderRadius: "9px", border: "1px solid var(--border)", background: "var(--surface)", color: "var(--ink)", fontSize: "13px", cursor: "pointer" }}
@@ -365,17 +394,44 @@ export default function WorkerPaymentsPage() {
         )}
       </div>
 
+      {partialJobs.length > 0 && !loading && (
+        <div role="status" style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", marginBottom: 12, borderRadius: 10, fontSize: 12, color: "var(--ink)", background: "color-mix(in srgb, var(--warn) 10%, transparent)", border: "1px solid color-mix(in srgb, var(--warn) 30%, transparent)" }}>
+          <AlertTriangle size={14} color="var(--warn)" style={{ flexShrink: 0 }} />
+          <span style={{ flex: 1 }}>
+            No pudimos cargar los pagos de {partialJobs.length === 1 ? `«${partialJobs[0]}»` : `${partialJobs.length} trabajos`}. Los totales pueden estar incompletos.
+          </span>
+          <RetryButton onRetry={() => void loadPayments()} />
+        </div>
+      )}
+
       {/* Payment list */}
       <HtmlInCanvasPanel as="section" canvasClassName="rounded-2xl" minHeight={320}>
         {loading ? (
           <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
             {[1,2,3].map(i => <div key={i} style={{ height: "68px", borderRadius: "10px", background: "var(--raised)", animation: "pulse 1.5s ease-in-out infinite" }} />)}
           </div>
+        ) : loadError ? (
+          <ErrorState message={loadError} action={<RetryButton onRetry={() => void loadPayments()} />} />
         ) : filtered.length === 0 ? (
           <div data-testid="worker-payments-empty" style={{ padding: "48px 24px", textAlign: "center" }}>
             <Inbox size={32} style={{ color: "var(--faint)", margin: "0 auto 12px" }} />
-            <p style={{ fontSize: "14px", fontWeight: 600, color: "var(--muted)" }}>Sin movimientos</p>
-            <p style={{ fontSize: "12px", color: "var(--faint)", marginTop: "4px" }}>Los pagos aparecerán aquí cuando el cliente fondee el escrow.</p>
+            {payments.length > 0 ? (
+              <>
+                <p style={{ fontSize: "14px", fontWeight: 600, color: "var(--muted)" }}>Nada con estos filtros</p>
+                <p style={{ fontSize: "12px", color: "var(--faint)", marginTop: "4px" }}>Tienes {payments.length} movimiento{payments.length !== 1 ? "s" : ""} en total.</p>
+                <button type="button" onClick={() => { setTab("todos"); setFilterJobId(""); }} style={{ marginTop: 12, padding: "7px 14px", borderRadius: 8, border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
+                  Ver todos los movimientos
+                </button>
+              </>
+            ) : (
+              <>
+                <p style={{ fontSize: "14px", fontWeight: 600, color: "var(--muted)" }}>Sin movimientos</p>
+                <p style={{ fontSize: "12px", color: "var(--faint)", marginTop: "4px" }}>Los pagos aparecerán aquí cuando un cliente fondee el escrow de un trabajo tuyo.</p>
+                <Link href="/worker/opportunities" style={{ display: "inline-block", marginTop: 12, padding: "7px 14px", borderRadius: 8, border: "1px solid var(--border)", color: "var(--ink)", fontSize: 12, fontWeight: 600, textDecoration: "none" }}>
+                  Buscar oportunidades
+                </Link>
+              </>
+            )}
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
@@ -385,18 +441,18 @@ export default function WorkerPaymentsPage() {
               const isDisputed = p.status === "in_escrow" && disputedJobIds.has(p.jobId);
               return (
                 <div data-testid={`worker-payments-row-${p.id}`} key={p.id} style={{ ...card, display: "flex", alignItems: "center", gap: "14px", padding: "14px 16px", borderColor: isDisputed ? "rgba(239,68,68,.28)" : "var(--border)", background: isDisputed ? "rgba(239,68,68,.03)" : "var(--surface)" }}>
-                  <div style={{ width: "38px", height: "38px", borderRadius: "10px", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: isDisputed || p.status === "failed" ? "rgba(239,68,68,.12)" : p.status === "released" ? "rgba(16,185,129,.12)" : p.status === "in_escrow" ? "rgba(59,130,246,.12)" : "rgba(251,191,36,.12)" }}>
-                    {isDisputed ? <Scale size={16} color="var(--error)" /> : <Icon size={16} color={p.status === "failed" ? "var(--error)" : p.status === "released" ? "var(--ok)" : p.status === "in_escrow" ? "var(--brand)" : "#fbbf24"} />}
+                  <div style={{ width: "38px", height: "38px", borderRadius: "10px", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: isDisputed || p.status === "failed" ? "rgba(239,68,68,.12)" : p.status === "released" ? "rgba(16,185,129,.12)" : p.status === "in_escrow" ? "rgba(59,130,246,.12)" : "color-mix(in srgb, var(--warn) 12%, transparent)" }}>
+                    {isDisputed ? <Scale size={16} color="var(--error)" /> : <Icon size={16} color={p.status === "failed" ? "var(--error)" : p.status === "released" ? "var(--ok)" : p.status === "in_escrow" ? "var(--brand)" : "var(--warn)"} />}
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <p style={{ fontSize: "13px", fontWeight: 700, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.description}</p>
                     <p style={{ fontSize: "11px", color: "var(--faint)", marginTop: "2px", display: "flex", alignItems: "center", gap: "4px" }}>
-                      <Clock size={10} /> {p.date}
+                      <Clock size={10} /> {formatDate(p.date)}
                     </p>
                   </div>
                   <div style={{ textAlign: "right", flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "5px" }}>
                     <p style={{ fontSize: "15px", fontWeight: 800, color: p.status === "released" ? "var(--ok)" : (isDisputed || p.status === "failed") ? "var(--error)" : "var(--ink)", margin: 0 }}>
-                      ${p.amount.toLocaleString()}
+                      {formatUsd(p.amount)}
                     </p>
                     {isDisputed ? (
                       <Link href="/worker/disputes?status=open" style={{ fontSize: "11px", fontWeight: 800, color: "var(--error)", textDecoration: "none", display: "flex", alignItems: "center", gap: "3px", padding: "3px 8px", borderRadius: "6px", border: "1px solid rgba(239,68,68,.25)", background: "rgba(239,68,68,.06)" }}>
