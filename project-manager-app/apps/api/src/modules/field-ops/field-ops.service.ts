@@ -543,12 +543,15 @@ export class FieldOpsService {
 
   // ── Knowledge Facts ──────────────────────────────────────────────────────
 
-  listFacts(input: { tenantId: string; subject?: string; predicate?: string }) {
-    return this.repo.listFacts(input);
+  listFacts(input: FieldActor & { subject?: string; predicate?: string }) {
+    return this.repo.listFacts(this.scopedOrg(input));
   }
 
-  createFact(input: {
-    tenantId: string;
+  getFact(input: FieldActor & { factId: string }) {
+    return this.requireOwnFact(input);
+  }
+
+  createFact(input: FieldActor & {
     subject: string;
     predicate: string;
     object: string;
@@ -559,7 +562,50 @@ export class FieldOpsService {
     if (!input.subject.trim())   throw new BadRequestException("subject is required");
     if (!input.predicate.trim()) throw new BadRequestException("predicate is required");
     if (!input.object.trim())    throw new BadRequestException("object is required");
-    return this.repo.createFact(input);
+    if (!this.isOps(input) && !(input.orgId && input.orgId.length > 0)) {
+      throw new ForbiddenException("Actor cannot create a fact without an organization");
+    }
+    const write = () => this.repo.createFact({ ...input, orgId: input.orgId });
+    if (!input.worklogId) return write();
+    return this.repo.findWorklogProject({ tenantId: input.tenantId, worklogId: input.worklogId }).then((projectId) => {
+      if (!projectId) throw new NotFoundException(`Worklog ${input.worklogId} not found`);
+      return this.assertProject(input, projectId).then(write);
+    });
+  }
+
+  updateFact(input: FieldActor & {
+    factId: string;
+    subject?: string;
+    predicate?: string;
+    object?: string;
+    confidence?: number;
+  }) {
+    return this.requireOwnFact(input).then(() => this.repo.updateFact({
+      tenantId: input.tenantId,
+      factId: input.factId,
+      orgId: this.isOps(input) ? undefined : input.orgId,
+      subject: input.subject,
+      predicate: input.predicate,
+      object: input.object,
+      confidence: input.confidence,
+    }));
+  }
+
+  deleteFact(input: FieldActor & { factId: string }) {
+    return this.requireOwnFact(input).then(() => this.repo.deleteFact({
+      tenantId: input.tenantId,
+      factId: input.factId,
+      orgId: this.isOps(input) ? undefined : input.orgId,
+    }));
+  }
+
+  private async requireOwnFact(input: FieldActor & { factId: string }) {
+    const fact = await this.repo.findFactById({ tenantId: input.tenantId, factId: input.factId });
+    if (!fact) throw new NotFoundException(`KnowledgeFact ${input.factId} not found`);
+    if (!this.isOps(input) && fact.orgId !== input.orgId) {
+      throw new ForbiddenException("Actor cannot access this fact");
+    }
+    return fact;
   }
 
   // ── Vendors ───────────────────────────────────────────────────────────────

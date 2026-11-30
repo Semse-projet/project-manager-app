@@ -317,3 +317,131 @@ test("field-ops lists and writes stay on the caller's projects and org", async (
   assert.equal(approved.status, "APPROVED");
   assert.deepEqual(created, ["project_a", "APPROVED"]);
 });
+
+test("knowledge facts stay inside the caller's organization", async () => {
+  const calls: Array<{ method: string; args: unknown }> = [];
+  const prisma = {
+    knowledgeFact: {
+      async findMany(args: unknown) {
+        calls.push({ method: "findMany", args });
+        return [];
+      },
+      async findFirst(args: unknown) {
+        calls.push({ method: "findFirst", args });
+        const where = (args as { where: { id?: string } }).where;
+        if (where.id === "fact_b") return { id: "fact_b", orgId: "org_b" };
+        if (where.id === "fact_a") return { id: "fact_a", orgId: "org_a", subject: "unit", predicate: "status", object: "open" };
+        return null;
+      },
+      async create(args: unknown) {
+        calls.push({ method: "create", args });
+        return { id: "fact_new", ...(args as { data: Record<string, unknown> }).data };
+      },
+      async updateMany(args: unknown) {
+        calls.push({ method: "updateMany", args });
+        return { count: 1 };
+      },
+      async deleteMany(args: unknown) {
+        calls.push({ method: "deleteMany", args });
+        return { count: 1 };
+      },
+    },
+    worklogEntry: {
+      async findFirst(args: unknown) {
+        calls.push({ method: "worklog", args });
+        const id = (args as { where: { id: string } }).where.id;
+        if (id === "worklog_missing") return null;
+        return { id, fieldUnit: { projectId: id === "worklog_b" ? "project_b" : "project_a" } };
+      },
+    },
+  };
+  const repository = new FieldOpsRepository(prisma as never);
+  await repository.listFacts({ tenantId: "tenant_default", orgId: "org_a" });
+  assert.deepEqual((calls.at(-1)?.args as { where: unknown }).where, {
+    tenantId: "tenant_default",
+    orgId: "org_a",
+  });
+  assert.deepEqual(await repository.listFacts({ tenantId: "tenant_default", orgId: "" }), []);
+
+  const writes: string[] = [];
+  const access = {
+    async assertProjectAccess(actor: { orgId: string }, projectId: string) {
+      if (actor.orgId === "org_a" && projectId === "project_a") return;
+      throw new ForbiddenException("Actor cannot access this project");
+    },
+  };
+  const orgA = { tenantId: "tenant_default", orgId: "org_a", userId: "usr_a", roles: ["PRO"] };
+  const service = new FieldOpsService(
+    {
+      async listFacts(input: { orgId?: string }) {
+        return input.orgId === "org_a" ? [{ id: "fact_a", orgId: "org_a" }] : [];
+      },
+      async findFactById(input: { factId: string }) {
+        if (input.factId === "fact_b") return { id: "fact_b", orgId: "org_b" };
+        if (input.factId === "fact_a") return { id: "fact_a", orgId: "org_a" };
+        if (input.factId === "fact_unassigned") return { id: "fact_unassigned", orgId: null };
+        return null;
+      },
+      async findWorklogProject(input: { worklogId: string }) {
+        if (input.worklogId === "worklog_b") return "project_b";
+        if (input.worklogId === "worklog_a") return "project_a";
+        return null;
+      },
+      async createFact(input: { orgId?: string; subject: string }) {
+        writes.push(`create:${input.orgId}:${input.subject}`);
+        return { id: "fact_new", ...input };
+      },
+      async updateFact(input: { factId: string; orgId?: string }) {
+        writes.push(`update:${input.orgId ?? "ops"}:${input.factId}`);
+        return { id: input.factId };
+      },
+      async deleteFact(input: { factId: string; orgId?: string }) {
+        writes.push(`delete:${input.orgId ?? "ops"}:${input.factId}`);
+      },
+    } as never,
+    { async append() { return undefined; } } as never,
+    access as never,
+  );
+
+  const own = await service.listFacts(orgA);
+  assert.equal(own[0]?.id, "fact_a");
+
+  await assert.rejects(
+    () => service.createFact({
+      ...orgA,
+      subject: "unit",
+      predicate: "status",
+      object: "open",
+      worklogId: "worklog_b",
+      createdBy: "usr_a",
+    }),
+    ForbiddenException,
+  );
+  await assert.rejects(() => service.getFact({ ...orgA, factId: "fact_b" }), ForbiddenException);
+  await assert.rejects(
+    () => service.updateFact({ ...orgA, factId: "fact_b", object: "closed" }),
+    ForbiddenException,
+  );
+  await assert.rejects(() => service.deleteFact({ ...orgA, factId: "fact_b" }), ForbiddenException);
+  await assert.rejects(() => service.getFact({ ...orgA, factId: "fact_unassigned" }), ForbiddenException);
+  assert.deepEqual(writes, []);
+
+  const createdFact = await service.createFact({
+    ...orgA,
+    subject: "unit",
+    predicate: "status",
+    object: "open",
+    worklogId: "worklog_a",
+    createdBy: "usr_a",
+  });
+  assert.equal(createdFact.orgId, "org_a");
+  await service.updateFact({ ...orgA, factId: "fact_a", object: "done" });
+  await service.deleteFact({ ...orgA, factId: "fact_a" });
+  const ops = { tenantId: "tenant_default", orgId: "org_ops", userId: "usr_ops", roles: ["OPS_ADMIN"] };
+  await service.getFact({ ...ops, factId: "fact_b" });
+  assert.deepEqual(writes, [
+    "create:org_a:unit",
+    "update:org_a:fact_a",
+    "delete:org_a:fact_a",
+  ]);
+});

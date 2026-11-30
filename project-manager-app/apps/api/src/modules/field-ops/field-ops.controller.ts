@@ -1,6 +1,6 @@
 import {
   BadRequestException, Body, Controller,
-  Get, Param, Post, Put, Query, Req,
+  Delete, Get, Param, Patch, Post, Put, Query, Req,
 } from "@nestjs/common";
 import {
   createManualTrackerSessionSchema,
@@ -43,6 +43,11 @@ const createFactSchema = z.object({
   confidence: z.number().min(0).max(1).optional(),
   worklogId:  z.string().optional(),
 });
+
+const updateFactSchema = createFactSchema.partial().refine(
+  (value) => Object.values(value).some((entry) => entry !== undefined),
+  { message: "at least one field is required" },
+);
 
 const createVendorSchema = z.object({
   name:  z.string().min(1),
@@ -315,7 +320,31 @@ export class FieldOpsController {
     @Query("predicate") predicate?: string,
   ) {
     const actor = resolveRequestContext(req);
-    const data = await this.service.listFacts({ tenantId: actor.tenantId, subject, predicate });
+    const data = await this.service.listFacts({
+      tenantId: actor.tenantId,
+      orgId: actor.orgId,
+      userId: actor.userId,
+      roles: actor.roles,
+      subject,
+      predicate,
+    });
+    return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+
+  @Get("facts/:factId")
+  @RequirePermissions("field-ops:read")
+  async getFact(
+    @Req() req: { headers?: Record<string, unknown> },
+    @Param("factId") factId: string,
+  ) {
+    const actor = resolveRequestContext(req);
+    const data = await this.service.getFact({
+      tenantId: actor.tenantId,
+      orgId: actor.orgId,
+      userId: actor.userId,
+      roles: actor.roles,
+      factId,
+    });
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
@@ -330,10 +359,51 @@ export class FieldOpsController {
     const actor = resolveRequestContext(req);
     const data = await this.service.createFact({
       tenantId: actor.tenantId,
+      orgId: actor.orgId,
+      userId: actor.userId,
+      roles: actor.roles,
       createdBy: actor.userId,
       ...parsed.data,
     });
     return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+
+  @Patch("facts/:factId")
+  @RequirePermissions("field-ops:write")
+  async updateFact(
+    @Req() req: { headers?: Record<string, unknown> },
+    @Param("factId") factId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const parsed = updateFactSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const actor = resolveRequestContext(req);
+    const data = await this.service.updateFact({
+      tenantId: actor.tenantId,
+      orgId: actor.orgId,
+      userId: actor.userId,
+      roles: actor.roles,
+      factId,
+      ...parsed.data,
+    });
+    return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+
+  @Delete("facts/:factId")
+  @RequirePermissions("field-ops:write")
+  async deleteFact(
+    @Req() req: { headers?: Record<string, unknown> },
+    @Param("factId") factId: string,
+  ) {
+    const actor = resolveRequestContext(req);
+    await this.service.deleteFact({
+      tenantId: actor.tenantId,
+      orgId: actor.orgId,
+      userId: actor.userId,
+      roles: actor.roles,
+      factId,
+    });
+    return ok(resolveRequestId(req.headers ?? {}), { id: factId, deleted: true });
   }
 
   // ── Vendors ────────────────────────────────────────────────────────────────

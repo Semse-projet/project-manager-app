@@ -185,6 +185,10 @@ function createMockFieldOpsService(overrides?: {
     },
 
     // Facts (RDF triplicates)
+    findWorklogProject: async () => "proj_1",
+    findFactById: async (input: any) => facts.find((fact) => fact.id === input.factId) ?? null,
+    updateFact: async (input: any) => ({ id: input.factId, ...input }),
+    deleteFact: async () => undefined,
     listFacts: async (input: any) => {
       if (shouldThrow["listFacts"]) throw shouldThrow["listFacts"];
       return facts.filter(
@@ -720,6 +724,8 @@ test("field-ops: full job site ops workflow — unit → worklog → tracker →
   // Step 4: Record factual knowledge
   const fact = await service.createFact({
     tenantId: "tenant_1",
+    orgId: "org_1",
+    roles: ["PRO"],
     subject: "usr_1",
     predicate: "has_skill",
     object: "cabinet_installation",

@@ -13,9 +13,11 @@ Remediación de los hallazgos Alta de las auditorías de IDOR cross-org y de la 
 - `next` 15.5.29 en `apps/web`, lockfile actualizado.
 - Secreto de sesión web sin fallback público; mínimo 32 caracteres. Demo `*@demo.semse` solo con `NODE_ENV=development|test` y `SEMSE_ALLOW_DEV_SESSION=true`.
 
-## No hecho
+## Facts de field-ops
 
-- Facts de field-ops siguen siendo del tenant. No tienen org; atarlos a un worklog opcional es una decisión de producto.
+Decisión del propietario: un fact no se comparte en el tenant. `KnowledgeFact.orgId` sale de la sesión al crear. Listar, leer, actualizar y borrar filtran por esa org. OPS_ADMIN sigue viendo y editando todo el tenant, incluidos los que quedaron sin org.
+
+Backfill de la migración `20261130120000_knowledge_fact_org_scope`: solo si el fact tiene worklog y la org del proyecto es una sola (cliente y profesional asignado coinciden, o el creador tiene una sola membresía ACTIVE entre esas dos). El resto queda con `orgId` null y solo lo ve OPS hasta que se asigne. Los facts sin worklog no se adivinan.
 - `GET` de uploads con sesión sigue aceptando cualquier org del mismo tenant si la clave empieza por `tenants/{tenantId}/`. La clave no guarda org.
 
 ## Evidencia

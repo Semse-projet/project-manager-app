@@ -417,10 +417,12 @@ export class FieldOpsRepository {
 
   // ── Context Memory Entries ────────────────────────────────────────────────
 
-  async listFacts(input: { tenantId: string; subject?: string; predicate?: string }) {
+  async listFacts(input: { tenantId: string; subject?: string; predicate?: string; orgId?: string }) {
+    if (input.orgId !== undefined && input.orgId.length === 0) return [];
     return this.client.knowledgeFact.findMany({
       where: {
         tenantId: input.tenantId,
+        ...(input.orgId ? { orgId: input.orgId } : {}),
         ...(input.subject   ? { subject: { contains: input.subject } } : {}),
         ...(input.predicate ? { predicate: input.predicate } : {}),
       },
@@ -429,8 +431,24 @@ export class FieldOpsRepository {
     });
   }
 
+  async findFactById(input: { tenantId: string; factId: string }) {
+    return this.client.knowledgeFact.findFirst({
+      where: { id: input.factId, tenantId: input.tenantId },
+    });
+  }
+
+  /** Project that owns a worklog, or null when the worklog is outside the tenant. */
+  async findWorklogProject(input: { tenantId: string; worklogId: string }) {
+    const worklog = await this.client.worklogEntry.findFirst({
+      where: { id: input.worklogId, tenantId: input.tenantId },
+      select: { fieldUnit: { select: { projectId: true } } },
+    });
+    return worklog?.fieldUnit.projectId ?? null;
+  }
+
   async createFact(input: {
     tenantId: string;
+    orgId?: string;
     subject: string;
     predicate: string;
     object: string;
@@ -451,6 +469,7 @@ export class FieldOpsRepository {
     return this.client.knowledgeFact.create({
       data: {
         tenantId: input.tenantId,
+        orgId: input.orgId,
         subject: input.subject,
         predicate: input.predicate,
         object: input.object,
@@ -459,6 +478,43 @@ export class FieldOpsRepository {
         createdBy: input.createdBy,
       },
     });
+  }
+
+  async updateFact(input: {
+    tenantId: string;
+    factId: string;
+    orgId?: string;
+    subject?: string;
+    predicate?: string;
+    object?: string;
+    confidence?: number;
+  }) {
+    const data: Prisma.KnowledgeFactUpdateManyMutationInput = {};
+    if (input.subject !== undefined) data.subject = input.subject;
+    if (input.predicate !== undefined) data.predicate = input.predicate;
+    if (input.object !== undefined) data.object = input.object;
+    if (input.confidence !== undefined) data.confidence = input.confidence;
+    const { count } = await this.client.knowledgeFact.updateMany({
+      where: {
+        id: input.factId,
+        tenantId: input.tenantId,
+        ...(input.orgId ? { orgId: input.orgId } : {}),
+      },
+      data,
+    });
+    if (count === 0) throw new NotFoundException(`KnowledgeFact ${input.factId} not found`);
+    return this.client.knowledgeFact.findFirst({ where: { id: input.factId, tenantId: input.tenantId } });
+  }
+
+  async deleteFact(input: { tenantId: string; factId: string; orgId?: string }) {
+    const { count } = await this.client.knowledgeFact.deleteMany({
+      where: {
+        id: input.factId,
+        tenantId: input.tenantId,
+        ...(input.orgId ? { orgId: input.orgId } : {}),
+      },
+    });
+    if (count === 0) throw new NotFoundException(`KnowledgeFact ${input.factId} not found`);
   }
 
   // ── Vendor ────────────────────────────────────────────────────────────────
