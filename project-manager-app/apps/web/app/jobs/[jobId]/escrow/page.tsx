@@ -120,9 +120,9 @@ export default function JobEscrowPage({ params }: EscrowPageProps) {
       {/* Breadcrumb */}
       <nav aria-label="Breadcrumb" className="mb-6 flex items-center gap-2 text-xs text-muted">
         <Link href="/" className="hover:text-brand transition-colors">Jobs</Link>
-        <span aria-hidden className="text-white/20">/</span>
+        <span aria-hidden className="text-faint">/</span>
         <Link href={`/jobs/${jobId}`} className="hover:text-brand transition-colors">Detalle</Link>
-        <span aria-hidden className="text-white/20">/</span>
+        <span aria-hidden className="text-faint">/</span>
         <span className="text-ink font-medium">Escrow</span>
       </nav>
 
@@ -164,8 +164,8 @@ export default function JobEscrowPage({ params }: EscrowPageProps) {
       {/* Runtime banner */}
       {!runtimeEnabled && (
         <div className="mb-6 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-4 py-3">
-          <p className="text-xs font-semibold text-amber-300">Modo simulación</p>
-          <p className="mt-0.5 text-xs text-amber-300/70">
+          <p className="text-xs font-semibold text-[var(--warn)]">Modo simulación</p>
+          <p className="mt-0.5 text-xs text-[var(--warn)] opacity-80">
             Configura las variables de entorno del servidor para ver el escrow real.
           </p>
         </div>
@@ -198,7 +198,7 @@ export default function JobEscrowPage({ params }: EscrowPageProps) {
                 disputing={disputing}
               />
             ) : (
-              <div className="rounded-xl border border-white/[0.07] bg-[#131328] px-4 py-10 text-center">
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--raised)] px-4 py-10 text-center">
                 <p className="text-sm text-muted">No hay datos de escrow para este job.</p>
               </div>
             )}
@@ -207,7 +207,7 @@ export default function JobEscrowPage({ params }: EscrowPageProps) {
           {/* ── Sidebar: Fondear + acciones ───────────────── */}
           <aside className="grid gap-4 content-start">
             {/* Fondear */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0d0d20] p-5">
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
               <h2 className="mb-1 text-xs font-semibold uppercase tracking-widest text-muted">
                 Fondear escrow
               </h2>
@@ -225,7 +225,7 @@ export default function JobEscrowPage({ params }: EscrowPageProps) {
             </div>
 
             {/* Navegación */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#131328] p-5">
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--raised)] p-5">
               <p className="mb-3 text-[0.68rem] font-semibold tracking-widest uppercase text-muted">
                 Navegación
               </p>

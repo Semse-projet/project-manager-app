@@ -5,6 +5,7 @@
 
 import { appRoleFromPathname, appRoleFromRoles, defaultDashboardForRole as resolveDashboardForRole, type AppRole } from "@semse/auth/rbac";
 import type { RequestIdentity } from "@semse/shared";
+import { devSessionAllowed, MIN_SESSION_SECRET_LENGTH, resolveWebSessionSecret } from "./dev-session.ts";
 
 export const SESSION_COOKIE = "semse_session";
 
@@ -12,10 +13,6 @@ export type SessionPayload = RequestIdentity & {
   exp: number; // Unix timestamp seconds
 };
 
-/** Explicit local opt-in. Never implied by a missing or non-production NODE_ENV. */
-export const DEV_SESSION_OPT_IN_ENV = "SEMSE_ALLOW_DEV_SESSION";
-export const MIN_SESSION_SECRET_LENGTH = 32;
-const DEV_SESSION_NODE_ENVS = new Set(["development", "test"]);
 const HMAC_ALGORITHM = { name: "HMAC", hash: "SHA-256" } as const;
 const textEncoder = new TextEncoder();
 const LEGACY_DEMO_USER_IDS = new Set([
@@ -24,37 +21,28 @@ const LEGACY_DEMO_USER_IDS = new Set([
   "usr_admin_001",
 ]);
 
-/**
- * Demo login and legacy demo identities are on only for local work: NODE_ENV
- * development/test AND SEMSE_ALLOW_DEV_SESSION=true. Staging, preview, and an
- * unset NODE_ENV stay closed even if the flag is copied into the environment.
- */
-export function devSessionOptIn(env: NodeJS.ProcessEnv = process.env): boolean {
-  if ((env[DEV_SESSION_OPT_IN_ENV] ?? "").trim() !== "true") return false;
-  const nodeEnv = (env.NODE_ENV ?? "").trim().toLowerCase();
-  return DEV_SESSION_NODE_ENVS.has(nodeEnv);
-}
-
 function isDisabledDemoSession(payload: SessionPayload): boolean {
-  if (LEGACY_DEMO_USER_IDS.has(payload.userId) && !devSessionOptIn()) {
+  // Seeded demo identities are only honoured with the explicit local opt-in.
+  const legacyDemoEnabled = devSessionAllowed();
+  if (LEGACY_DEMO_USER_IDS.has(payload.userId) && !legacyDemoEnabled) {
     return true;
   }
 
   const agroDemoEnabled =
-    process.env.DEMO_MODE_ENABLED === "true" || process.env.NODE_ENV !== "production";
+    process.env.DEMO_MODE_ENABLED === "true" || devSessionAllowed();
   return payload.roles.includes("DEMO_AGRO") && !agroDemoEnabled;
 }
 
 function resolveSessionSecret(): string | null {
-  const explicit = process.env.SEMSE_WEB_SESSION_SECRET?.trim() || process.env.AUTH_SECRET?.trim();
-  if (!explicit || explicit.length < MIN_SESSION_SECRET_LENGTH) return null;
-  return explicit;
+  return resolveWebSessionSecret();
 }
 
 function requireSessionSecret(): string {
   const secret = resolveSessionSecret();
   if (!secret) {
-    throw new Error("SEMSE_WEB_SESSION_SECRET or AUTH_SECRET is required for signed sessions");
+    throw new Error(
+      `SEMSE_WEB_SESSION_SECRET or AUTH_SECRET (at least ${MIN_SESSION_SECRET_LENGTH} characters) is required for signed sessions`
+    );
   }
   return secret;
 }

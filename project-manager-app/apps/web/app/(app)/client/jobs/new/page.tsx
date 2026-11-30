@@ -178,16 +178,30 @@ export default function NewJobPage() {
   const estimatedProposalWindow = urgency === "urgent" ? "24h" : urgency === "high" ? "48h" : urgency === "medium" ? "3-5 días" : "hasta 1 semana";
   const maxAvailableStep = useMemo(() => {
     if (!categoryId || !subcategoryId) return 1;
-    if (title.length < 5 || description.length < 20) return 2;
+    if (title.trim().length < 5 || description.trim().length < 20) return 2;
     if (budgetMin <= 0 || budgetMax < budgetMin) return 3;
     return 4;
   }, [categoryId, subcategoryId, title, description, budgetMin, budgetMax]);
 
   const canProceed = () => {
     if (step === 1) return !!categoryId && !!subcategoryId;
-    if (step === 2) return title.length >= 5 && description.length >= 20;
+    if (step === 2) return title.trim().length >= 5 && description.trim().length >= 20;
     if (step === 3) return budgetMin > 0 && budgetMax >= budgetMin;
     return true;
+  };
+
+  // Explica por qué "Siguiente" está deshabilitado en vez de dejar al usuario adivinando.
+  const proceedHint = (): string | null => {
+    if (canProceed()) return null;
+    if (step === 1) return !categoryId ? "Elige una categoría para continuar." : "Elige una subcategoría para continuar.";
+    if (step === 2) {
+      const missing: string[] = [];
+      if (title.trim().length < 5) missing.push("un título de al menos 5 caracteres");
+      if (description.trim().length < 20) missing.push("una descripción de al menos 20 caracteres");
+      return `Falta ${missing.join(" y ")}.`;
+    }
+    if (step === 3) return budgetMin <= 0 ? "Indica un presupuesto mayor a cero." : "El máximo no puede ser menor que el mínimo.";
+    return null;
   };
 
   const hasPublishedRef = useRef(false);
@@ -657,26 +671,35 @@ export default function NewJobPage() {
         {step === 2 && (
           <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
             <div>
-              <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "var(--muted)", marginBottom: "8px" }}>TÍTULO DEL PROYECTO</label>
+              <label htmlFor="job-title" style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "var(--muted)", marginBottom: "8px" }}>TÍTULO DEL PROYECTO</label>
               <input
+                id="job-title"
+                aria-describedby="job-title-hint"
+                aria-invalid={title.length > 0 && title.trim().length < 5}
                 style={input}
                 value={title}
                 onChange={e => setTitle(e.target.value)}
                 placeholder="Ej: Necesito renovar el baño principal"
               />
-              <p style={{ fontSize: "11px", color: "var(--faint)", marginTop: "4px" }}>Mínimo 5 caracteres</p>
+              <p id="job-title-hint" style={{ fontSize: "11px", color: title.length > 0 && title.trim().length < 5 ? "var(--accent)" : "var(--faint)", marginTop: "4px" }}>
+                {title.trim().length >= 5 ? "Título listo" : `Mínimo 5 caracteres (${title.trim().length}/5)`}
+              </p>
             </div>
 
             <div>
-              <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "var(--muted)", marginBottom: "8px" }}>DESCRIPCIÓN</label>
+              <label htmlFor="job-description" style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "var(--muted)", marginBottom: "8px" }}>DESCRIPCIÓN</label>
               <textarea
+                id="job-description"
+                aria-describedby="job-description-hint"
                 style={{ ...input, resize: "vertical", minHeight: "120px" }}
                 value={description}
                 onChange={e => setDescription(e.target.value)}
                 placeholder="Describe detalladamente lo que necesitas, materiales preferidos, dimensiones, etc."
               />
-              <p style={{ fontSize: "11px", color: description.length >= 20 ? "var(--faint)" : "var(--accent)", marginTop: "4px" }}>
-                {description.length}/20 caracteres mínimo
+              <p id="job-description-hint" style={{ fontSize: "11px", color: description.trim().length >= 20 ? "var(--faint)" : "var(--accent)", marginTop: "4px" }}>
+                {description.trim().length >= 20
+                  ? "Descripción lista. Más detalle (medidas, materiales, fotos) atrae mejores propuestas."
+                  : `${description.trim().length}/20 caracteres mínimo`}
               </p>
             </div>
 
@@ -690,6 +713,8 @@ export default function NewJobPage() {
                 ]).map(({ value, label, icon: Icon }) => (
                   <button
                     key={value}
+                    type="button"
+                    aria-pressed={locationType === value}
                     onClick={() => setLocationType(value)}
                     style={{ ...optionCard(locationType === value, "var(--brand)"), display: "flex", flexDirection: "column", alignItems: "center", gap: "6px", padding: "16px 8px" }}
                   >
@@ -939,7 +964,10 @@ export default function NewJobPage() {
       )}
 
       {/* Navigation */}
-      <div style={{ display: "flex", justifyContent: "space-between", marginTop: "20px" }}>
+      <p role="status" aria-live="polite" style={{ minHeight: "18px", marginTop: "16px", fontSize: "12px", color: "var(--muted)", textAlign: "right" }}>
+        {step < STEPS.length ? proceedHint() : null}
+      </p>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", marginTop: "6px" }}>
         {step === 1 ? (
           <Link
             href={CLIENT_ROUTES.dashboard}
@@ -957,6 +985,7 @@ export default function NewJobPage() {
           </Link>
         ) : (
           <button
+            type="button"
             onClick={() => setStep(s => s - 1)}
             style={{
               display: "flex", alignItems: "center", gap: "6px",
@@ -972,6 +1001,7 @@ export default function NewJobPage() {
 
         {step < STEPS.length ? (
           <button
+            type="button"
             onClick={() => setStep(s => s + 1)}
             disabled={!canProceed()}
             style={{
@@ -987,6 +1017,7 @@ export default function NewJobPage() {
           </button>
         ) : (
           <button
+            type="button"
             onClick={handleSubmit}
             disabled={submitting}
             style={{

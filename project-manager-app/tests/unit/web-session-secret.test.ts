@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeSession, devSessionOptIn, encodeSession, MIN_SESSION_SECRET_LENGTH } from "../../apps/web/lib/auth.ts";
+import { decodeSession, encodeSession } from "../../apps/web/lib/auth.ts";
+import { devSessionAllowed, MIN_SESSION_SECRET_LENGTH } from "../../apps/web/lib/dev-session.ts";
 
 const SECRET = "x".repeat(MIN_SESSION_SECRET_LENGTH);
 
@@ -20,12 +21,12 @@ function withEnv(env: Record<string, string | undefined>, fn: () => Promise<void
 }
 
 test("dev session opt-in requires development or test plus the explicit flag", () => {
-  assert.equal(devSessionOptIn({}), false);
-  assert.equal(devSessionOptIn({ NODE_ENV: "development" }), false);
-  assert.equal(devSessionOptIn({ NODE_ENV: "production", SEMSE_ALLOW_DEV_SESSION: "true" }), false);
-  assert.equal(devSessionOptIn({ SEMSE_ALLOW_DEV_SESSION: "true" }), false);
-  assert.equal(devSessionOptIn({ NODE_ENV: "development", SEMSE_ALLOW_DEV_SESSION: "true" }), true);
-  assert.equal(devSessionOptIn({ NODE_ENV: "test", SEMSE_ALLOW_DEV_SESSION: "true" }), true);
+  assert.equal(devSessionAllowed({}), false);
+  assert.equal(devSessionAllowed({ NODE_ENV: "development" }), false);
+  assert.equal(devSessionAllowed({ NODE_ENV: "production", SEMSE_ALLOW_DEV_SESSION: "true" }), false);
+  assert.equal(devSessionAllowed({ SEMSE_ALLOW_DEV_SESSION: "true" }), false);
+  assert.equal(devSessionAllowed({ NODE_ENV: "development", SEMSE_ALLOW_DEV_SESSION: "true" }), true);
+  assert.equal(devSessionAllowed({ NODE_ENV: "test", SEMSE_ALLOW_DEV_SESSION: "true" }), true);
 });
 
 test("session cookies require an explicit secret of at least 32 characters", async () => {

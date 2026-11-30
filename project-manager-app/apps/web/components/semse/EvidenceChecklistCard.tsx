@@ -116,7 +116,7 @@ export function EvidenceChecklistCard({
                 {!compact && <div style={{ fontSize: 10, color: "var(--muted)", marginTop: 2 }}>{item.description}</div>}
               </div>
               <span style={{ marginLeft: "auto", fontSize: 9, color: "var(--muted)", background: "rgba(255,255,255,.06)", padding: "2px 6px", borderRadius: 99, flexShrink: 0 }}>
-                {t(`pt.evidence.kind.${item.kind}`)}
+                {t(`pt.evidence.kind.${String(item.kind).toLowerCase()}`)}
               </span>
             </div>
           );
