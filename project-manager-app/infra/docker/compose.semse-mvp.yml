@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: semse
       POSTGRES_DB: semse
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - semse_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -20,7 +20,7 @@ services:
     image: redis:7-alpine
     container_name: semse-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - semse_redis_data:/data
@@ -33,8 +33,8 @@ services:
       MINIO_ROOT_PASSWORD: semse123
     command: server /data --console-address ":9001"
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
       - semse_minio_data:/data
 
@@ -42,8 +42,8 @@ services:
     image: mailhog/mailhog:latest
     container_name: semse-mailhog
     ports:
-      - "1025:1025"
-      - "8025:8025"
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
 
 volumes:
   semse_postgres_data:
