@@ -1,0 +1,7 @@
+{
+  "20261130120000_knowledge_fact_org_scope": {
+    "approvedBy": "Yoni (dueño del proyecto), aprobado en el hilo del proyecto el 2026-12-01",
+    "backupRef": "railway:SEMSEproject/production/Postgres backup 1e1580df-d7b3-46fd-8d1c-89c98303f293 (pre-knowledge_fact_org_scope-2026-12-01, 2026-12-01T15:29:07Z, 589 MB, sin vencimiento)",
+    "reason": "UPDATE de backfill de KnowledgeFact.orgId (#1197, aislamiento entre organizaciones). Solo llena una columna nueva; no borra datos."
+  }
+}
