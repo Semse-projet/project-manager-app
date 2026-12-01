@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { HtmlInCanvasPanel } from "@semse/ui";
+import { ErrorState, HtmlInCanvasPanel } from "@semse/ui";
 import {
   ArrowLeft, ArrowRight, CheckCircle, Upload, MapPin, Briefcase,
   Globe, Home, AlertCircle, Sparkles,
@@ -18,21 +18,27 @@ import { ClientPageHeader } from "../../../../components/client/ClientPageHeader
 import LocationPickerMap from "../../../../components/maps/LocationPickerMap";
 import { CLIENT_ROUTES } from "../../../../lib/client-routes";
 import { trackProductEvent } from "../../../../../lib/product-intelligence";
-import { suggestBudget, type BudgetSuggestion } from "../../../../semse-api";
+import { suggestBudget, uploadEvidenceFile, type BudgetSuggestion } from "../../../../semse-api";
+import { uploadPendingJobAttachments, validateJobAttachmentSelection } from "../../../../../lib/job-publish-attachments";
 import {
-  clearJobWizardDraft,
   computeInitialJobWizardStep,
   JOB_CATEGORIES,
   JOB_URGENCY_OPTIONS,
-  loadJobWizardDraft,
   parseJobIntakePrefill,
-  saveJobWizardDraft,
 } from "../../../../../lib/job-intake";
 import type { ProjectIntake } from "../../../../../lib/smart-intake";
 import {
   clearPersistedIntakeId,
   getPersistedIntakeId,
 } from "../../../../../hooks/use-intake";
+import { useCurrentUser } from "../../../../../hooks/useCurrentUser";
+import {
+  clearJobWizardDraft,
+  hasMeaningfulJobWizardProgress,
+  readJobWizardDraft,
+  writeJobWizardDraft,
+  type JobWizardDraft,
+} from "../../../../../lib/job-wizard-draft";
 
 // ──────────────────────────────────────────────
 // DATA
@@ -102,7 +108,16 @@ function StepBar({ current, maxAvailable, onSelect }: { current: number; maxAvai
 export default function NewJobPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { user, loading: currentUserLoading } = useCurrentUser();
   const prefill = useMemo(() => parseJobIntakePrefill(searchParams), [searchParams]);
+  const hasExplicitPrefill = useMemo(
+    () => [
+      "intakeId", "intake", "category", "subcategory", "title", "description",
+      "locationType", "city", "budgetType", "budgetMin", "budgetMax", "urgency",
+      "deadline", "step", "preferredUserId", "preferredName", "preferredSlug",
+    ].some(key => searchParams.has(key)),
+    [searchParams],
+  );
   const preferredProfessional = prefill.preferredProfessionalUserId
     ? {
         userId: prefill.preferredProfessionalUserId,
@@ -118,6 +133,7 @@ export default function NewJobPage() {
   const [activeIntakeId, setActiveIntakeId] = useState(prefill.intakeId);
   const [intakeRecovered, setIntakeRecovered] = useState(false);
   const [draftRecovered, setDraftRecovered] = useState(false);
+  const [hydratedDraftOwnerId, setHydratedDraftOwnerId] = useState<string | null>(null);
 
   useEffect(() => {
     if (prefill.categoryId || prefill.intakeId) {
@@ -143,6 +159,7 @@ export default function NewJobPage() {
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
   const [files, setFiles] = useState<File[]>([]);
+  const [filesNeedReselection, setFilesNeedReselection] = useState(false);
 
   // Step 3
   const [budgetType, setBudgetType] = useState<"fixed" | "range" | "hourly">(prefill.budgetType);
@@ -150,6 +167,7 @@ export default function NewJobPage() {
   const [budgetMax, setBudgetMax] = useState(prefill.budgetMax);
   const [budgetSuggestion, setBudgetSuggestion] = useState<BudgetSuggestion | null>(null);
   const [budgetLoading, setBudgetLoading] = useState(false);
+  const [budgetError, setBudgetError] = useState<string | null>(null);
   const [urgency, setUrgency] = useState(prefill.urgency);
   const [deadline, setDeadline] = useState(prefill.deadline);
 
@@ -160,92 +178,143 @@ export default function NewJobPage() {
   const estimatedProposalWindow = urgency === "urgent" ? "24h" : urgency === "high" ? "48h" : urgency === "medium" ? "3-5 días" : "hasta 1 semana";
   const maxAvailableStep = useMemo(() => {
     if (!categoryId || !subcategoryId) return 1;
-    if (title.length < 5 || description.length < 20) return 2;
+    if (title.trim().length < 5 || description.trim().length < 20) return 2;
     if (budgetMin <= 0 || budgetMax < budgetMin) return 3;
     return 4;
   }, [categoryId, subcategoryId, title, description, budgetMin, budgetMax]);
 
   const canProceed = () => {
     if (step === 1) return !!categoryId && !!subcategoryId;
-    if (step === 2) return title.length >= 5 && description.length >= 20;
+    if (step === 2) return title.trim().length >= 5 && description.trim().length >= 20;
     if (step === 3) return budgetMin > 0 && budgetMax >= budgetMin;
     return true;
   };
 
-  const isInitialDraftSave = useRef(true);
-  const draftSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Explica por qué "Siguiente" está deshabilitado en vez de dejar al usuario adivinando.
+  const proceedHint = (): string | null => {
+    if (canProceed()) return null;
+    if (step === 1) return !categoryId ? "Elige una categoría para continuar." : "Elige una subcategoría para continuar.";
+    if (step === 2) {
+      const missing: string[] = [];
+      if (title.trim().length < 5) missing.push("un título de al menos 5 caracteres");
+      if (description.trim().length < 20) missing.push("una descripción de al menos 20 caracteres");
+      return `Falta ${missing.join(" y ")}.`;
+    }
+    if (step === 3) return budgetMin <= 0 ? "Indica un presupuesto mayor a cero." : "El máximo no puede ser menor que el mínimo.";
+    return null;
+  };
+
   const hasPublishedRef = useRef(false);
+  // Persist one Job across retries when its subsequent file upload fails.
+  const publishedJobRef = useRef<{ id: string | null; url: string | null } | null>(null);
+  const completedAttachmentIndicesRef = useRef(new Set<number>());
+  const submissionGuardRef = useRef(false);
+  const [publishedJobId, setPublishedJobId] = useState<string | null>(null);
 
   useEffect(() => {
-    const hasPrefillParams = Array.from(searchParams?.keys() ?? []).some((key) => key !== "source");
-    if (prefill.intakeId || getPersistedIntakeId() || hasPrefillParams) {
-      return;
-    }
-    const draft = loadJobWizardDraft();
-    if (!draft) return;
+    if (currentUserLoading || !user || hydratedDraftOwnerId === user.id) return;
 
-    setStep(draft.step);
-    setCategoryId(draft.categoryId);
-    setSubcategoryId(draft.subcategoryId);
-    setTitle(draft.title);
-    setDescription(draft.description);
-    setLocationType(draft.locationType);
-    setCity(draft.city);
-    setLatitude(draft.latitude);
-    setLongitude(draft.longitude);
-    setBudgetType(draft.budgetType);
-    setBudgetMin(draft.budgetMin);
-    setBudgetMax(draft.budgetMax);
-    setUrgency(draft.urgency);
-    setDeadline(draft.deadline);
-    setDraftRecovered(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const persisted = hasExplicitPrefill
+      ? null
+      : readJobWizardDraft(window.sessionStorage, user.id);
+    if (persisted && hasMeaningfulJobWizardProgress(persisted)) {
+      setStep(persisted.step);
+      setActiveIntakeId(persisted.activeIntakeId);
+      setCategoryId(persisted.categoryId);
+      setSubcategoryId(persisted.subcategoryId);
+      setTitle(persisted.title);
+      setDescription(persisted.description);
+      setLocationType(persisted.locationType);
+      setCity(persisted.city);
+      setLatitude(persisted.latitude);
+      setLongitude(persisted.longitude);
+      setBudgetType(persisted.budgetType);
+      setBudgetMin(persisted.budgetMin);
+      setBudgetMax(persisted.budgetMax);
+      setUrgency(persisted.urgency);
+      setDeadline(persisted.deadline);
+      setFilesNeedReselection(persisted.hadFiles);
+      setDraftRecovered(true);
+    } else {
+      setDraftRecovered(false);
+      setFilesNeedReselection(false);
+    }
+    setHydratedDraftOwnerId(user.id);
+  }, [currentUserLoading, hasExplicitPrefill, hydratedDraftOwnerId, user]);
 
   useEffect(() => {
-    if (isInitialDraftSave.current) {
-      isInitialDraftSave.current = false;
-      return;
-    }
-    if (hasPublishedRef.current) return;
+    if (!user || hydratedDraftOwnerId !== user.id || hasPublishedRef.current) return;
 
-    if (draftSaveTimeoutRef.current) {
-      clearTimeout(draftSaveTimeoutRef.current);
-    }
-    const timeout = setTimeout(() => {
-      if (hasPublishedRef.current) return;
-      saveJobWizardDraft({
-        step,
-        categoryId,
-        subcategoryId,
-        title,
-        description,
-        locationType,
-        city,
-        latitude,
-        longitude,
-        budgetType,
-        budgetMin,
-        budgetMax,
-        urgency,
-        deadline,
-        savedAt: new Date().toISOString(),
-      });
-    }, 500);
-    draftSaveTimeoutRef.current = timeout;
-    return () => {
-      clearTimeout(timeout);
-      if (draftSaveTimeoutRef.current === timeout) {
-        draftSaveTimeoutRef.current = null;
-      }
+    const draft: JobWizardDraft = {
+      version: 1,
+      savedAt: Date.now(),
+      step,
+      activeIntakeId,
+      categoryId,
+      subcategoryId,
+      title,
+      description,
+      locationType,
+      city,
+      latitude,
+      longitude,
+      budgetType,
+      budgetMin,
+      budgetMax,
+      urgency,
+      deadline,
+      hadFiles: files.length > 0 || filesNeedReselection,
     };
-  }, [step, categoryId, subcategoryId, title, description, locationType, city, latitude, longitude, budgetType, budgetMin, budgetMax, urgency, deadline]);
+    if (hasMeaningfulJobWizardProgress(draft)) {
+      writeJobWizardDraft(window.sessionStorage, user.id, draft);
+    } else {
+      clearJobWizardDraft(window.sessionStorage, user.id);
+    }
+  }, [
+    activeIntakeId,
+    budgetMax,
+    budgetMin,
+    budgetType,
+    categoryId,
+    city,
+    deadline,
+    description,
+    files.length,
+    filesNeedReselection,
+    hydratedDraftOwnerId,
+    latitude,
+    locationType,
+    longitude,
+    step,
+    subcategoryId,
+    title,
+    urgency,
+    user,
+  ]);
 
   useEffect(() => {
+    if (files.length === 0) return;
+
+    const warnAboutFiles = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnAboutFiles);
+    return () => window.removeEventListener("beforeunload", warnAboutFiles);
+  }, [files.length]);
+
+  useEffect(() => {
+    if (currentUserLoading || (user && hydratedDraftOwnerId !== user.id)) {
+      return;
+    }
+
     let cancelled = false;
-    const draftId = prefill.intakeId || getPersistedIntakeId();
+    const draftId = prefill.intakeId || activeIntakeId || getPersistedIntakeId();
 
     if (!draftId) {
+      return;
+    }
+    if (intakeRecovered && activeIntakeId === draftId) {
       return;
     }
 
@@ -309,12 +378,32 @@ export default function NewJobPage() {
     return () => {
       cancelled = true;
     };
-  }, [prefill.intakeId]);
+  }, [
+    activeIntakeId,
+    currentUserLoading,
+    hydratedDraftOwnerId,
+    intakeRecovered,
+    prefill.intakeId,
+    user,
+  ]);
 
   const handleSubmit = async () => {
+    if (submissionGuardRef.current) return;
+    submissionGuardRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
     try {
+      if (filesNeedReselection && files.length === 0) {
+        setSubmitError("Vuelve a seleccionar los archivos del borrador o elige Omitir adjuntos.");
+        return;
+      }
+      const validationError = validateJobAttachmentSelection(files);
+      if (validationError) {
+        setSubmitError(validationError);
+        return;
+      }
+
+      if (!publishedJobRef.current) {
       const payload: Record<string, unknown> = {
         title,
         scope: description,
@@ -365,45 +454,64 @@ export default function NewJobPage() {
             } : {}),
           }
         : payload;
-
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(requestBody),
-      });
-      const data = (await res.json()) as {
-        data?: { id?: string; jobId?: string; jobUrl?: string };
-        error?: { message: string };
-      };
-      if (!res.ok || data.error) {
-        setSubmitError(data.error?.message ?? `Error ${res.status}`);
-        setSubmitting(false);
-        return;
-      }
-      hasPublishedRef.current = true;
-      if (draftSaveTimeoutRef.current) {
-        clearTimeout(draftSaveTimeoutRef.current);
-        draftSaveTimeoutRef.current = null;
-      }
-      clearPersistedIntakeId();
-      clearJobWizardDraft();
-      trackProductEvent("wizard.published", {
-        category: categoryId || null,
-        durationMs: Date.now() - wizardStartedAt,
-      });
-      const jobId = data.data?.jobId ?? data.data?.id;
-      if (jobId && preferredProfessional) {
-        const qs = new URLSearchParams();
-        qs.set("jobId", jobId);
-        if (prefill.source) {
-          qs.set("source", prefill.source);
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(requestBody),
+        });
+        const data = (await res.json()) as {
+          data?: { id?: string; jobId?: string; jobUrl?: string };
+          error?: { message: string };
+        };
+        if (!res.ok || data.error) {
+          setSubmitError(data.error?.message ?? `Error ${res.status}`);
+          return;
         }
+
+        const jobId = data.data?.jobId ?? data.data?.id ?? null;
+        // The Job has already been created. Never POST it again on upload retry.
+        publishedJobRef.current = { id: jobId, url: data.data?.jobUrl ?? null };
+        setPublishedJobId(jobId ?? "");
+        hasPublishedRef.current = true;
+        clearPersistedIntakeId();
+        if (user) clearJobWizardDraft(window.sessionStorage, user.id);
+        trackProductEvent("wizard.published", {
+          category: categoryId || null,
+          durationMs: Date.now() - wizardStartedAt,
+        });
+      }
+
+      const published = publishedJobRef.current;
+      if (!published) return;
+      if (files.length > 0) {
+        if (!published.id) {
+          setSubmitError("El trabajo fue creado, pero el servidor no devolvió su identificador. Revisa Mis trabajos; no vuelvas a publicarlo.");
+          return;
+        }
+        await uploadPendingJobAttachments(
+          files,
+          published.id,
+          completedAttachmentIndicesRef.current,
+          uploadEvidenceFile,
+        );
+      }
+
+      if (published.id && preferredProfessional) {
+        const qs = new URLSearchParams();
+        qs.set("jobId", published.id);
+        if (prefill.source) qs.set("source", prefill.source);
         router.push(`/client/professionals?${qs.toString()}`);
         return;
       }
-      router.push(data.data?.jobUrl ?? (jobId ? `/client/jobs/${jobId}` : "/client/jobs"));
+      router.push(published.url ?? (published.id ? `/client/jobs/${published.id}` : "/client/jobs"));
     } catch {
-      setSubmitError("No se pudo conectar con el servidor");
+      setSubmitError(
+        publishedJobRef.current
+          ? "El trabajo ya fue creado, pero algunos adjuntos no pudieron subirse. Vuelve a intentar para continuar sin duplicar el trabajo, o abre el trabajo creado."
+          : "No se pudo conectar con el servidor",
+      );
+    } finally {
+      submissionGuardRef.current = false;
       setSubmitting(false);
     }
   };
@@ -452,11 +560,21 @@ export default function NewJobPage() {
         }
       />
 
-      {(prefill.source === "landing" || intakeRecovered || Boolean(activeIntakeId)) && (
+      {(prefill.source === "landing" || intakeRecovered || draftRecovered || Boolean(activeIntakeId)) && (
         <div style={{ marginBottom: "16px", padding: "12px 16px", borderRadius: "12px", background: "rgba(59,130,246,.08)", border: "1px solid rgba(59,130,246,.18)", color: "#bfdbfe", fontSize: "13px" }}>
           {intakeRecovered
             ? "Recuperamos el intake de la landing y rellenamos el wizard con el borrador guardado."
-            : "Trajimos el briefing desde la landing. Ya aterrizaste en el paso correcto para terminar la publicación."}
+            : draftRecovered
+              ? "Recuperamos el borrador de esta pestaña para que continúes donde lo dejaste."
+              : "Trajimos el briefing desde la landing. Ya aterrizaste en el paso correcto para terminar la publicación."}
+        </div>
+      )}
+
+      {filesNeedReselection && (
+        <div role="status" style={{ marginBottom: "16px", padding: "12px 16px", borderRadius: "12px", background: "rgba(245,158,11,.08)", border: "1px solid rgba(245,158,11,.24)", color: "#fcd34d", fontSize: "13px" }}>
+          El resto del borrador se recuperó. Por seguridad del navegador, vuelve
+          a seleccionar los archivos adjuntos antes de publicar.
+          <button type="button" onClick={() => setFilesNeedReselection(false)} style={{ display: "block", marginTop: 6, textDecoration: "underline", color: "inherit" }}>Omitir los adjuntos anteriores</button>
         </div>
       )}
 
@@ -553,26 +671,35 @@ export default function NewJobPage() {
         {step === 2 && (
           <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
             <div>
-              <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "var(--muted)", marginBottom: "8px" }}>TÍTULO DEL PROYECTO</label>
+              <label htmlFor="job-title" style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "var(--muted)", marginBottom: "8px" }}>TÍTULO DEL PROYECTO</label>
               <input
+                id="job-title"
+                aria-describedby="job-title-hint"
+                aria-invalid={title.length > 0 && title.trim().length < 5}
                 style={input}
                 value={title}
                 onChange={e => setTitle(e.target.value)}
                 placeholder="Ej: Necesito renovar el baño principal"
               />
-              <p style={{ fontSize: "11px", color: "var(--faint)", marginTop: "4px" }}>Mínimo 5 caracteres</p>
+              <p id="job-title-hint" style={{ fontSize: "11px", color: title.length > 0 && title.trim().length < 5 ? "var(--accent)" : "var(--faint)", marginTop: "4px" }}>
+                {title.trim().length >= 5 ? "Título listo" : `Mínimo 5 caracteres (${title.trim().length}/5)`}
+              </p>
             </div>
 
             <div>
-              <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "var(--muted)", marginBottom: "8px" }}>DESCRIPCIÓN</label>
+              <label htmlFor="job-description" style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "var(--muted)", marginBottom: "8px" }}>DESCRIPCIÓN</label>
               <textarea
+                id="job-description"
+                aria-describedby="job-description-hint"
                 style={{ ...input, resize: "vertical", minHeight: "120px" }}
                 value={description}
                 onChange={e => setDescription(e.target.value)}
                 placeholder="Describe detalladamente lo que necesitas, materiales preferidos, dimensiones, etc."
               />
-              <p style={{ fontSize: "11px", color: description.length >= 20 ? "var(--faint)" : "var(--accent)", marginTop: "4px" }}>
-                {description.length}/20 caracteres mínimo
+              <p id="job-description-hint" style={{ fontSize: "11px", color: description.trim().length >= 20 ? "var(--faint)" : "var(--accent)", marginTop: "4px" }}>
+                {description.trim().length >= 20
+                  ? "Descripción lista. Más detalle (medidas, materiales, fotos) atrae mejores propuestas."
+                  : `${description.trim().length}/20 caracteres mínimo`}
               </p>
             </div>
 
@@ -586,6 +713,8 @@ export default function NewJobPage() {
                 ]).map(({ value, label, icon: Icon }) => (
                   <button
                     key={value}
+                    type="button"
+                    aria-pressed={locationType === value}
                     onClick={() => setLocationType(value)}
                     style={{ ...optionCard(locationType === value, "var(--brand)"), display: "flex", flexDirection: "column", alignItems: "center", gap: "6px", padding: "16px 8px" }}
                   >
@@ -613,10 +742,10 @@ export default function NewJobPage() {
             <div>
               <label style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "var(--muted)", marginBottom: "8px" }}>ARCHIVOS ADJUNTOS (opcional)</label>
               <label
-                htmlFor="file-upload"
+                htmlFor={publishedJobId === null ? "file-upload" : undefined}
                 style={{
                   display: "flex", flexDirection: "column", alignItems: "center", gap: "8px",
-                  padding: "28px", borderRadius: "10px", cursor: "pointer",
+                  padding: "28px", borderRadius: "10px", cursor: publishedJobId !== null ? "default" : "pointer",
                   border: "2px dashed var(--border)", background: "var(--bg)",
                 }}
               >
@@ -626,7 +755,18 @@ export default function NewJobPage() {
                 </p>
                 <p style={{ fontSize: "11px", color: "var(--faint)" }}>Máx. 10 MB por archivo</p>
               </label>
-              <input id="file-upload" type="file" multiple style={{ display: "none" }} onChange={e => setFiles(e.target.files ? Array.from(e.target.files) : [])} />
+              <input
+                id="file-upload"
+                type="file"
+                multiple
+                disabled={publishedJobId !== null}
+                style={{ display: "none" }}
+                onChange={e => {
+                  setFiles(e.target.files ? Array.from(e.target.files) : []);
+                  completedAttachmentIndicesRef.current.clear();
+                  setFilesNeedReselection(false);
+                }}
+              />
               {files.length > 0 && (
                 <div style={{ marginTop: "8px", display: "flex", flexWrap: "wrap", gap: "6px" }}>
                   {files.map((f, i) => (
@@ -668,6 +808,7 @@ export default function NewJobPage() {
               </div>
               <input
                 type="range" min="100" max="20000" step="100"
+                aria-label={budgetType === "range" ? "Presupuesto mínimo" : "Monto"}
                 value={budgetMin}
                 onChange={e => { const v = +e.target.value; setBudgetMin(v); if (budgetMax < v) setBudgetMax(v); }}
                 style={{ width: "100%", accentColor: "var(--accent)" }}
@@ -679,6 +820,7 @@ export default function NewJobPage() {
                   </div>
                   <input
                     type="range" min={budgetMin} max="50000" step="100"
+                    aria-label="Presupuesto máximo"
                     value={budgetMax}
                     onChange={e => setBudgetMax(+e.target.value)}
                     style={{ width: "100%", accentColor: "var(--accent)" }}
@@ -694,6 +836,7 @@ export default function NewJobPage() {
                 disabled={budgetLoading || !title.trim()}
                 onClick={async () => {
                   setBudgetLoading(true);
+                  setBudgetError(null);
                   try {
                     const s = await suggestBudget({ title, scope: description, category: categoryId ?? undefined });
                     setBudgetSuggestion(s);
@@ -701,7 +844,9 @@ export default function NewJobPage() {
                       setBudgetMin(s.min);
                       setBudgetMax(s.max);
                     }
-                  } catch { /* ignore */ }
+                  } catch {
+                    setBudgetError("No pudimos calcular la sugerencia ahora. Puedes ajustar el presupuesto a mano o intentarlo de nuevo.");
+                  }
                   finally { setBudgetLoading(false); }
                 }}
                 style={{
@@ -715,6 +860,7 @@ export default function NewJobPage() {
                 {budgetLoading ? "Analizando mercado..." : "Sugerir presupuesto con IA"}
               </button>
               {!title.trim() && <p style={{ fontSize: 11, color: "var(--muted)", marginTop: 6 }}>Completa el título primero</p>}
+              {budgetError && <p role="alert" style={{ fontSize: 12, color: "var(--error)", marginTop: 6 }}>{budgetError}</p>}
 
               {budgetSuggestion && (
                 <div style={{
@@ -726,10 +872,10 @@ export default function NewJobPage() {
                     <span style={{
                       fontSize: 10, fontWeight: 700, padding: "2px 8px", borderRadius: 6,
                       background: budgetSuggestion.confidence === "high" ? "rgba(16,185,129,.15)" : budgetSuggestion.confidence === "medium" ? "rgba(251,191,36,.15)" : "rgba(148,163,184,.15)",
-                      color: budgetSuggestion.confidence === "high" ? "var(--ok)" : budgetSuggestion.confidence === "medium" ? "#fbbf24" : "#94a3b8",
+                      color: budgetSuggestion.confidence === "high" ? "var(--ok)" : budgetSuggestion.confidence === "medium" ? "#fbbf24" : "var(--muted)",
                       textTransform: "uppercase",
                     }}>
-                      {budgetSuggestion.confidence}
+                      {{ high: "alta", medium: "media", low: "baja" }[budgetSuggestion.confidence as string] ?? budgetSuggestion.confidence}
                     </span>
                   </div>
                   {budgetSuggestion.min > 0 && (
@@ -741,7 +887,7 @@ export default function NewJobPage() {
                     </div>
                   )}
                   <p style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.6, marginBottom: 8 }}>{budgetSuggestion.aiNarrative}</p>
-                  <p style={{ fontSize: 10, color: "#475569" }}>
+                  <p style={{ fontSize: 10, color: "var(--muted)" }}>
                     {budgetSuggestion.basis} · {budgetSuggestion.similarJobsFound} trabajos similares
                   </p>
                   {budgetSuggestion.min > 0 && (
@@ -809,18 +955,25 @@ export default function NewJobPage() {
       </HtmlInCanvasPanel>
 
       {/* Submit error */}
-      {submitError && (
-        <div style={{ marginTop: "14px", padding: "12px 16px", background: "rgba(239,68,68,.06)", border: "1px solid rgba(239,68,68,.25)", borderRadius: "10px", color: "var(--error)", fontSize: "13px", display: "flex", alignItems: "center", gap: "8px" }}>
-          <AlertCircle size={15} style={{ flexShrink: 0 }} />
-          {submitError}
+      {submitError && <ErrorState message={submitError} className="mt-3.5" />}
+      {publishedJobId !== null && (
+        <div role="status" style={{ marginTop: 12, fontSize: 13, color: "var(--ink)" }}>
+          El trabajo ya está publicado. {submitError ? "Los adjuntos pendientes pueden reintentarse aquí sin crear otro trabajo. " : ""}
+          <Link href={publishedJobId ? `/client/jobs/${publishedJobId}` : "/client/jobs"} style={{ textDecoration: "underline", color: "var(--accent)" }}>Abrir trabajo publicado</Link>
         </div>
       )}
 
       {/* Navigation */}
-      <div style={{ display: "flex", justifyContent: "space-between", marginTop: "20px" }}>
+      <p role="status" aria-live="polite" style={{ minHeight: "18px", marginTop: "16px", fontSize: "12px", color: "var(--muted)", textAlign: "right" }}>
+        {step < STEPS.length ? proceedHint() : null}
+      </p>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", marginTop: "6px" }}>
         {step === 1 ? (
           <Link
             href={CLIENT_ROUTES.dashboard}
+            onClick={() => {
+              if (user) clearJobWizardDraft(window.sessionStorage, user.id);
+            }}
             style={{
               display: "inline-flex", alignItems: "center", gap: "6px",
               padding: "10px 18px", borderRadius: "9px",
@@ -832,6 +985,7 @@ export default function NewJobPage() {
           </Link>
         ) : (
           <button
+            type="button"
             onClick={() => setStep(s => s - 1)}
             style={{
               display: "flex", alignItems: "center", gap: "6px",
@@ -847,12 +1001,13 @@ export default function NewJobPage() {
 
         {step < STEPS.length ? (
           <button
+            type="button"
             onClick={() => setStep(s => s + 1)}
             disabled={!canProceed()}
             style={{
               display: "flex", alignItems: "center", gap: "6px",
               padding: "10px 18px", borderRadius: "9px",
-              background: canProceed() ? "linear-gradient(135deg, var(--brand), #2563eb)" : "var(--surface)",
+              background: canProceed() ? "linear-gradient(135deg, var(--brand), var(--brand-dark))" : "var(--surface)",
               color: canProceed() ? "#fff" : "var(--faint)", cursor: canProceed() ? "pointer" : "not-allowed",
               fontSize: "13px", fontWeight: 700, border: "none",
               boxShadow: canProceed() ? "0 4px 12px rgba(59,130,246,.3)" : "none",
@@ -862,6 +1017,7 @@ export default function NewJobPage() {
           </button>
         ) : (
           <button
+            type="button"
             onClick={handleSubmit}
             disabled={submitting}
             style={{

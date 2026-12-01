@@ -19,9 +19,13 @@ defaults:
   run:
     working-directory: project-manager-app
 
+# Audit M7: least-privilege default for every job (jobs may narrow further).
+permissions:
+  contents: read
+
 jobs:
   agent-flow-smoke:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     services:
@@ -43,15 +47,15 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6.0.10
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.33.0
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 22
           cache: pnpm
@@ -68,7 +72,9 @@ jobs:
 
       - name: Start API
         run: |
-          pnpm start:api > /tmp/semse-api.log 2>&1 &
+          # Header-identity test API (no AUTH_SECRET): explicit local opt-in per
+          # core.header-identity-fail-closed. Ephemeral runner only, never Railway.
+          NODE_ENV=test SEMSE_ALLOW_HEADER_IDENTITY=true pnpm start:api > /tmp/semse-api.log 2>&1 &
           echo $! > /tmp/semse-api.pid
 
       - name: Wait for healthcheck
@@ -87,7 +93,9 @@ jobs:
       - name: Run agent flow smoke
         env:
           SEMSE_API_URL: http://localhost:4000
-          SEMSE_ROLES: OPS_ADMIN,WORKER
+          SEMSE_ROLES: OPS_ADMIN,AGENT_RUNNER
+          SEMSE_ALLOW_HEADER_IDENTITY: "true"
+          NODE_ENV: test
           SEMSE_WORKER_ID: gh-worker-smoke
         run: ./scripts/agent-flow-smoke.sh
 
@@ -100,7 +108,7 @@ jobs:
 
       - name: Upload API log
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: api-smoke-log
           path: /tmp/semse-api.log

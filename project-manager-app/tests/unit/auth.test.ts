@@ -48,11 +48,40 @@ test("WORKER has agent execution permissions", () => {
   assert.ok(rolePermissions["WORKER"].length >= 1);
 });
 
+test("AGENT_RUNNER can complete fenced AgentRuns without broad worker or management permissions", () => {
+  assert.equal(hasPermission(["AGENT_RUNNER"], "agents:run:claim"), true);
+  assert.equal(hasPermission(["AGENT_RUNNER"], "agents:run:execute"), true);
+  for (const permission of ["agents:run:worker", "agents:run:manage", "ops:dashboard:write", "payments:release"]) {
+    assert.equal(hasPermission(["AGENT_RUNNER"], permission), false, permission);
+  }
+  for (const role of ["PRO", "WORKER", "OPS_ADMIN"]) {
+    assert.equal(hasPermission([role], "agents:run:execute"), true, role);
+    assert.equal(hasPermission([role], "agents:run:claim"), false, role);
+  }
+});
+
 test("OPS_ADMIN includes ops-specific and dashboard:write permissions", () => {
   assert.ok(rolePermissions["OPS_ADMIN"].includes("ops:dashboard:read"));
   assert.ok(rolePermissions["OPS_ADMIN"].includes("ops:dashboard:write"));
   assert.ok(rolePermissions["OPS_ADMIN"].includes("ops:incidents:create"));
   assert.ok(rolePermissions["OPS_ADMIN"].includes("disputes:resolve"));
+});
+
+test("CLIENT can request a governed dispute settlement while PRO and WORKER cannot", () => {
+  assert.ok(rolePermissions["CLIENT"].includes("disputes:resolve"));
+  assert.ok(!rolePermissions["PRO"].includes("disputes:resolve"));
+  assert.ok(!rolePermissions["WORKER"].includes("disputes:resolve"));
+});
+
+test("private document sharing uses least-privilege access for owner-capable roles", () => {
+  for (const role of ["CLIENT", "PRO", "OPS_ADMIN"]) {
+    assert.equal(hasPermission([role], "knowledge:share"), true);
+  }
+  assert.equal(hasPermission(["WORKER"], "knowledge:share"), false);
+  assert.equal(hasPermission(["UNKNOWN_ROLE"], "knowledge:share"), false);
+  // Sharing project-specific documents must not grant PRO broad knowledge-library edits.
+  assert.equal(hasPermission(["PRO"], "knowledge:write"), false);
+  assert.equal(hasPermission(["PRO"], "knowledge:manage"), false);
 });
 
 test("domain permissions are explicit for knowledge, tools, vision, and weather", () => {

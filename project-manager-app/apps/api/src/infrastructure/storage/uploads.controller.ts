@@ -9,6 +9,8 @@ import {
   Res,
   StreamableFile,
   UnprocessableEntityException,
+  ForbiddenException,
+  Logger,
 } from "@nestjs/common";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
@@ -19,8 +21,16 @@ import { buildTenantStorageKey, normalizeStorageDomain, normalizeStorageKey } fr
 import { RequirePermissions } from "../../common/permissions.decorator.js";
 import { Public } from "../../common/public.decorator.js";
 import { resolveRequestContext } from "../../common/request-context.js";
+import {
+  checkSignature,
+  decideRead,
+  resolvePublicPrefixes,
+  resolveSignedGetMode,
+  resolveSigningSecrets,
+  tenantFromStorageKey,
+} from "./signed-url.js";
 
-const ALLOWED_CONTENT_TYPES = new Set([
+export const ALLOWED_CONTENT_TYPES = new Set([
   "image/jpeg",
   "image/png",
   "image/webp",
@@ -35,10 +45,10 @@ const ALLOWED_CONTENT_TYPES = new Set([
   "application/octet-stream",
 ]);
 
-const MAX_UPLOAD_BYTES = 100 * 1024 * 1024; // 100MB
+export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024; // 100MB — single-PUT ceiling.
 const SNIFF_BYTES = 32;
 
-function isAllowedContentType(contentType: string): boolean {
+export function isAllowedContentType(contentType: string): boolean {
   return ALLOWED_CONTENT_TYPES.has(contentType);
 }
 
@@ -51,7 +61,7 @@ function hasAscii(buffer: Buffer, value: string, offset = 0): boolean {
   return buffer.subarray(offset, offset + value.length).toString("ascii") === value;
 }
 
-function assertMagicBytes(contentType: string, buffer: Buffer): void {
+export function assertMagicBytes(contentType: string, buffer: Buffer): void {
   if (buffer.length === 0) {
     throw new UnprocessableEntityException("Empty uploads are not allowed");
   }
@@ -102,9 +112,10 @@ function assertMagicBytes(contentType: string, buffer: Buffer): void {
   }
 }
 
-function validateUploadStream(
+export function validateUploadStream(
   stream: AsyncIterable<Buffer | Uint8Array | string>,
   contentType: string,
+  maxBytes: number = MAX_UPLOAD_BYTES,
 ): Readable {
   async function* chunks() {
     const buffered: Buffer[] = [];
@@ -115,8 +126,8 @@ function validateUploadStream(
     for await (const chunk of stream) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       totalBytes += buffer.byteLength;
-      if (totalBytes > MAX_UPLOAD_BYTES) {
-        throw new UnprocessableEntityException(`File size exceeds maximum ${MAX_UPLOAD_BYTES}`);
+      if (totalBytes > maxBytes) {
+        throw new UnprocessableEntityException(`File size exceeds maximum ${maxBytes}`);
       }
 
       if (!validated) {
@@ -147,6 +158,8 @@ function validateUploadStream(
 
 @Controller("v1/uploads")
 export class UploadsController {
+  private readonly logger = new Logger(UploadsController.name);
+
   constructor(private readonly storageService: StorageService) {}
 
   /**
@@ -213,6 +226,15 @@ export class UploadsController {
     } catch {
       throw new BadRequestException("Invalid storage key");
     }
+    // Never let an authenticated caller write into another tenant's storage
+    // namespace or into an unscoped legacy/public key. File PUT can overwrite
+    // existing bytes, so authorization MUST precede storage.store().
+    // Resolve the verified bearer/authContext, never user-supplied tenant IDs.
+    const uploader = resolveRequestContext(req);
+    if (tenantFromStorageKey(decodedKey) !== uploader.tenantId) {
+      throw new ForbiddenException("Upload key is outside the authenticated tenant");
+    }
+
     const stored = await this.storageService.store({
       key: decodedKey,
       stream: validateUploadStream(req.raw, baseType),
@@ -229,14 +251,17 @@ export class UploadsController {
 
   /**
    * Serve a stored file by key.
-   * Public — keys are tenant-scoped UUIDs (hard to enumerate).
-   * PUT stays authenticated; GET is intentionally open so the vision service
-   * and browsers can stream files without a session token.
+   * C19/C10: la lectura exige URL firmada vigente o sesion del tenant dueño de
+   * la clave (UPLOADS_SIGNED_GET_MODE=off|shadow|enforce, enforce por defecto; ver signed-url.ts y
+   * docs/specs/platform/signed-file-access.spec.md). `@Public()` solo evita el
+   * guard global: la autorizacion se decide aqui, ANTES de tocar el storage,
+   * para que un 403 no revele si la clave existe.
    */
   @Public()
   @Get("files/*")
   async getFile(
     @Param("*") key: string,
+    @Req() req: FastifyRequest,
     @Res({ passthrough: true }) res: FastifyReply,
   ): Promise<StreamableFile> {
     let decodedKey: string;
@@ -245,6 +270,57 @@ export class UploadsController {
     } catch {
       throw new BadRequestException("Invalid storage key");
     }
+
+    const mode = resolveSignedGetMode();
+    if (mode !== "off") {
+      const query = (req.query ?? {}) as Record<string, unknown>;
+      const signature = checkSignature(
+        {
+          key: decodedKey,
+          exp: typeof query.exp === "string" ? query.exp : null,
+          sig: typeof query.sig === "string" ? query.sig : null,
+        },
+        resolveSigningSecrets(),
+      );
+      let session: { tenantId: string; roles: string[] } | null = null;
+      if (signature === "absent" && (req.headers.authorization || req.headers["x-user-id"])) {
+        try {
+          const ctx = resolveRequestContext(req as never);
+          session = { tenantId: ctx.tenantId, roles: ctx.roles as string[] };
+        } catch {
+          session = null;
+        }
+      }
+      const decision = decideRead({
+        mode,
+        key: decodedKey,
+        signature,
+        session,
+        publicPrefixes: resolvePublicPrefixes(),
+      });
+      const referer = (() => {
+        try {
+          return req.headers.referer ? new URL(String(req.headers.referer)).host : null;
+        } catch {
+          return null;
+        }
+      })();
+      if (decision.logUnsigned || !decision.allow) {
+        this.logger.warn(
+          JSON.stringify({
+            event: decision.logUnsigned ? "uploads_unsigned_read" : "uploads_read_denied",
+            mode,
+            reason: decision.reason,
+            keyTenant: tenantFromStorageKey(decodedKey),
+            refererHost: referer,
+          }),
+        );
+      }
+      if (!decision.allow) {
+        throw new ForbiddenException("Access to this file is not allowed");
+      }
+    }
+
     const { exists } = await this.storageService.stat(decodedKey);
     if (!exists) {
       throw new NotFoundException(`File '${decodedKey}' not found`);

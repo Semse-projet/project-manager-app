@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { PUBLIC_MARKET_CURRENCY, formatPublicMoney, formatPublicMoneyRange } from "@semse/schemas";
 import { CheckCircle, ExternalLink, MapPin, Sparkles, Star, Upload, Users } from "lucide-react";
 import {
@@ -127,28 +127,42 @@ export function LandingIntake() {
     preferredProfessionalSlug: selectedProfessional?.publicSlug ?? undefined,
   });
 
+  // `analyzeDescription` is recreated on every render and every analysis updates state, so listing it as an
+  // effect dependency re-ran the analysis in an endless ~1 request/second loop. Keep the latest copy in a ref
+  // and only analyze again when the payload actually changed.
+  const analyzeRef = useRef(analyzeDescription);
+  analyzeRef.current = analyzeDescription;
+  const lastAnalyzedPayload = useRef<string | null>(null);
+
   useEffect(() => {
     if (!isSmartIntakeCategory || description.trim().length < 10 || title.trim().length < 3) {
       return;
     }
 
+    const payload = {
+      rawDescription: description,
+      title,
+      category: categoryId,
+      subcategory: subcategoryId,
+      modality: locationType,
+      city,
+      urgency: urgency as "low" | "medium" | "high" | "urgent",
+    };
+    const payloadKey = JSON.stringify(payload);
+    if (lastAnalyzedPayload.current === payloadKey) {
+      return;
+    }
+
     const timeoutId = window.setTimeout(() => {
-      void analyzeDescription({
-        rawDescription: description,
-        title,
-        category: categoryId,
-        subcategory: subcategoryId,
-        modality: locationType,
-        city,
-        urgency: urgency as "low" | "medium" | "high" | "urgent",
-      }).catch(() => {
-        // Surface errors through the estimate/request flows instead of every debounce tick.
+      lastAnalyzedPayload.current = payloadKey;
+      void analyzeRef.current(payload).catch(() => {
+        // Let the next edit retry; surface errors through the estimate/request flows instead of every debounce tick.
+        lastAnalyzedPayload.current = null;
       });
     }, 800);
 
     return () => window.clearTimeout(timeoutId);
   }, [
-    analyzeDescription,
     categoryId,
     city,
     description,
@@ -287,7 +301,7 @@ export function LandingIntake() {
               Describe tu trabajo y entra al wizard real
             </h2>
             <p style={{ fontSize: 15, color: "var(--muted)", lineHeight: 1.6, marginBottom: 12 }}>
-              Selecciona una categoría y describe el trabajo. El wizard inteligente aplica a Pintura, Drywall, Baño, Cocina, Limpieza y Carpintería.
+              Selecciona una categoría y describe el trabajo. El wizard inteligente con preguntas guiadas y estimador automático ya está disponible en todas las categorías.
             </p>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
               {[
@@ -523,7 +537,7 @@ export function LandingIntake() {
             </>
           ) : (
             <div style={{ padding: 14, borderRadius: 14, background: "var(--raised)", border: "1px solid var(--border)", fontSize: 13, color: "var(--muted)", lineHeight: 1.6 }}>
-              Algunas categorías ya cuentan con estimador inteligente avanzado; otras usan un brief inicial mientras expandimos el sistema.
+              Selecciona una categoría arriba para activar el wizard inteligente con preguntas guiadas y estimador automático.
             </div>
           )}
         </div>
@@ -547,7 +561,7 @@ export function LandingIntake() {
               Calcula un rango antes de entrar
             </h3>
             <p style={{ fontSize: 14, color: "var(--muted)", lineHeight: 1.6 }}>
-              Estimaciones automáticas para pintura interior. Para las demás categorías, se proporciona un rango preliminar mientras expandimos el sistema.
+              Estimaciones automáticas con preguntas guiadas, disponibles en las dieciocho categorías del catálogo.
             </p>
           </div>
 

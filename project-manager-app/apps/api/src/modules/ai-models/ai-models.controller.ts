@@ -17,6 +17,9 @@ import { resolveRequestContext, type RequestContext } from "../../common/request
 import { resolveRequestId } from "../../common/request-id.js";
 import { parsePositiveInt } from "../../common/parse-query.js";
 import { AiModelGatewayService } from "./gateway/ai-model-gateway.service.js";
+import { ChatActionsService } from "./chat-actions/chat-actions.service.js";
+import { ChatEvidenceChatService, type ChatEvidencePreparation } from "./chat-evidence/chat-evidence-chat.service.js";
+import { normalizeConversationHistory } from "./prompt-safety.js";
 import { AiInteractionLoggerService } from "./logging/ai-interaction-logger.service.js";
 import { AiMissionIncidentService, type MissionIncidentInput } from "./logging/ai-mission-incident.service.js";
 import { AiModelRouterService } from "./router/ai-model-router.service.js";
@@ -25,6 +28,7 @@ import type { AiGenerateRequest } from "./dto/ai-generate-request.dto.js";
 import { OperationalContextService, type SemseOperationalContext } from "./context/operational-context.service.js";
 import {
   PrometeoOrchestratorService,
+  type PrometeoIntentType,
   type PrometeoRoute,
 } from "./orchestrator/prometeo-orchestrator.service.js";
 import { BudgetIntelligenceService } from "../intelligence/budget-intelligence.service.js";
@@ -33,6 +37,14 @@ import { SkillMatcherService } from "../skills/skill-matcher.service.js";
 import { buildMemoryContextBlock } from "../skills/context-fencing.js";
 import { PrometeoToolExecutionService } from "../prometeo/prometeo-tool-execution.service.js";
 import { findPrometeoToolDescriptor } from "../prometeo/prometeo-tool-registry.js";
+import { DecisionLayerService } from "./decision/decision-layer.service.js";
+import type { AgentRouteAction, DecisionOutcome } from "./decision/decision.types.js";
+import {
+  agentRouteRiskSignals,
+  buildAgentRouterInput,
+  deterministicAgentRoute,
+  resolveChatIntent,
+} from "./decision/agent-router.js";
 
 type PrometeoChatMode = "runtime" | "report" | "context_only" | "fallback";
 
@@ -50,6 +62,15 @@ type PrometeoChatEnvelope = PrometeoResponse & {
   errorMessage?: string;
 };
 
+function adapterPendingRefusalMessage(error: unknown): string | null {
+  if (!(error instanceof BadRequestException)) return null;
+  const body = error.getResponse();
+  if (typeof body !== "object" || body === null) return null;
+  if ((body as { code?: unknown }).code !== "ADAPTER_PENDING") return null;
+  const message = (body as { message?: unknown }).message;
+  return typeof message === "string" ? message : "Tool is not executable";
+}
+
 @Controller("v1/ai-models")
 export class AiModelsController {
   constructor(
@@ -62,7 +83,101 @@ export class AiModelsController {
     private readonly budgetIntelligence: BudgetIntelligenceService,
     private readonly skillMatcher: SkillMatcherService,
     @Optional() private readonly prometeoTools?: PrometeoToolExecutionService,
+    // Jev Decision Layer (spec: prometeo/jev-decision-layer). Optional and
+    // flag-gated: absent or disabled, routing is exactly the keyword router.
+    @Optional() private readonly decisionLayer?: DecisionLayerService,
+    // Acciones de chat (spec prometeo/chat-actions). Opcional y con flag SEMSE_CHAT_ACTIONS_MODE (off por defecto).
+    @Optional() private readonly chatActions?: ChatActionsService,
+    // Evidencias en el chat (spec prometeo/chat-evidence). Opcional y con flag SEMSE_CHAT_EVIDENCE_MODE (off por defecto).
+    @Optional() private readonly chatEvidence?: ChatEvidenceChatService,
   ) {}
+
+  /**
+   * Agent Router pilot. The keyword classifier stays the source of truth;
+   * Jev's decision is recorded (shadow) or may only fill an `unknown`
+   * intent (assist). ESCALATE / ASK_USER / CHANGE_ORDER / VISION are hints
+   * for the client — nothing is executed from here.
+   */
+  private async routeAgentRequest(input: {
+    actor: RequestContext;
+    message: string;
+    pageRoute?: string;
+    attachmentCount?: number;
+    trade?: string;
+    correlationId?: string;
+  }): Promise<{ intent: PrometeoIntentType; deterministicIntent: PrometeoIntentType; decision: DecisionOutcome<AgentRouteAction> }> {
+    const deterministicIntent = this.prometeoOrchestrator.classifyIntent(input.message);
+    const fallback = deterministicAgentRoute(deterministicIntent, input.message);
+    if (!this.decisionLayer) {
+      return {
+        intent: deterministicIntent,
+        deterministicIntent,
+        decision: {
+          ...fallback,
+          source: "deterministic",
+          provider: "none",
+          mode: "shadow",
+          shadowMode: true,
+          deterministic: fallback,
+          fallbackReason: "disabled",
+          latencyMs: 0,
+        },
+      };
+    }
+    const mode = this.decisionLayer.agentRouterMode;
+    const decision = await this.decisionLayer.decide({
+      feature: "agent_router",
+      actor: { tenantId: input.actor.tenantId, userId: input.actor.userId, roles: input.actor.roles },
+      correlationId: input.correlationId,
+      inputClass: `intent:${deterministicIntent}`,
+      riskSignals: agentRouteRiskSignals(input.message),
+      context: buildAgentRouterInput({
+        message: input.message,
+        deterministicIntent,
+        role: input.actor.roles[0],
+        pageRoute: input.pageRoute,
+        attachmentCount: input.attachmentCount,
+        trade: input.trade,
+      }),
+      deterministicDecision: fallback,
+      finalSystemAction: (outcome) => `chat_intent:${resolveChatIntent({ deterministicIntent, decision: outcome, mode })}`,
+    });
+    // Shadow mode is handled by the core: it returns the deterministic
+    // capability and keeps Jev's proposal only in JevDecisionEvent.
+    return { intent: resolveChatIntent({ deterministicIntent, decision, mode }), deterministicIntent, decision };
+  }
+
+  // Capability routing (which SEMSE capability handles a request). Distinct
+  // from POST /route below, which selects the *model* via AiModelRouterService.
+  @Post("agent-route")
+  @RequirePermissions("agents:run:create")
+  async routeRequest(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    const raw = (body ?? {}) as Record<string, unknown>;
+    const message = typeof raw.message === "string" ? raw.message.trim() : "";
+    if (!message || message.length > 4000) {
+      throw new BadRequestException({ message: "message is required (1-4000 chars)" });
+    }
+    const routed = await this.routeAgentRequest({
+      actor,
+      message,
+      pageRoute: typeof raw.pageRoute === "string" ? raw.pageRoute.slice(0, 200) : undefined,
+      attachmentCount: typeof raw.attachmentCount === "number" ? Math.max(0, Math.floor(raw.attachmentCount)) : undefined,
+      trade: typeof raw.trade === "string" ? raw.trade.slice(0, 40) : undefined,
+      correlationId: rid,
+    });
+    return ok(rid, {
+      action: routed.decision.action,
+      confidence: routed.decision.confidence,
+      reasonCode: routed.decision.reasonCode,
+      source: routed.decision.source,
+      fallbackReason: routed.decision.fallbackReason ?? null,
+      mode: routed.decision.mode,
+      deterministicIntent: routed.deterministicIntent,
+      decisionEventId: routed.decision.eventId ?? null,
+    });
+  }
 
   @Get("registry")
   @RequirePermissions("agents:run:create")
@@ -132,10 +247,15 @@ export class AiModelsController {
   async generate(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const rid = resolveRequestId(req.headers ?? {});
+    const raw = (body ?? {}) as Record<string, unknown>;
+    const rawMetadata = raw.metadata && typeof raw.metadata === "object" ? (raw.metadata as Record<string, unknown>) : {};
+    // Identity/tenant always come from the authenticated actor, never the body
+    // (a client-supplied tenantId would forge the audit trail and log scope).
     const request = {
-      ...(body as Record<string, unknown>),
-      userId: (body as Record<string, unknown>).userId ?? actor.userId,
-    } as AiGenerateRequest;
+      ...raw,
+      userId: actor.userId,
+      metadata: { ...rawMetadata, tenantId: actor.tenantId, orgId: actor.orgId, actorRoles: actor.roles.join(",") },
+    } as unknown as AiGenerateRequest;
     const response = await this.gateway.generate(request);
     await this.logger.logInteraction(request, response);
     return ok(rid, response);
@@ -155,25 +275,28 @@ export class AiModelsController {
     @Query("limit") limit?: string,
     @Query("source") source?: string,
   ) {
+    const actor = resolveRequestContext(req);
     const rid = resolveRequestId(req.headers ?? {});
     const parsedLimit = parsePositiveInt(limit, 50);
     const data = source === "buffer"
-      ? this.logger.getRecentLogs(parsedLimit)
-      : await this.logger.getDbLogs(parsedLimit);
+      ? this.logger.getRecentLogs(actor.tenantId, parsedLimit)
+      : await this.logger.getDbLogs(actor.tenantId, parsedLimit);
     return ok(rid, data);
   }
 
   @Get("logs/stats")
   @RequirePermissions("agents:run:create")
   async getStats(@Req() req: { headers?: Record<string, unknown> }) {
-    return ok(resolveRequestId(req.headers ?? {}), await this.logger.getStats());
+    const actor = resolveRequestContext(req);
+    return ok(resolveRequestId(req.headers ?? {}), await this.logger.getStats(actor.tenantId));
   }
 
   @Get("logs/db")
   @RequirePermissions("agents:run:create")
   async getDbLogs(@Req() req: { headers?: Record<string, unknown> }, @Query("limit") limit?: string) {
+    const actor = resolveRequestContext(req);
     const rid = resolveRequestId(req.headers ?? {});
-    return ok(rid, await this.logger.getDbLogs(parsePositiveInt(limit, 100)));
+    return ok(rid, await this.logger.getDbLogs(actor.tenantId, parsePositiveInt(limit, 100)));
   }
 
   @Get("operational-context")
@@ -189,6 +312,7 @@ export class AiModelsController {
       orgId: actor.orgId,
       userId: actor.userId,
       role: actor.roles[0] ?? "CLIENT",
+      roles: actor.roles,
       projectId,
     });
     return ok(rid, ctx);
@@ -205,6 +329,8 @@ export class AiModelsController {
     const ctx = await this.operationalContext.getLatestSnapshot({
       tenantId: actor.tenantId,
       userId: actor.userId,
+      orgId: actor.orgId,
+      roles: actor.roles,
       projectId,
     });
     return ok(rid, ctx);
@@ -226,14 +352,28 @@ export class AiModelsController {
       ? runtimeRequest.threadId.trim()
       : randomUUID();
 
+    // Acciones de chat: solo propuestas (con confirmación humana); `off` por defecto y nunca rompe el chat.
+    const chatActionsOnly = await this.proposeChatActions(actor, message, rid);
+    // Evidencias pendientes: solo lectura; `off` por defecto, y en `shadow` solo audita. Nunca rompe el chat.
+    const evidencePrep = await this.prepareChatEvidence(actor, message, rid);
+    const chatActions = [...chatActionsOnly, ...(evidencePrep?.actions ?? [])];
+
     const ctx = await this.operationalContext.buildContext({
       tenantId: actor.tenantId,
       orgId: actor.orgId,
       userId: actor.userId,
       role: actor.roles[0] ?? "CLIENT",
+      roles: actor.roles,
       projectId,
     });
-    const intent = this.prometeoOrchestrator.classifyIntent(message);
+    const routed = await this.routeAgentRequest({
+      actor,
+      message,
+      pageRoute: runtimeRequest.pageContext?.route,
+      attachmentCount: runtimeRequest.attachments.length,
+      correlationId: rid,
+    });
+    const intent = routed.intent;
     const route = this.prometeoOrchestrator.routeToAgent(intent, agentId);
     const taskType = this.prometeoOrchestrator.mapIntentToTaskType(intent);
     const executionResults = await this.resolvePrometeoReadToolExecution(actor, rid, runtimeRequest);
@@ -243,11 +383,12 @@ export class AiModelsController {
       ? (ctx.activeProject ? `Proyecto activo: "${ctx.activeProject.title}" (${ctx.activeProject.status})` : "")
       : this.operationalContext.formatContextBlock(ctx);
     const requestContextBlock = this.formatPrometeoRequestContext(runtimeRequest);
-    const fullContextBlock = [contextBlock, requestContextBlock].filter(Boolean).join("\n\n");
+    const fullContextBlock = [contextBlock, requestContextBlock, evidencePrep?.contextBlock].filter(Boolean).join("\n\n");
 
     const NO_PROJECT_REQUIRED: string[] = ["operational_summary", "system_health", "developer_diagnostics", "budget_estimate", "unknown"];
     const noProjectGuardSkipped = NO_PROJECT_REQUIRED.includes(intent)
       || this.prometeoOrchestrator.isContractorIntent(intent)
+      || Boolean(evidencePrep)
       || runtimeRequest.attachments.length > 0
       || runtimeRequest.selectedEntities.length > 0
       || Boolean(runtimeRequest.requestedAction);
@@ -276,6 +417,7 @@ export class AiModelsController {
         ctx,
         runtimeRequest,
         executionResults,
+        chatActions,
       }));
     }
 
@@ -304,6 +446,7 @@ export class AiModelsController {
         ctx,
         runtimeRequest,
         executionResults,
+        chatActions,
       }));
     }
 
@@ -337,6 +480,7 @@ export class AiModelsController {
           ctx,
           runtimeRequest,
           executionResults,
+        chatActions,
         }));
       }
     }
@@ -344,9 +488,12 @@ export class AiModelsController {
     // Inject domain skill knowledge relevant to this intent
     const skillContext = this.skillMatcher?.buildForIntent(intent, message);
     const baseSystemPrompt = this.prometeoOrchestrator.buildSystemPrompt(agentId, ctx, route);
-    const systemPromptWithSkills = skillContext
+    const systemPromptWithSkillsOnly = skillContext
       ? `${baseSystemPrompt}\n\n${buildMemoryContextBlock(skillContext)}`
       : baseSystemPrompt;
+    const systemPromptWithSkills = evidencePrep
+      ? `${systemPromptWithSkillsOnly}\n\n${evidencePrep.systemInstruction}`
+      : systemPromptWithSkillsOnly;
 
     const request: AiGenerateRequest = {
       agentId,
@@ -355,11 +502,13 @@ export class AiModelsController {
       threadId,
       taskType,
       input: message,
+      history: normalizeConversationHistory(runtimeRequest.history),
       systemPrompt: systemPromptWithSkills,
       context: fullContextBlock,
       metadata: {
         tenantId: actor.tenantId,
         orgId: actor.orgId,
+        actorRoles: actor.roles.join(","),
         intent,
         primaryAgent: route.primaryAgent,
         requestKind: runtimeRequest.attachments.length > 0 || runtimeRequest.requestedAction ? "prometeo_multimodal_request" : "prometeo_text_chat",
@@ -375,7 +524,7 @@ export class AiModelsController {
     const response = await this.gateway.generate(request);
     await this.logger.logInteraction(request, response);
 
-    return ok(rid, this.buildPrometeoChatEnvelope({
+    const envelope = this.buildPrometeoChatEnvelope({
       threadId,
       agentId,
       provider: response.provider,
@@ -387,8 +536,39 @@ export class AiModelsController {
       ctx,
       runtimeRequest,
       executionResults,
+        chatActions,
       errorMessage: response.errorMessage,
-    }));
+    });
+    // Additive routing hint (Agent Router pilot). Clients may offer the
+    // suggested capability (e.g. open Sense Vision); nothing runs from here.
+    return ok(rid, {
+      ...envelope,
+      routing: {
+        action: routed.decision.action,
+        confidence: routed.decision.confidence,
+        reasonCode: routed.decision.reasonCode,
+        source: routed.decision.source,
+        deterministicIntent: routed.deterministicIntent,
+      },
+    });
+  }
+
+  private async prepareChatEvidence(actor: RequestContext, message: string, requestId: string): Promise<ChatEvidencePreparation | null> {
+    if (!this.chatEvidence) return null;
+    try {
+      return await this.chatEvidence.prepare({ actor, message, requestId });
+    } catch {
+      return null; // un añadido: un fallo nunca rompe la respuesta
+    }
+  }
+
+  private async proposeChatActions(actor: RequestContext, message: string, requestId: string): Promise<PrometeoProposedAction[]> {
+    if (!this.chatActions) return [];
+    try {
+      return await this.chatActions.propose({ actor, message, requestId });
+    } catch {
+      return []; // las acciones de chat son un añadido: un fallo nunca rompe la respuesta
+    }
   }
 
   private async resolvePrometeoReadToolExecution(
@@ -411,8 +591,23 @@ export class AiModelsController {
       });
       return [result];
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Prometeo tool execution failed";
+      const pendingMessage = adapterPendingRefusalMessage(error);
       const now = new Date().toISOString();
+      if (pendingMessage) {
+        // Invoke already audited the 400. Chat keeps the prior blocked/waiting_input
+        // mission instead of treating a declared adapter gap as an execution failure.
+        return [{
+          id: `exec_${randomUUID()}`,
+          namespace,
+          tool: name,
+          status: "blocked",
+          errorMessage: pendingMessage,
+          auditRef: `prometeo-tool:${requestId}:adapter-pending`,
+          startedAt: now,
+          completedAt: now,
+        }];
+      }
+      const message = error instanceof Error ? error.message : "Prometeo tool execution failed";
       return [{
         id: `exec_${randomUUID()}`,
         namespace,
@@ -516,6 +711,7 @@ export class AiModelsController {
     modelSlug?: string;
     errorMessage?: string;
     executionResults?: PrometeoToolExecutionResult[];
+    chatActions?: PrometeoProposedAction[];
   }): PrometeoChatEnvelope {
     const executionResults = input.executionResults ?? [];
     const proposedActions = this.buildProposedActions(input.runtimeRequest, input.route);
@@ -538,7 +734,8 @@ export class AiModelsController {
         executionResults,
         mission,
       }),
-      proposedActions,
+      // Las acciones de chat van al final y NO entran en la misión ni en los bloques: no son una aprobación de la misión.
+      proposedActions: [...proposedActions, ...(input.chatActions ?? [])],
       executionResults,
       mission,
       citations: this.buildCitations(input.ctx),

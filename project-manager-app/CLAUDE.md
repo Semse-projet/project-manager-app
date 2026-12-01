@@ -8,6 +8,18 @@
 - **Offline-first for field ops** — trackerLocalStore pattern for sync queues
 - **AI via Ollama locally** — `dev:api:local-llm` script, model `qwen2.5:3b`
 
+## Skill discovery (Claude y Codex)
+
+Antes de actuar, leer AGENTS.md y el catálogo común docs/agents/SEMSE_SKILL_CATALOG.md. El catálogo describe 23 skills de Claude una vez incluida la habilidad de GitHub Cost Guard; **seleccionar por tarea** y leer sólo los SKILL.md pertinentes. No cargar toda la biblioteca en cada turno.
+
+Para sugerir el enrutamiento sin otorgar permisos: pnpm skill:route -- "<tarea>" o pnpm skill:route:report desde esta carpeta. La skill semseproject y los gates de AGENTS.md tienen prioridad sobre las recomendaciones del router.
+
+- Problemas de PR, jobs, squash o CI: .claude/skills/semse-ci-pr-workflow/SKILL.md.
+- GitHub Billing, límites de Actions, Code Quality, startup_failure, optimización de costos y gastos: .claude/skills/semse-github-operations-cost-guard/SKILL.md **junto con** semse-ci-pr-workflow cuando aplique.
+- Cualquier tarea financiera, mutante, de acceso o producción requiere aprobación conforme a la gobernanza; conocer una skill no permite pagos, modificaciones presupuestarias, cambios en CI/Railway o saltarse checks.
+
+La raíz externa contiene descriptores Codex para las 23 skills de Claude, bajo .agents/skills/<id>/SKILL.md. Los 21 nuevos remiten a su archivo canónico sin duplicar reglas; testing-worker-tracker conserva un descriptor legacy detallado. Véase docs/agents/SEMSE_CODEX_SKILL_COVERAGE_AUDIT.md; el test de paridad previene entradas faltantes.
+
 ## Domain module notes
 
 Non-obvious context for `apps/api/src/modules/` (the module list itself is in the tree):

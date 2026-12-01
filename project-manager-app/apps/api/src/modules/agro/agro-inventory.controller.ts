@@ -6,6 +6,7 @@ import { ok } from "../../common/api-response.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { RequirePermissions } from "../../common/permissions.decorator.js";
 import { resolveRequestContext } from "../../common/request-context.js";
+import { parseWithSchema } from "../../common/zod-validation.js";
 import { AgroInventoryService } from "./agro-inventory.service.js";
 import { parsePositiveInt } from "../../common/parse-query.js";
 
@@ -79,7 +80,7 @@ export class AgroInventoryController {
   @RequirePermissions("agro:write")
   async createItem(@Param("farmId") farmId: string, @Body() body: unknown, @Req() req: any) {
     const ctx = resolveRequestContext(req);
-    const input = createItemSchema.parse(body);
+    const input = parseWithSchema(createItemSchema, body);
     const item = await this.service.createItem(farmId, ctx.userId, input);
     return ok(resolveRequestId(req.headers ?? {}), { item });
   }
@@ -87,7 +88,8 @@ export class AgroInventoryController {
   @Get("inventory/items/:itemId")
   @RequirePermissions("agro:read")
   async getItem(@Param("itemId") itemId: string, @Req() req: any) {
-    const item = await this.service.getItem(itemId);
+    const ctx = resolveRequestContext(req);
+    const item = await this.service.getItemForUser(itemId, ctx.userId);
     return ok(resolveRequestId(req.headers ?? {}), { item });
   }
 
@@ -95,7 +97,7 @@ export class AgroInventoryController {
   @RequirePermissions("agro:write")
   async updateItem(@Param("itemId") itemId: string, @Body() body: unknown, @Req() req: any) {
     const ctx = resolveRequestContext(req);
-    const input = updateItemSchema.parse(body);
+    const input = parseWithSchema(updateItemSchema, body);
     const item = await this.service.updateItem(itemId, ctx.userId, input);
     return ok(resolveRequestId(req.headers ?? {}), { item });
   }
@@ -128,19 +130,21 @@ export class AgroInventoryController {
   }
 
   @Post("farms/:farmId/inventory/movements")
-  @RequirePermissions("agro:write")
+  // Operativo (T-050): la política de rol de finca decide qué puede cada miembro.
+  @RequirePermissions("agro:report")
   async recordMovement(@Param("farmId") farmId: string, @Body() body: unknown, @Req() req: any) {
     const ctx = resolveRequestContext(req);
-    const input = movementSchema.parse(body);
+    const input = parseWithSchema(movementSchema, body);
     const movement = await this.service.recordMovement(farmId, ctx.userId, input as any);
     return ok(resolveRequestId(req.headers ?? {}), { movement });
   }
 
   @Post("farms/:farmId/inventory/consume")
-  @RequirePermissions("agro:write")
+  // Operativo (T-050): la política de rol de finca decide qué puede cada miembro.
+  @RequirePermissions("agro:report")
   async consumeInventory(@Param("farmId") farmId: string, @Body() body: unknown, @Req() req: any) {
     const ctx = resolveRequestContext(req);
-    const input = consumeSchema.parse(body);
+    const input = parseWithSchema(consumeSchema, body);
     const movement = await this.service.consumeInventory(farmId, ctx.userId, input);
     return ok(resolveRequestId(req.headers ?? {}), { movement });
   }
@@ -164,7 +168,7 @@ export class AgroInventoryController {
   @RequirePermissions("agro:write")
   async createCost(@Param("farmId") farmId: string, @Body() body: unknown, @Req() req: any) {
     const ctx = resolveRequestContext(req);
-    const input = manualCostSchema.parse(body);
+    const input = parseWithSchema(manualCostSchema, body);
     const cost = await this.service.createManualCost(farmId, ctx.userId, input);
     return ok(resolveRequestId(req.headers ?? {}), { cost });
   }

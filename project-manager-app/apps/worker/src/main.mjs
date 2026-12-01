@@ -46,6 +46,7 @@ import { executeGovernedAgentRun } from "@semse/agents";
 import "@semse/agents/verifiers";
 import {
   buildIdentityHeaders,
+  getDeployProvenance,
   parseRoleList,
   SEMSE_AGENT_RUN_QUEUE,
   SEMSE_BOOTSTRAP_HEADER_NAME,
@@ -56,6 +57,7 @@ import {
 } from "@semse/shared";
 import { getCurrentTraceId, processJobWithLogging } from "./observability/job-logging.mjs";
 import { executeSpecializedWorkerRun, shouldUseSpecializedWorkerHandler } from "./agent-run-handlers.mjs";
+import { loadClaimedJobContext } from "./claimed-job-context.mjs";
 import { processDomainEventQueueJob } from "./domain-event-worker.mjs";
 import { executeDeveloperRuntimeJob } from "./modules/developer-runtime/runtime.executor.mjs";
 import { runCurator } from "./modules/curator/curator.service.mjs";
@@ -98,19 +100,25 @@ const connection = new Redis(config.redisUrl, {
 });
 
 const RESERVATION_SWEEP_INTERVAL_MS = 60_000;
+const LIVE_SESSION_SWEEP_INTERVAL_MS = 60_000;
+const CONTRIBUTOR_EXTRACTION_SWEEP_INTERVAL_MS = 60_000;
 const CURATOR_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1_000; // check every 6h, curator decides if 7d passed
 const PI_RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1_000; // PI-03.2: retención diaria
 const PI_ENGINES_INTERVAL_MS = 6 * 60 * 60 * 1_000; // PI-07/08: engines cada 6h
 const LIEN_DEADLINE_CHECK_INTERVAL_MS = 60 * 60 * 1_000; // m2.1-lien-rights: cada hora
 const WEATHER_CHECK_INTERVAL_MS = 60 * 60 * 1_000; // m2.3-weather: cada hora
+const PAYMENTS_RECONCILE_INTERVAL_MS = 15 * 60 * 1_000; // ADR-041 2b: PENDING estancados, cada 15 min
 
 let shouldStop = false;
 let reclaimTimer;
 let reservationSweepTimer;
+let liveSessionSweepTimer;
+let contributorExtractionSweepTimer;
 let curatorTimer;
 let piRetentionTimer;
 let lienDeadlineTimer;
 let weatherCheckTimer;
+let paymentsReconcileTimer;
 let piEnginesTimer;
 let authState = {
   accessToken: null,
@@ -173,6 +181,10 @@ async function acquireWorkerLock() {
 
 async function main() {
   // ── Startup diagnostic — shows config state without secret values ──────────
+  // ADR-030: worker has no HTTP surface to expose /health-style provenance
+  // on, so gitSha/buildTime are logged at boot instead — queryable via
+  // `railway logs` the same way API/Web expose theirs over HTTP.
+  const { gitSha, buildTime, deploymentId, environment, imageDigest } = getDeployProvenance();
   console.log(JSON.stringify({
     level: "info",
     service: "semse-worker",
@@ -180,6 +192,11 @@ async function main() {
     timestamp: new Date().toISOString(),
     pid: process.pid,
     nodeEnv: process.env.NODE_ENV,
+    gitSha,
+    buildTime,
+    deploymentId,
+    environment,
+    imageDigest,
     apiBaseUrl: config.apiBaseUrl,
     redisUrl: maskRedisUrl(config.redisUrl),
     authSecret: env.AUTH_SECRET ? `SET(len=${env.AUTH_SECRET.length})` : "NOT_SET",
@@ -314,6 +331,27 @@ async function main() {
     void sweepExpiredReservations();
   }, RESERVATION_SWEEP_INTERVAL_MS);
 
+  if (process.env.LIVE_SESSION_SWEEP_ENABLED === "true") {
+    logger.info("live session sweep enabled");
+    void sweepExpiredLiveSessions();
+    liveSessionSweepTimer = setInterval(() => {
+      void sweepExpiredLiveSessions();
+    }, LIVE_SESSION_SWEEP_INTERVAL_MS);
+  }
+
+  // PR-5 (docs/specs/core/knowledge-contributor-transcript-observation.spec.md):
+  // drives KnowledgeExtraction rows PENDING -> PROCESSING -> COMPLETED/FAILED.
+  // No ASR provider is wired up yet (see transcription-provider.ts), so every
+  // row this sweeps ends FAILED with an honest reason today — that's expected,
+  // not a bug; see the spec's §2/§11 for why the worker still ships now.
+  if (process.env.CONTRIBUTOR_EXTRACTION_SWEEP_ENABLED === "true") {
+    logger.info("contributor extraction sweep enabled");
+    void sweepPendingContributorExtractions();
+    contributorExtractionSweepTimer = setInterval(() => {
+      void sweepPendingContributorExtractions();
+    }, CONTRIBUTOR_EXTRACTION_SWEEP_INTERVAL_MS);
+  }
+
   // Skill curator — checks every 6h, actually runs at most once per 7 days
   void runCuratorSafe();
   curatorTimer = setInterval(() => { void runCuratorSafe(); }, CURATOR_CHECK_INTERVAL_MS);
@@ -335,6 +373,15 @@ async function main() {
   if (process.env.LIEN_ALERTS_ENABLED === "true") {
     void runLienDeadlineCheckSafe();
     lienDeadlineTimer = setInterval(() => { void runLienDeadlineCheckSafe(); }, LIEN_DEADLINE_CHECK_INTERVAL_MS);
+  }
+
+  // ADR-041 slice 2b — comprobacion de RELEASE PENDING estancados cada ~15 min,
+  // solo con el kill switch activo (apagado por defecto). SOLO LECTURA sobre
+  // dinero: la API detecta, alerta y audita; jamas cambia estados ni reintenta
+  // pagos. La resolucion es humana (docs/runbooks/ESCROW_RELEASE_RECONCILIATION.md).
+  if (process.env.PAYMENTS_RECONCILE_ENABLED === "true") {
+    void runPaymentsReconcileSafe();
+    paymentsReconcileTimer = setInterval(() => { void runPaymentsReconcileSafe(); }, PAYMENTS_RECONCILE_INTERVAL_MS);
   }
 
   // m2.3-weather Bloque 2.3.A — chequeo de clima cada hora para proyectos
@@ -367,11 +414,14 @@ async function main() {
 
   if (reclaimTimer) clearInterval(reclaimTimer);
   if (reservationSweepTimer) clearInterval(reservationSweepTimer);
+  if (liveSessionSweepTimer) clearInterval(liveSessionSweepTimer);
+  if (contributorExtractionSweepTimer) clearInterval(contributorExtractionSweepTimer);
   if (curatorTimer) clearInterval(curatorTimer);
   if (piRetentionTimer) clearInterval(piRetentionTimer);
   if (piEnginesTimer) clearInterval(piEnginesTimer);
   if (lienDeadlineTimer) clearInterval(lienDeadlineTimer);
   if (weatherCheckTimer) clearInterval(weatherCheckTimer);
+  if (paymentsReconcileTimer) clearInterval(paymentsReconcileTimer);
 
   await worker.close();
   await developerRuntimeWorker.close();
@@ -394,10 +444,15 @@ async function processDeveloperRuntimeQueueJob(queueRun) {
 }
 
 async function processQueuedRun(queueRun) {
-  const run = await getRunForWorker(queueRun);
-  if (!run) {
-    logger.warn({ runId: queueRun.runId, tenantId: queueRun.tenantId }, "queue item references missing agent run");
-    return { missing: true };
+  const claimed = await claimRunForQueueItem(queueRun);
+  if (!claimed) {
+    logger.info({ runId: queueRun.runId, tenantId: queueRun.tenantId }, "queue item was not claimable");
+    return { skipped: true };
+  }
+  // The capability token must not be forwarded into agents, tools, LLMs or logs.
+  const { claimToken, ...run } = claimed;
+  if (typeof claimToken !== "string" || claimToken.length < 32) {
+    throw new Error("claim response did not contain a worker capability token");
   }
 
   logger.info({
@@ -408,12 +463,16 @@ async function processQueuedRun(queueRun) {
   }, "processing queue job");
 
   await sleep(START_STABILIZATION_DELAY_MS);
-  await startRunWithRetry(run, queueRun);
+  const started = await startRunWithRetry(run, queueRun, claimToken);
+  const expectedAttempts = started?.attempts;
+  if (!Number.isInteger(expectedAttempts) || started?.workerId !== config.workerId) {
+    throw new Error("agent run start did not grant a fenced worker attempt");
+  }
 
   let heartbeatTimer;
   try {
     heartbeatTimer = setInterval(() => {
-      void heartbeatRun(run.id, run.tenantId ?? queueRun.tenantId).catch((error) => {
+      void heartbeatRun(run.id, run.tenantId ?? queueRun.tenantId, expectedAttempts, claimToken).catch((error) => {
         if (isNonFatalHeartbeatError(error)) {
           logger.debug({ runId: run.id }, "ignoring late heartbeat after terminal run state");
           return;
@@ -424,23 +483,35 @@ async function processQueuedRun(queueRun) {
     }, config.heartbeatIntervalMs);
 
     if (shouldFail()) {
-      await failRun(run.id, "simulated worker failure", run.tenantId ?? queueRun.tenantId);
+      await failRun(run.id, "simulated worker failure", run.tenantId ?? queueRun.tenantId, expectedAttempts, claimToken);
       return { failed: true };
     }
 
-    const result = shouldUseSpecializedWorkerHandler(run.agentType)
+    const claimedJobContext = await loadClaimedJobContext({
+      requestJson,
+      run,
+      claimToken,
+      workerId: config.workerId,
+      expectedAttempts,
+      tenantId: run.tenantId ?? queueRun.tenantId,
+    });
+    const executableRun = claimedJobContext
+      ? { ...run, claimedJobContext }
+      : run;
+
+    const result = shouldUseSpecializedWorkerHandler(executableRun.agentType)
       ? await executeSpecializedWorkerRun({
-          run,
+          run: executableRun,
           workerId: config.workerId,
           requestJson,
           logger,
-          tenantId: run.tenantId ?? queueRun.tenantId,
+          tenantId: executableRun.tenantId ?? queueRun.tenantId,
         })
       : executeGovernedAgentRun({
-          agentType: run.agentType,
-          runId: run.id,
-          correlationId: run.correlationId,
-          payload: run.input ?? {},
+          agentType: executableRun.agentType,
+          runId: executableRun.id,
+          correlationId: executableRun.correlationId,
+          payload: executableRun.input ?? {},
           environment: "worker"
         });
 
@@ -453,7 +524,7 @@ async function processQueuedRun(queueRun) {
       ...(typeof result.requiresHumanReview === "boolean" ? { requiresHumanReview: result.requiresHumanReview } : {}),
       processedAt: new Date().toISOString(),
       workerId: config.workerId
-    }, run.tenantId ?? queueRun.tenantId);
+    }, run.tenantId ?? queueRun.tenantId, expectedAttempts, claimToken);
 
     return result;
   } catch (error) {
@@ -465,7 +536,7 @@ async function processQueuedRun(queueRun) {
       runTenantId: run.tenantId ?? null,
       error: message
     }, "queue job execution failed before terminal update");
-    await failRun(run.id, message, run.tenantId ?? queueRun.tenantId);
+    await failRun(run.id, message, run.tenantId ?? queueRun.tenantId, expectedAttempts, claimToken);
     throw error;
   } finally {
     if (heartbeatTimer) {
@@ -505,6 +576,23 @@ async function runLienDeadlineCheckSafe() {
   } catch (err) {
     logger.warn({ error: err instanceof Error ? err.message : String(err) },
       "lien deadline check failed (non-fatal)");
+  }
+}
+
+async function runPaymentsReconcileSafe() {
+  try {
+    const response = await postJson("/v1/admin/payments/release-reconcile/check", {});
+    const data = response?.data ?? {};
+    if ((data.total ?? 0) > 0) {
+      // Hay RELEASE PENDING estancados: nivel warn para que lo recoja la alerta de logs.
+      logger.warn({ total: data.total, counts: data.counts, alerted: data.alerted, suppressed: data.suppressed },
+        "escrow release reconcile: stale PENDING releases need human review");
+    } else {
+      logger.info({ total: 0 }, "escrow release reconcile: no stale PENDING releases");
+    }
+  } catch (err) {
+    logger.warn({ error: err instanceof Error ? err.message : String(err) },
+      "escrow release reconcile check failed (non-fatal)");
   }
 }
 
@@ -551,6 +639,28 @@ async function sweepExpiredReservations() {
   }
 }
 
+async function sweepExpiredLiveSessions() {
+  try {
+    const response = await postJson("/v1/prometeo/live-sessions/sweep-expired", { maxItems: 100 });
+    const closed = response?.data?.closed ?? 0;
+    if (closed > 0) logger.info({ closed }, "swept expired live sessions");
+  } catch (error) {
+    logger.warn({ error }, "live session sweep failed -- will retry next interval");
+  }
+}
+
+async function sweepPendingContributorExtractions() {
+  try {
+    const response = await postJson("/v1/contributor-program/admin/extractions/process-pending", { maxItems: 20 });
+    const { processed, completed, failed } = response?.data ?? {};
+    if (processed > 0) {
+      logger.info({ processed, completed, failed }, "swept pending contributor-program extractions");
+    }
+  } catch (error) {
+    logger.warn({ error }, "contributor extraction sweep failed — will retry next interval");
+  }
+}
+
 async function reclaimStaleRuns() {
   try {
     const response = await postJson("/v1/agents/runs/reclaim-stale", {
@@ -566,66 +676,52 @@ async function reclaimStaleRuns() {
   }
 }
 
-async function getRunForWorker(queueRun) {
-  const payload = await requestJson(`/v1/agents/runs/${queueRun.runId}/worker`, {
-    method: "GET"
-  }, { allow404: true, tenantId: queueRun.tenantId });
-
-  if (payload === null) {
-    return null;
-  }
-
-  return payload.data;
+async function claimRunForQueueItem(queueRun) {
+  const response = await postJson("/v1/agents/runs/claim", {
+    runId: queueRun.runId,
+    agentType: queueRun.agentType,
+    workerId: config.workerId
+  }, { tenantId: queueRun.tenantId });
+  return response?.data ?? null;
 }
 
-async function startRunWithRetry(run, queueRun) {
+async function startRunWithRetry(run, queueRun, claimToken) {
   const tenantId = run.tenantId ?? queueRun.tenantId;
-
   for (let attempt = 0; attempt <= START_RUN_RETRY_DELAYS_MS.length; attempt += 1) {
     try {
-      await startRun(run.id, tenantId);
-      return;
+      return await startRun(run.id, tenantId, run.attempts, claimToken);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const isRetryableNotFound = message.includes("/start") && message.includes("HTTP 404");
-      if (!isRetryableNotFound || attempt === START_RUN_RETRY_DELAYS_MS.length) {
-        throw error;
-      }
-
+      if (!isRetryableNotFound || attempt === START_RUN_RETRY_DELAYS_MS.length) throw error;
       const delayMs = START_RUN_RETRY_DELAYS_MS[attempt];
-      logger.warn({
-        runId: run.id,
-        agentType: run.agentType,
-        tenantId,
-        attempt: attempt + 1,
-        delayMs
-      }, "run start returned 404, retrying after refresh");
+      logger.warn({ runId: run.id, tenantId, attempt: attempt + 1, delayMs }, "run start returned 404");
       await sleep(delayMs);
-      const refreshed = await getRunForWorker(queueRun);
-      if (!refreshed) {
-        throw error;
-      }
-      run = refreshed;
+      // Never refresh the private claim using GET /worker.
     }
   }
 }
 
-async function startRun(runId, tenantId) {
-  await postJson(`/v1/agents/runs/${runId}/start`, {}, { tenantId });
+async function startRun(runId, tenantId, expectedAttempts, claimToken) {
+  const response = await postJson("/v1/agents/runs/" + runId + "/start", {
+    workerId: config.workerId, expectedAttempts, claimToken
+  }, { tenantId });
+  return response?.data;
 }
-
-async function heartbeatRun(runId, tenantId) {
-  await postJson(`/v1/agents/runs/${runId}/heartbeat`, {
-    workerId: config.workerId
+async function heartbeatRun(runId, tenantId, expectedAttempts, claimToken) {
+  await postJson("/v1/agents/runs/" + runId + "/heartbeat", {
+    workerId: config.workerId, expectedAttempts, claimToken
   }, { tenantId });
 }
-
-async function completeRun(runId, output, tenantId) {
-  await postJson(`/v1/agents/runs/${runId}/complete`, { output }, { tenantId });
+async function completeRun(runId, output, tenantId, expectedAttempts, claimToken) {
+  await postJson("/v1/agents/runs/" + runId + "/complete", {
+    output, workerId: config.workerId, expectedAttempts, claimToken
+  }, { tenantId });
 }
-
-async function failRun(runId, errorMessage, tenantId) {
-  await postJson(`/v1/agents/runs/${runId}/fail`, { error: errorMessage }, { tenantId });
+async function failRun(runId, errorMessage, tenantId, expectedAttempts, claimToken) {
+  await postJson("/v1/agents/runs/" + runId + "/fail", {
+    error: errorMessage, workerId: config.workerId, expectedAttempts, claimToken
+  }, { tenantId });
 }
 
 function buildHeaders() {
@@ -747,7 +843,7 @@ async function ensureAuthSession() {
       cause: networkErr?.cause?.code ?? null,
       apiBaseUrl: config.apiBaseUrl,
       timestamp: new Date().toISOString(),
-      note: "Worker will start without JWT auth. API calls use identity headers only.",
+      note: "Worker will start without JWT auth. Identity-header calls are only accepted by the API in local dev (SEMSE_ALLOW_HEADER_IDENTITY=true, NODE_ENV development/test, no AUTH_SECRET).",
     }));
     return;
   }

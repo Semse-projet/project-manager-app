@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import {
   JOB_CREATED_V1_SCHEMA_REF,
@@ -17,6 +17,9 @@ import {
   isJobsBidsProjectionPersistenceEnabled,
   type JobsBidsProjectionSnapshot,
 } from "./jobs-bids-projection.js";
+import { sameOrg } from "../../common/resource-scope.js";
+import { lockJobRow } from "../../common/job-lock.js";
+import { buildJobVisibilityWhere } from "./jobs-visibility.js";
 
 const jobStatusMap = {
   draft: "DRAFT",
@@ -71,6 +74,14 @@ export class JobsRepository {
     private readonly outboxRepository: OutboxRepository
   ) {}
 
+  private buildVisibilityWhere(input: {
+    orgId: string;
+    userId: string;
+    roles: string[];
+  }): Prisma.JobWhereInput {
+    return buildJobVisibilityWhere(input);
+  }
+
   /**
    * 2.27 — this used to filter only by tenantId + deletedAt: null, so ANY
    * authenticated caller (e.g. a PRO hitting GET /api/semse/jobs from
@@ -99,33 +110,7 @@ export class JobsRepository {
     status?: JobRecord["status"];
   }): Promise<JobRecord[]> {
     await this.actorContextService.ensureActorContext(input);
-
-    const isOpsAdmin = input.roles.includes("OPS_ADMIN");
-    const isClient = input.roles.includes("CLIENT");
-    const isPro = input.roles.includes("PRO") || input.roles.includes("WORKER");
-
-    const visibilityWhere: Prisma.JobWhereInput = isOpsAdmin
-      ? {}
-      : isClient
-        ? { clientOrgId: input.orgId }
-        : isPro
-          ? {
-              OR: [
-                { status: { in: ["POSTED", "PUBLISHED"] } },
-                { bids: { some: { professionalUserId: input.userId } } },
-                {
-                  reservations: {
-                    some: {
-                      status: { in: ["ACTIVE", "ACCEPTED"] },
-                      OR: [{ professionalId: input.userId }, { professionalOrgId: input.orgId }]
-                    }
-                  }
-                },
-                { contract: { is: { deletedAt: null, OR: [{ professionalUserId: input.userId }, { professionalOrgId: input.orgId }] } } },
-                { project: { is: { assignedProOrgId: input.orgId } } }
-              ]
-            }
-          : { clientOrgId: input.orgId };
+    const visibilityWhere = this.buildVisibilityWhere(input);
 
     const jobs = (await this.prisma.job.findMany({
       where: {
@@ -138,6 +123,40 @@ export class JobsRepository {
     })) as StoredJob[];
 
     return jobs.map((job) => this.toRecord(job));
+  }
+
+  async findVisibleById(input: {
+    tenantId: string;
+    jobId: string;
+    orgId: string;
+    userId: string;
+    roles: string[];
+  }): Promise<JobRecord> {
+    await this.actorContextService.ensureActorContext(input);
+    const baseWhere: Prisma.JobWhereInput = {
+      id: input.jobId,
+      tenantId: input.tenantId,
+      deletedAt: null
+    };
+    const job = (await this.prisma.job.findFirst({
+      where: {
+        ...baseWhere,
+        ...this.buildVisibilityWhere(input)
+      }
+    })) as StoredJob | null;
+
+    if (job) {
+      return this.toRecord(job);
+    }
+
+    const existing = await this.prisma.job.findFirst({
+      where: baseWhere,
+      select: { id: true }
+    });
+    if (existing) {
+      throw new ForbiddenException(`Job '${input.jobId}' is not visible to this actor`);
+    }
+    throw new NotFoundException(`Job '${input.jobId}' not found`);
   }
 
   async findById(input: {
@@ -266,7 +285,7 @@ export class JobsRepository {
     if (!job) {
       throw new NotFoundException(`Job '${input.jobId}' not found`);
     }
-    if (job.clientOrgId !== input.orgId && !input.roles.includes("OPS_ADMIN")) {
+    if (!sameOrg(job.clientOrgId, input.orgId) && !input.roles.includes("OPS_ADMIN")) {
       throw new NotFoundException(`Job '${input.jobId}' not found`);
     }
 
@@ -308,7 +327,7 @@ export class JobsRepository {
     if (!job) {
       throw new NotFoundException(`Job '${input.jobId}' not found`);
     }
-    if (job.clientOrgId !== input.orgId && !input.roles.includes("OPS_ADMIN")) {
+    if (!sameOrg(job.clientOrgId, input.orgId) && !input.roles.includes("OPS_ADMIN")) {
       throw new NotFoundException(`Job '${input.jobId}' not found`);
     }
 
@@ -368,6 +387,14 @@ export class JobsRepository {
     actorType: "user" | "system" | "agent" | "webhook";
     actorId: string;
     requestId?: string;
+    /** Runs inside the write transaction, after the job row is locked (common/job-lock.ts). */
+    beforeWrite?: (tx: Prisma.TransactionClient) => Promise<void>;
+    /**
+     * Status the caller validated the transition from. When set, the row is locked
+     * and the write is refused if the job moved meanwhile (e.g. a concurrent
+     * completion), so a stale transition can never overwrite a newer status.
+     */
+    expectedFrom?: JobRecord["status"];
   }): Promise<JobRecord> {
     const dbStatus = jobStatusMap[input.status];
     if (!dbStatus) {
@@ -386,6 +413,15 @@ export class JobsRepository {
 
       if (!existing) {
         throw new NotFoundException(`Job '${input.jobId}' not found`);
+      }
+      if (input.beforeWrite || input.expectedFrom) {
+        const current = await lockJobRow(tx, existing.id);
+        if (input.expectedFrom && current !== jobStatusMap[input.expectedFrom]) {
+          throw new ConflictException(
+            `job changed from '${input.expectedFrom}' to '${String(current).toLowerCase()}' while this transition was in flight`
+          );
+        }
+        if (input.beforeWrite) await input.beforeWrite(tx);
       }
 
       const updated = await tx.job.update({

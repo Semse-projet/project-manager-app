@@ -42,6 +42,9 @@ import type {
   PrometeoToolExecutionResult,
   PrometeoToolInvokeInput,
   AdminSettings,
+  AdminIntegrationId,
+  AdminIntegrationStatus,
+  CapabilityRecord,
 } from "@semse/schemas";
 import {
   buildStoredPrometeoAttachment,
@@ -88,7 +91,8 @@ export type {
   PrometeoResponseBlock,
   PrometeoToolDescriptor,
   PrometeoToolExecutionResult,
-  PrometeoToolInvokeInput
+  PrometeoToolInvokeInput,
+  CapabilityRecord
 } from "@semse/schemas";
 
 export type ApiEnvelope<T> = {
@@ -124,7 +128,8 @@ export class SemseApiError extends Error {
   constructor(
     public readonly status: number,
     public readonly path: string,
-    message?: string
+    message?: string,
+    public readonly code?: string
   ) {
     super(message ?? `SEMSE API ${path} returned ${status}`);
   }
@@ -156,16 +161,20 @@ export function normalizeErrorMessage(value: unknown): string | undefined {
   return undefined;
 }
 
-async function readErrorMessage(response: Response): Promise<string | undefined> {
+async function readErrorPayload(response: Response): Promise<{ message?: string; code?: string }> {
   try {
     const payload = (await response.json()) as {
       error?: unknown;
       message?: unknown;
     };
-
-    return normalizeErrorMessage(payload.error) ?? normalizeErrorMessage(payload.message);
+    const message = normalizeErrorMessage(payload.error) ?? normalizeErrorMessage(payload.message);
+    const code =
+      payload.error && typeof payload.error === "object" && "code" in (payload.error as Record<string, unknown>)
+        ? (payload.error as Record<string, unknown>).code
+        : undefined;
+    return { message, code: typeof code === "string" ? code : undefined };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -176,8 +185,8 @@ async function fetchSemse<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    const message = await readErrorMessage(response);
-    throw new SemseApiError(response.status, path, message);
+    const { message, code } = await readErrorPayload(response);
+    throw new SemseApiError(response.status, path, message, code);
   }
 
   const envelope = (await response.json()) as ApiEnvelope<T>;
@@ -534,7 +543,10 @@ export type MyBidView = {
 };
 
 export async function fetchMyBids(): Promise<MyBidView[]> {
-  const r = await fetchSemse<MyBidView[] | { data: MyBidView[] } | { bids: MyBidView[]; total: number }>("/api/semse/my-bids").catch(() => []);
+  // Los errores se propagan: si se tragaran aquí, un fallo de red se vería como
+  // "Aún no tienes trabajos" y el trabajador no sabría que debe reintentar.
+  // Todos los consumidores (dashboard, mis trabajos, propuestas) ya manejan el rechazo.
+  const r = await fetchSemse<MyBidView[] | { data: MyBidView[] } | { bids: MyBidView[]; total: number }>("/api/semse/my-bids");
   if (Array.isArray(r)) return r;
   const bids = (r as { bids?: MyBidView[] }).bids;
   if (Array.isArray(bids)) return bids;
@@ -604,7 +616,7 @@ export async function transitionJobStatus(
 }
 
 export async function planUpload(input: {
-  domain: "evidence" | "contract" | "dispute" | "travel";
+  domain: "evidence" | "contract" | "dispute" | "travel" | "knowledge_contribution";
   filename: string;
   contentType: string;
   fileSizeBytes: number;
@@ -613,42 +625,68 @@ export async function planUpload(input: {
   return mutateSemse<Record<string, unknown>>(`/api/semse/uploads/plan`, input);
 }
 
+export type MultipartUploadPlan = {
+  sessionId: string;
+  key: string;
+  fileSizeBytes: number;
+  multipart: { recommendedChunkSizeBytes?: number; recommendedPartCount?: number } | null;
+  parts: Array<{ partNumber: number; startByte: number; endByte: number }>;
+};
+
 export async function createMultipartUploadSession(input: {
-  domain: "evidence" | "contract" | "dispute" | "travel";
+  domain: "evidence" | "contract" | "dispute" | "travel" | "knowledge_contribution";
   filename: string;
   contentType: string;
   fileSizeBytes: number;
   source?: "local_device" | "camera_capture" | "field_ops" | "project_copilot" | "external_transfer";
-}): Promise<Record<string, unknown>> {
-  return mutateSemse<Record<string, unknown>>(`/api/semse/uploads/multipart-session`, input);
+}): Promise<MultipartUploadPlan> {
+  return mutateSemse<MultipartUploadPlan>(`/api/semse/uploads/multipart-session`, input);
 }
+
+export type MultipartCompletionResult = {
+  sessionId: string;
+  status: string;
+  completedAt: string;
+  partsReceived: number;
+  totalParts: number;
+  key: string;
+  sizeBytes: number;
+};
 
 export async function completeMultipartUploadSession(input: {
   sessionId: string;
   parts: Array<{ partNumber: number; etag: string }>;
-}): Promise<Record<string, unknown>> {
-  return mutateSemse<Record<string, unknown>>(`/api/semse/uploads/multipart-session/complete`, input);
+}): Promise<MultipartCompletionResult> {
+  return mutateSemse<MultipartCompletionResult>(`/api/semse/uploads/multipart-session/complete`, input);
 }
 
+/**
+ * PUTs one chunk's bytes. Earlier versions of this function (and the BFF
+ * route it calls) never actually sent the chunk body — every "uploaded"
+ * part silently discarded its bytes. See the PR-4 report for the full
+ * chain; this and the BFF/API layers were fixed together.
+ */
 export async function uploadMultipartPart(input: {
   sessionId: string;
   partNumber: number;
-  contentLength: number;
-}): Promise<Record<string, unknown>> {
-  return fetchSemse<Record<string, unknown>>(
+  chunk: Blob;
+}): Promise<{ etag: string; bytesReceived: number }> {
+  return fetchSemse<{ etag: string; bytesReceived: number }>(
     `/api/semse/uploads/multipart-session/${encodeURIComponent(input.sessionId)}/parts/${input.partNumber}`,
     {
       method: "PUT",
       headers: {
-        "x-part-size": String(input.contentLength)
-      }
+        "content-type": "application/octet-stream",
+        "x-part-size": String(input.chunk.size)
+      },
+      body: input.chunk
     }
   );
 }
 
 export async function registerJobEvidence(
   jobId: string,
-  input: { key: string; kind: "PHOTO" | "VIDEO" | "DOCUMENT"; milestoneId?: string; filename?: string }
+  input: { key: string; kind: "PHOTO" | "VIDEO" | "DOCUMENT"; milestoneId?: string; filename?: string; metadata?: Record<string, unknown> }
 ): Promise<Record<string, unknown>> {
   return mutateSemse<Record<string, unknown>>(`/api/semse/jobs/${jobId}/evidence`, input);
 }
@@ -764,7 +802,7 @@ export async function uploadEvidenceFile(
   }
 
   // 3. Register the evidence record in the DB
-  const evidence = await registerJobEvidence(jobId, { key, kind, milestoneId });
+  const evidence = await registerJobEvidence(jobId, { key, kind, milestoneId, filename: file.name });
   const evidenceId = String(evidence.id ?? "");
 
   return { key, evidenceId };
@@ -1007,6 +1045,353 @@ export async function fetchOrganizationMembers(orgId: string): Promise<Record<st
   return fetchSemse<Record<string, unknown>[]>(`/api/semse/organizations/${orgId}/members`);
 }
 
+export type OrgInvitationView = {
+  invitationId: string;
+  status: string;
+  roleKey: string;
+  recipientMasked: string;
+  expiresAt: string;
+  lastSentAt: string | null;
+  createdAt: string;
+};
+
+export async function fetchOrgInvitations(orgId: string): Promise<OrgInvitationView[]> {
+  return fetchSemse<OrgInvitationView[]>(`/api/semse/organizations/${orgId}/invitations`);
+}
+
+export async function createOrgInvitation(orgId: string, email: string): Promise<OrgInvitationView & { token: string | null }> {
+  return mutateSemse(`/api/semse/organizations/${orgId}/invitations`, { email });
+}
+
+export async function cancelOrgInvitation(orgId: string, invitationId: string, reason?: string): Promise<{ status: string }> {
+  return mutateSemse(`/api/semse/organizations/${orgId}/invitations/${invitationId}/cancel`, reason ? { reason } : {});
+}
+
+export async function resendOrgInvitation(orgId: string, invitationId: string): Promise<OrgInvitationView & { token: string | null }> {
+  return mutateSemse(`/api/semse/organizations/${orgId}/invitations/${invitationId}/resend`, {});
+}
+
+export async function previewInvitation(token: string): Promise<{ companyName: string; roleKey: string; expiresAt: string; recipientMasked: string }> {
+  return mutateSemse("/api/semse/invitations/preview", { token });
+}
+
+export async function acceptInvitation(token: string): Promise<{ membership: { orgId: string; role: string; status: string }; next: string }> {
+  return mutateSemse("/api/semse/invitations/accept", { token });
+}
+
+export type BusinessOfferView = {
+  offerId: string;
+  orgId: string;
+  recipientUserId: string;
+  positionTitle: string;
+  startsAt: string | null;
+  compensationNote: string | null;
+  status: string;
+  expiresAt: string;
+  respondedAt: string | null;
+  createdAt: string;
+};
+
+export async function fetchOrgOffers(orgId: string): Promise<BusinessOfferView[]> {
+  return fetchSemse<BusinessOfferView[]>(`/api/semse/organizations/${orgId}/offers`);
+}
+
+export async function createOrgOffer(
+  orgId: string,
+  input: { recipientUserId: string; positionTitle: string; compensationNote?: string }
+): Promise<BusinessOfferView> {
+  return mutateSemse(`/api/semse/organizations/${orgId}/offers`, input);
+}
+
+export async function revokeOrgOffer(orgId: string, offerId: string): Promise<{ status: string }> {
+  return mutateSemse(`/api/semse/organizations/${orgId}/offers/${offerId}/revoke`, {});
+}
+
+export async function confirmOrgOffer(orgId: string, offerId: string): Promise<{ status: string }> {
+  return mutateSemse(`/api/semse/organizations/${orgId}/offers/${offerId}/confirm`, { legalConfirmed: true });
+}
+
+export async function endOrgEngagement(orgId: string, engagementId: string, reason: string): Promise<{ status: string }> {
+  return mutateSemse(`/api/semse/organizations/${orgId}/engagements/${engagementId}/end`, { reason });
+}
+
+export async function fetchMyOffers(): Promise<BusinessOfferView[]> {
+  return fetchSemse<BusinessOfferView[]>("/api/semse/offers/mine");
+}
+
+export async function respondToOffer(offerId: string, decision: "ACCEPT" | "DECLINE"): Promise<{ status: string }> {
+  return mutateSemse(`/api/semse/offers/${offerId}/respond`, { decision });
+}
+
+export type SkillTradeView = {
+  trade: string;
+  confirmedCount: number;
+  evidenceLevel: string;
+  since: string;
+  until: string;
+};
+
+export type SkillSummaryView = {
+  generatedAt: string;
+  disclaimer: string;
+  trades: SkillTradeView[];
+};
+
+export type SkillAttestationListItem = {
+  attestationId: string;
+  status: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  contentHash: string;
+  createdAt: string;
+};
+
+export async function fetchMySkills(): Promise<SkillSummaryView> {
+  return fetchSemse<SkillSummaryView>("/api/semse/me/skills");
+}
+
+export async function fetchMySkillAttestations(): Promise<SkillAttestationListItem[]> {
+  return fetchSemse<SkillAttestationListItem[]>("/api/semse/me/skills/attestations");
+}
+
+export async function createSkillAttestation(input: {
+  consent: true;
+  trades?: string[];
+  expiresInDays?: number;
+}): Promise<{ attestationId: string; token: string; expiresAt: string; summary: SkillSummaryView }> {
+  return mutateSemse("/api/semse/me/skills/attestations", input);
+}
+
+export async function revokeSkillAttestation(attestationId: string): Promise<{ status: string }> {
+  return mutateSemse(`/api/semse/me/skills/attestations/${attestationId}/revoke`, {});
+}
+
+export async function reviewAllocationSkill(
+  allocationId: string,
+  input: { decision: "CONFIRM" | "REJECT"; trade?: string; note?: string }
+): Promise<{ status: string }> {
+  return mutateSemse(`/api/semse/task-allocations/${allocationId}/skill-review`, input);
+}
+
+export async function redeemSkillAttestation(orgId: string, token: string): Promise<SkillSummaryView> {
+  return mutateSemse(`/api/semse/organizations/${orgId}/skill-attestations/redeem`, { token });
+}
+
+export type DailyReportWorker = {
+  userId: string;
+  workedMinutes: number;
+  openEntries: number;
+  entries: { timeEntryId: string; startedAt: string; endedAt: string | null; breakMinutes: number; workedMinutes: number | null; status: string; edited: boolean }[];
+};
+
+export type DailyReportSnapshot = {
+  reportDate: string;
+  crewWorkedMinutes: number;
+  openEntries: number;
+  workers: DailyReportWorker[];
+  tasksCompleted: { taskId: string; title: string; assignedTo: string | null }[];
+  limitations: string[];
+};
+
+export type DailyReportView = {
+  reportId: string;
+  orgId: string;
+  crewId: string;
+  reportDate: string;
+  status: string;
+  contentHash: string;
+  notes: string | null;
+  generatedByUserId: string;
+  generatedAt: string;
+  reviewedByUserId: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+  publishedAt: string | null;
+  snapshot?: DailyReportSnapshot;
+};
+
+export async function fetchOrgCrews(orgId: string): Promise<SupervisedCrewView[]> {
+  return fetchSemse<SupervisedCrewView[]>(`/api/semse/organizations/${orgId}/crews`);
+}
+
+export async function fetchDailyReports(crewId: string): Promise<DailyReportView[]> {
+  return fetchSemse<DailyReportView[]>(`/api/semse/crews/${crewId}/daily-reports`);
+}
+
+export async function fetchDailyReport(crewId: string, reportDate: string): Promise<DailyReportView> {
+  return fetchSemse<DailyReportView>(`/api/semse/crews/${crewId}/daily-reports/${reportDate}`);
+}
+
+export async function generateDailyReport(
+  crewId: string,
+  input: { reportDate: string; tzOffsetMinutes?: number; notes?: string }
+): Promise<DailyReportView> {
+  return mutateSemse(`/api/semse/crews/${crewId}/daily-reports`, input);
+}
+
+export async function reviewDailyReport(reportId: string, decision: "APPROVE" | "RETURN", note?: string): Promise<{ status: string }> {
+  return mutateSemse(`/api/semse/daily-reports/${reportId}/review`, { decision, ...(note ? { note } : {}) });
+}
+
+export async function publishDailyReport(reportId: string): Promise<{ status: string }> {
+  return mutateSemse(`/api/semse/daily-reports/${reportId}/publish`, {});
+}
+
+export type TaskAllocationView = {
+  allocationId: string;
+  taskTitle: string | null;
+  orgId: string;
+  taskId: string;
+  crewId: string;
+  userId: string;
+  status: string;
+  assignReason: string | null;
+  statusNote: string | null;
+  assignedAt: string;
+  acknowledgedAt: string | null;
+  releasedAt: string | null;
+  releaseReason: string | null;
+};
+
+export type SupervisedCrewView = {
+  crewId: string;
+  orgId: string;
+  name: string;
+  supervisorUserId: string;
+  worksiteId: string | null;
+  status: string;
+};
+
+export async function fetchMyTaskAllocations(): Promise<TaskAllocationView[]> {
+  return fetchSemse<TaskAllocationView[]>("/api/semse/task-allocations/mine");
+}
+
+export async function updateTaskAllocationStatus(
+  allocationId: string,
+  status: "ACKNOWLEDGED" | "IN_PROGRESS" | "BLOCKED" | "SUBMITTED",
+  note?: string
+): Promise<{ status: string }> {
+  return mutateSemse(`/api/semse/task-allocations/${allocationId}/status`, { status, ...(note ? { note } : {}) });
+}
+
+export async function fetchMyCrews(): Promise<SupervisedCrewView[]> {
+  return fetchSemse<SupervisedCrewView[]>("/api/semse/crews/mine");
+}
+
+export async function fetchCrewRoster(crewId: string): Promise<{ crewId: string; members: { userId: string; addedAt: string }[] }> {
+  return fetchSemse(`/api/semse/crews/${crewId}/roster`);
+}
+
+export type CrewTaskView = {
+  taskId: string;
+  title: string;
+  description: string | null;
+  dueDate: string | null;
+  priority: string;
+  status: string;
+  createdAt: string | null;
+};
+
+export async function fetchCrewTasks(crewId: string): Promise<CrewTaskView[]> {
+  return fetchSemse<CrewTaskView[]>(`/api/semse/crews/${crewId}/tasks`);
+}
+
+export async function createCrewTask(
+  crewId: string,
+  input: { title: string; description?: string; priority?: "low" | "medium" | "high" | "urgent" }
+): Promise<CrewTaskView> {
+  return mutateSemse(`/api/semse/crews/${crewId}/tasks`, input);
+}
+
+export async function fetchTaskAllocations(crewId: string, taskId: string): Promise<TaskAllocationView[]> {
+  return fetchSemse<TaskAllocationView[]>(`/api/semse/crews/${crewId}/tasks/${taskId}/allocations`);
+}
+
+export async function assignTaskToCrewMembers(
+  crewId: string,
+  taskId: string,
+  userIds: string[],
+  reason?: string
+): Promise<TaskAllocationView[]> {
+  return mutateSemse(`/api/semse/crews/${crewId}/tasks/${taskId}/allocations`, { userIds, ...(reason ? { reason } : {}) });
+}
+
+export async function releaseTaskAllocation(crewId: string, taskId: string, userId: string, reason: string): Promise<{ status: string }> {
+  return mutateSemse(`/api/semse/crews/${crewId}/tasks/${taskId}/allocations/${userId}/release`, { reason });
+}
+
+export type LaborPolicyView = {
+  policyId: string;
+  orgId: string;
+  worksiteId: string | null;
+  name: string;
+  version: number;
+  status: string;
+  weekdays: number[];
+  scheduledStartMinute: number;
+  scheduledEndMinute: number;
+  expectedBreakMinutes: number;
+  overtimeAfterMinutesPerDay: number | null;
+  createdAt: string;
+};
+
+export type LaborCorrectionView = {
+  correctionId: string;
+  orgId: string;
+  timeEntryId: string;
+  original: { startedAt: string; endedAt: string | null; breakMinutes: number };
+  proposed: { startedAt: string; endedAt: string | null; breakMinutes: number };
+  reason: string;
+  status: string;
+  reviewNote: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+};
+
+export async function fetchLaborPolicies(orgId: string): Promise<LaborPolicyView[]> {
+  return fetchSemse<LaborPolicyView[]>(`/api/semse/organizations/${orgId}/labor/policies`);
+}
+
+export async function createLaborPolicy(
+  orgId: string,
+  input: {
+    name: string;
+    weekdays: number[];
+    scheduledStartMinute: number;
+    scheduledEndMinute: number;
+    expectedBreakMinutes?: number;
+    overtimeAfterMinutesPerDay?: number;
+  }
+): Promise<LaborPolicyView> {
+  return mutateSemse(`/api/semse/organizations/${orgId}/labor/policies`, input);
+}
+
+export async function fetchOrgLaborCorrections(orgId: string, status?: string): Promise<LaborCorrectionView[]> {
+  return fetchSemse<LaborCorrectionView[]>(`/api/semse/organizations/${orgId}/labor/corrections${status ? `?status=${status}` : ""}`);
+}
+
+export async function reviewLaborCorrection(
+  orgId: string,
+  correctionId: string,
+  decision: "approve" | "reject",
+  note?: string
+): Promise<{ status: string }> {
+  return mutateSemse(`/api/semse/organizations/${orgId}/labor/corrections/${correctionId}/${decision}`, note ? { note } : {});
+}
+
+export async function fetchMyLaborCorrections(): Promise<LaborCorrectionView[]> {
+  return fetchSemse<LaborCorrectionView[]>("/api/semse/labor/corrections/mine");
+}
+
+export async function requestLaborCorrection(input: {
+  timeEntryId: string;
+  endedAt?: string;
+  breakMinutes?: number;
+  reason: string;
+}): Promise<LaborCorrectionView> {
+  return mutateSemse("/api/semse/labor/corrections", input);
+}
+
 export type UserView = {
   id: string;
   email: string;
@@ -1173,7 +1558,7 @@ export type LLMProviderMetric = {
   avgLatencyMs: number;
   p95LatencyMs: number;
   successRate: number;
-  estimatedCostPer1K: number;
+  estimatedCostPer1K: number | null;
   score: number;
   circuitState: "closed" | "open" | "half-open";
   lastFailureAt?: string;
@@ -2192,6 +2577,8 @@ export function subscribeToContextUpdates(input: {
 
 export type PrometeoChatInput = {
   message?: string;
+  /** Turnos previos de esta conversación: el servidor no guarda el texto, así que el cliente lo reenvía. */
+  history?: Array<{ role: "user" | "assistant"; content: string }>;
   agentId?: string;
   threadId?: string;
   projectId?: string;
@@ -2264,6 +2651,17 @@ export async function fetchAiModelLogStats(): Promise<AiModelInteractionStats> {
 
 export async function fetchAiModelReadiness(): Promise<AiModelReadiness> {
   return fetchSemse<AiModelReadiness>("/api/semse/ai-models/readiness");
+}
+
+/**
+ * Capability Reality Registry (ADR-032) — the source of truth for a
+ * capability's maturity AND its operational reachability/lifecycle
+ * (ADR-037). Callers must read `reachability` from here, not re-derive it
+ * from `maturity` or maintain a parallel local status mapping.
+ */
+export async function fetchCapabilityRegistry(): Promise<CapabilityRecord[]> {
+  const { capabilities } = await fetchSemse<{ capabilities: CapabilityRecord[] }>("/api/semse/capabilities");
+  return capabilities;
 }
 
 export type MissionIncidentSeverity = "critical" | "high" | "medium" | "info";
@@ -3008,4 +3406,410 @@ export async function updateAdminSettings(input: Partial<AdminSettings>): Promis
     headers: { "content-type": "application/json" },
     body: JSON.stringify(input),
   });
+}
+
+export async function fetchAdminIntegrationStatuses(): Promise<AdminIntegrationStatus[]> {
+  if (!semseRuntimeEnabled()) {
+    return [];
+  }
+  return fetchSemse<AdminIntegrationStatus[]>("/api/semse/admin/integrations/status");
+}
+
+export async function verifyAdminIntegration(integrationId: AdminIntegrationId): Promise<AdminIntegrationStatus> {
+  return fetchSemse<AdminIntegrationStatus>(
+    `/api/semse/admin/integrations/${encodeURIComponent(integrationId)}/verify`,
+    { method: "POST" },
+  );
+}
+
+// ── SEMSE Knowledge Contributor Program ─────────────────────────────────────
+// Public reads go through /api/semse/contributors/public/* (no session
+// required); everything else needs a logged-in contributor or OPS_ADMIN.
+
+export type ContributorTermsVersionView = {
+  id: string;
+  version: string;
+  effectiveAt: string;
+  contentEs: string;
+  contentEn: string;
+  contentHash: string;
+  isActive: boolean;
+};
+
+export type KnowledgeMissionView = {
+  id: string;
+  title: string;
+  trade: string;
+  category: string;
+  description: string;
+  difficulty: string;
+  requirements: string[];
+  evidenceRequested: string[];
+  acceptanceCriteria: string[];
+  baseCompensationCents: number;
+  currency: string;
+  bonus: { description: string; amountCents: number } | null;
+  deadlineAt: string | null;
+  maxParticipants: number | null;
+  acceptedCount?: number;
+  status: string;
+  version: number;
+  isDemo: boolean;
+  createdAt: string;
+};
+
+export type KnowledgeAssetView = {
+  id: string;
+  kind: "VIDEO" | "IMAGE" | "AUDIO" | "TEXT";
+  clipRole: string;
+  mimeType: string | null;
+  sizeBytes: number | null;
+  processingStatus: string;
+  previewUrl: string | null;
+  createdAt: string;
+};
+
+export type KnowledgeSubmissionView = {
+  id: string;
+  acceptanceId: string;
+  missionId: string;
+  missionTitle: string;
+  status: string;
+  notes: string | null;
+  assets: KnowledgeAssetView[];
+  compensationCentsSnapshot: number;
+  currencySnapshot: string;
+  submittedAt: string | null;
+  createdAt: string;
+  reward: { status: string; amountCents: number; currency: string; paidAt: string | null } | null;
+};
+
+export type KnowledgeMissionAcceptanceView = {
+  id: string;
+  missionId: string;
+  missionTitle: string;
+  compensationCentsSnapshot: number;
+  currencySnapshot: string;
+  deadlineAtSnapshot: string | null;
+  status: string;
+  acceptedAt: string;
+};
+
+export type ContributorDashboardView = {
+  profile: { trade: string; status: string } | null;
+  hasAcceptedActiveTerms: boolean;
+  acceptances: KnowledgeMissionAcceptanceView[];
+  submissions: KnowledgeSubmissionView[];
+  totalPaidCents: number;
+  currency: string;
+};
+
+export type ContributorRewardView = {
+  id: string;
+  submissionId: string;
+  userId: string;
+  amountCents: number;
+  currency: string;
+  status: string;
+  missionTitle?: string;
+  createdAt: string;
+  paidAt: string | null;
+};
+
+export async function fetchActiveContributorTerms(): Promise<ContributorTermsVersionView> {
+  return fetchSemse<ContributorTermsVersionView>("/api/semse/contributors/public/terms");
+}
+
+export async function fetchPublicContributorMissions(): Promise<KnowledgeMissionView[]> {
+  return fetchSemse<KnowledgeMissionView[]>("/api/semse/contributors/public/missions");
+}
+
+export async function fetchPublicContributorMission(missionId: string): Promise<KnowledgeMissionView> {
+  return fetchSemse<KnowledgeMissionView>(`/api/semse/contributors/public/missions/${encodeURIComponent(missionId)}`);
+}
+
+export async function acceptContributorTerms(input: {
+  termsVersionId: string;
+  termsContentHash: string;
+  locale: "es" | "en";
+  checkboxes: {
+    isAdult: true;
+    acceptedTerms: true;
+    authorizedToRecord: true;
+    understandsSafetyPriority: true;
+    understandsDataUse: true;
+  };
+}): Promise<{ id: string; acceptedAt: string }> {
+  return mutateSemse<{ id: string; acceptedAt: string }>("/api/semse/contributors/consent", input);
+}
+
+export async function acceptContributorMission(missionId: string): Promise<KnowledgeMissionAcceptanceView> {
+  return mutateSemse<KnowledgeMissionAcceptanceView>(
+    `/api/semse/contributors/missions/${encodeURIComponent(missionId)}/accept`
+  );
+}
+
+export async function createContributorSubmission(acceptanceId: string): Promise<{ id: string; status: string }> {
+  return mutateSemse<{ id: string; status: string }>("/api/semse/contributors/submissions", { acceptanceId });
+}
+
+export async function fetchContributorSubmission(submissionId: string): Promise<KnowledgeSubmissionView> {
+  return fetchSemse<KnowledgeSubmissionView>(`/api/semse/contributors/submissions/${encodeURIComponent(submissionId)}`);
+}
+
+export async function registerContributorAsset(
+  submissionId: string,
+  input: {
+    kind: "VIDEO" | "IMAGE" | "AUDIO" | "TEXT";
+    clipRole?: "BEFORE" | "PLANNING" | "EXECUTION" | "PROBLEM_CORRECTION" | "RESULT" | "OTHER";
+    key?: string;
+    filename?: string;
+    checksum?: string;
+    mimeType?: string;
+    sizeBytes?: number;
+    textContent?: string;
+  }
+): Promise<KnowledgeAssetView> {
+  return mutateSemse<KnowledgeAssetView>(
+    `/api/semse/contributors/submissions/${encodeURIComponent(submissionId)}/assets`,
+    input
+  );
+}
+
+export async function submitContributorSubmission(
+  submissionId: string,
+  notes?: string
+): Promise<KnowledgeSubmissionView> {
+  return mutateSemse<KnowledgeSubmissionView>(
+    `/api/semse/contributors/submissions/${encodeURIComponent(submissionId)}/submit`,
+    notes ? { notes } : {}
+  );
+}
+
+export async function appealContributorSubmission(
+  submissionId: string,
+  reason: string
+): Promise<{ id: string; status: string }> {
+  return mutateSemse<{ id: string; status: string }>(
+    `/api/semse/contributors/submissions/${encodeURIComponent(submissionId)}/appeal`,
+    { reason }
+  );
+}
+
+export async function fetchContributorDashboard(): Promise<ContributorDashboardView> {
+  return fetchSemse<ContributorDashboardView>("/api/semse/contributors/dashboard");
+}
+
+// ── Admin ────────────────────────────────────────────────────────────────
+
+export async function fetchAdminContributorMissions(): Promise<KnowledgeMissionView[]> {
+  return fetchSemse<KnowledgeMissionView[]>("/api/semse/contributors/admin/missions");
+}
+
+export async function createAdminContributorMission(input: {
+  title: string;
+  trade: string;
+  category: string;
+  description: string;
+  difficulty: "beginner" | "intermediate" | "advanced";
+  requirements: string[];
+  evidenceRequested: string[];
+  acceptanceCriteria: string[];
+  baseCompensationCents: number;
+  currency?: string;
+  bonus?: { description: string; amountCents: number };
+  deadlineAt?: string;
+  maxParticipants?: number;
+  isDemo?: boolean;
+}): Promise<KnowledgeMissionView> {
+  return mutateSemse<KnowledgeMissionView>("/api/semse/contributors/admin/missions", input);
+}
+
+export async function publishAdminContributorMission(missionId: string): Promise<KnowledgeMissionView> {
+  return mutateSemse<KnowledgeMissionView>(
+    `/api/semse/contributors/admin/missions/${encodeURIComponent(missionId)}/publish`
+  );
+}
+
+export async function pauseAdminContributorMission(missionId: string): Promise<KnowledgeMissionView> {
+  return mutateSemse<KnowledgeMissionView>(
+    `/api/semse/contributors/admin/missions/${encodeURIComponent(missionId)}/pause`
+  );
+}
+
+export async function closeAdminContributorMission(missionId: string): Promise<KnowledgeMissionView> {
+  return mutateSemse<KnowledgeMissionView>(
+    `/api/semse/contributors/admin/missions/${encodeURIComponent(missionId)}/close`
+  );
+}
+
+export async function fetchAdminContributorSubmissions(status?: string): Promise<KnowledgeSubmissionView[]> {
+  const suffix = status ? `?status=${encodeURIComponent(status)}` : "";
+  return fetchSemse<KnowledgeSubmissionView[]>(`/api/semse/contributors/admin/submissions${suffix}`);
+}
+
+export async function reviewAdminContributorSubmission(
+  submissionId: string,
+  input: { decision: "APPROVED" | "REJECTED" | "CHANGES_REQUESTED"; reason: string; qualityFlags?: string[] }
+): Promise<{ id: string; decision: string }> {
+  return mutateSemse<{ id: string; decision: string }>(
+    `/api/semse/contributors/admin/submissions/${encodeURIComponent(submissionId)}/review`,
+    input
+  );
+}
+
+export type ContributorAppealView = {
+  id: string;
+  submissionId: string;
+  missionTitle?: string;
+  reason: string;
+  status: string;
+  createdAt: string;
+};
+
+export async function fetchAdminContributorAppeals(): Promise<ContributorAppealView[]> {
+  return fetchSemse<ContributorAppealView[]>("/api/semse/contributors/admin/appeals");
+}
+
+export async function resolveAdminContributorAppeal(
+  appealId: string,
+  input: { status: "UPHELD" | "OVERTURNED"; resolutionReason: string }
+): Promise<{ id: string; status: string }> {
+  return mutateSemse<{ id: string; status: string }>(
+    `/api/semse/contributors/admin/appeals/${encodeURIComponent(appealId)}/resolve`,
+    input
+  );
+}
+
+export async function fetchAdminContributorRewards(): Promise<ContributorRewardView[]> {
+  return fetchSemse<ContributorRewardView[]>("/api/semse/contributors/admin/rewards");
+}
+
+export async function authorizeAdminContributorRewardPayout(rewardId: string): Promise<{ id: string; status: string }> {
+  return mutateSemse<{ id: string; status: string }>(
+    `/api/semse/contributors/admin/rewards/${encodeURIComponent(rewardId)}/authorize-payout`
+  );
+}
+
+// ── Extractions: transcript + observation (PR-5) ───────────────────────────
+// docs/specs/core/knowledge-contributor-transcript-observation.spec.md §5
+
+export type TranscriptSegmentView = {
+  id: string;
+  assetId: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+  confidence: number | null;
+  createdAt: string;
+};
+
+export type ObservationPromotionStatus = "PENDING" | "PROMOTED" | "REJECTED";
+
+export type ObservationView = {
+  id: string;
+  objective: string | null;
+  condition: string | null;
+  decision: string | null;
+  reason: string | null;
+  method: string | null;
+  action: string | null;
+  result: string | null;
+  sourceSegmentIds: string[];
+  generatedBy: string;
+  isCorrected: boolean;
+  correctedFields: Record<string, string> | null;
+  correctedByUserId: string | null;
+  correctedReason: string | null;
+  correctedAt: string | null;
+  promotionStatus: ObservationPromotionStatus;
+  promotedByUserId: string | null;
+  promotedAt: string | null;
+  promotionReason: string | null;
+  ragDocumentId: string | null;
+  createdAt: string;
+};
+
+export type KnowledgeExtractionView = {
+  id: string;
+  assetId: string | null;
+  kind: string;
+  status: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
+  failureReason: string | null;
+  extractedAt: string | null;
+  createdAt: string;
+  transcriptSegments: TranscriptSegmentView[];
+  observations: ObservationView[];
+};
+
+export async function fetchAdminContributorExtractions(submissionId: string): Promise<KnowledgeExtractionView[]> {
+  return fetchSemse<KnowledgeExtractionView[]>(
+    `/api/semse/contributors/admin/submissions/${encodeURIComponent(submissionId)}/extractions`
+  );
+}
+
+export async function correctAdminContributorObservation(
+  observationId: string,
+  input: { correctedFields: Record<string, string>; reason: string }
+): Promise<ObservationView> {
+  return mutateSemse<ObservationView>(
+    `/api/semse/contributors/admin/observations/${encodeURIComponent(observationId)}/correct`,
+    input
+  );
+}
+
+export async function promoteAdminContributorObservation(
+  observationId: string,
+  input: { reason: string }
+): Promise<ObservationView> {
+  return mutateSemse<ObservationView>(
+    `/api/semse/contributors/admin/observations/${encodeURIComponent(observationId)}/promote`,
+    input
+  );
+}
+
+export async function rejectAdminContributorObservationPromotion(
+  observationId: string,
+  input: { reason: string }
+): Promise<ObservationView> {
+  return mutateSemse<ObservationView>(
+    `/api/semse/contributors/admin/observations/${encodeURIComponent(observationId)}/reject-promotion`,
+    input
+  );
+}
+
+// PR-8 (docs/specs/core/knowledge-contributor-registry.spec.md)
+export type KnowledgeRegistryEntryView = ObservationView & {
+  missionId: string;
+  missionTitle: string;
+  trade: string;
+  category: string;
+};
+
+export type KnowledgeRegistryPage = {
+  items: KnowledgeRegistryEntryView[];
+  page: number;
+  pageSize: number;
+  total: number;
+  hasMore: boolean;
+};
+
+export type KnowledgeRegistryFilters = {
+  trade?: string;
+  category?: string;
+  missionId?: string;
+  search?: string;
+  page?: number;
+  pageSize?: number;
+};
+
+export async function listAdminContributorKnowledgeRegistry(
+  filters: KnowledgeRegistryFilters = {}
+): Promise<KnowledgeRegistryPage> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== "") params.set(key, String(value));
+  }
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  return fetchSemse<KnowledgeRegistryPage>(`/api/semse/contributors/admin/observations/registry${suffix}`);
 }

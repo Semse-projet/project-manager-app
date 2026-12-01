@@ -2,26 +2,26 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import Link from "next/link";
 import {
-  Activity, AlertTriangle, ArrowLeft, Camera, CheckCircle,
+  Activity, AlertTriangle, Camera, CheckCircle,
   Clock, FileText, Film, HardHat, Info, RefreshCw, Zap,
 } from "lucide-react";
 import { fetchJob, fetchBuildOpsProjects, fetchProjectActivity, type ActivityEvent } from "../../../../../semse-api";
 import { NotificationBanner } from "../../../../../components/notifications/NotificationBanner";
+import { Button, Empty, Loading, PageHeader, PageStack, Panel, Pill, toneFill } from "../../../../../../components/module-surface/ui";
 
 const SEVERITY_CONFIG = {
-  info:     { color: "var(--brand)", bg: "#1e3a5f", icon: <Info size={14} /> },
-  warning:  { color: "#f59e0b", bg: "#451a03", icon: <AlertTriangle size={14} /> },
-  critical: { color: "var(--error)", bg: "#450a0a", icon: <AlertTriangle size={14} /> },
+  info:     { color: "var(--brand)", bg: toneFill("brand", 14), icon: <Info size={14} /> },
+  warning:  { color: "var(--warn)", bg: toneFill("warn", 14), icon: <AlertTriangle size={14} /> },
+  critical: { color: "var(--error)", bg: toneFill("error", 14), icon: <AlertTriangle size={14} /> },
 };
 
 const TYPE_ICON: Record<string, React.ReactNode> = {
   milestone_status:   <CheckCircle size={14} color="var(--ok)" />,
-  change_order:       <FileText size={14} color="#f59e0b" />,
-  operational_signal: <Zap size={14} color="#a78bfa" />,
+  change_order:       <FileText size={14} color="var(--warn)" />,
+  operational_signal: <Zap size={14} color="var(--violet)" />,
   algorithm_run:      <Activity size={14} color="var(--brand)" />,
-  evidence_upload:    <HardHat size={14} color="#22d3ee" />,
+  evidence_upload:    <HardHat size={14} color="var(--signal)" />,
 };
 
 function timeAgo(iso: string): string {
@@ -36,24 +36,24 @@ function timeAgo(iso: string): string {
   return new Date(iso).toLocaleDateString("es-MX", { month: "short", day: "numeric" });
 }
 
-function EventCard({ event }: { event: ActivityEvent }) {
+function EventCard({ event, first }: { event: ActivityEvent; first: boolean }) {
   const sev = SEVERITY_CONFIG[event.severity] ?? SEVERITY_CONFIG.info;
-  const icon = TYPE_ICON[event.type] ?? <Activity size={14} color="#6b7280" />;
+  const icon = TYPE_ICON[event.type] ?? <Activity size={14} color="var(--muted)" />;
   return (
-    <div style={{ display: "flex", gap: 12, padding: "12px 0", borderBottom: "1px solid #1f2937" }}>
+    <div style={{ display: "flex", gap: 12, padding: "12px 0", borderTop: first ? "none" : "1px solid var(--line)" }}>
       <div style={{ flexShrink: 0, marginTop: 2 }}>
-        <div style={{ width: 32, height: 32, borderRadius: "50%", background: sev.bg, border: `1px solid ${sev.color}`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <div style={{ width: 32, height: 32, borderRadius: "50%", background: sev.bg, border: `1px solid color-mix(in srgb, ${sev.color} 45%, transparent)`, display: "flex", alignItems: "center", justifyContent: "center" }}>
           {icon}
         </div>
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-          <span style={{ fontSize: 14, fontWeight: 600, color: "#f9fafb", lineHeight: 1.3 }}>{event.title}</span>
-          <span style={{ fontSize: 11, color: "#6b7280", flexShrink: 0, marginTop: 1 }}>{timeAgo(event.occurredAt)}</span>
+          <span style={{ fontSize: 14, fontWeight: 600, color: "var(--ink)", lineHeight: 1.3 }}>{event.title}</span>
+          <span style={{ fontSize: 11, color: "var(--faint)", flexShrink: 0, marginTop: 1 }}>{timeAgo(event.occurredAt)}</span>
         </div>
-        <p style={{ margin: "3px 0 0", fontSize: 13, color: "#9ca3af", lineHeight: 1.4 }}>{event.detail}</p>
+        <p style={{ margin: "3px 0 0", fontSize: 13, color: "var(--muted)", lineHeight: 1.4 }}>{event.detail}</p>
         {event.severity !== "info" && (
-          <span style={{ display: "inline-block", marginTop: 4, fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: sev.color, padding: "1px 6px", background: sev.bg, borderRadius: 4, border: `1px solid ${sev.color}40` }}>
+          <span style={{ display: "inline-block", marginTop: 4, fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: sev.color, padding: "1px 6px", background: sev.bg, borderRadius: 4, border: `1px solid color-mix(in srgb, ${sev.color} 30%, transparent)` }}>
             {event.severity === "critical" ? "Crítico" : "Atención"}
           </span>
         )}
@@ -138,118 +138,98 @@ export default function JobTimelinePage() {
   const warningCount = events.filter(e => e.severity === "warning").length;
 
   return (
-    <div style={{ padding: "20px", maxWidth: 700, margin: "0 auto", color: "#f9fafb" }}>
-      <NotificationBanner audience="client" />
+    <div style={{ padding: "24px 20px", display: "flex", justifyContent: "center" }}>
+      <PageStack maxWidth={760}>
+        <NotificationBanner audience="client" />
 
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20 }}>
-        <Link href={`/client/jobs/${jobId}`} style={{ display: "flex", alignItems: "center", gap: 4, color: "#6b7280", fontSize: 13, textDecoration: "none" }}>
-          <ArrowLeft size={14} /> Volver al trabajo
-        </Link>
-      </div>
+        <PageHeader
+          icon={Clock}
+          title="Timeline del Proyecto"
+          description={jobTitle || "Actividad, alertas y evidencia visual del trabajo."}
+          back={{ href: `/client/jobs/${jobId}`, label: "Volver al trabajo" }}
+          actions={
+            <Button
+              icon={RefreshCw}
+              busy={loading || gifLoading}
+              onClick={() => { void loadActivity(); if (tab === "fotos") void loadPhotoTimeline(); }}
+            >
+              Actualizar
+            </Button>
+          }
+        />
 
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, display: "flex", alignItems: "center", gap: 8 }}>
-            <Clock size={20} color="var(--brand)" /> Timeline del Proyecto
-          </h1>
-          {jobTitle && <p style={{ margin: "4px 0 0", fontSize: 13, color: "#9ca3af" }}>{jobTitle}</p>}
+        {/* Tabs */}
+        <div role="tablist" style={{ display: "flex", gap: 4, background: "var(--surface)", padding: 4, borderRadius: 12, border: "1px solid var(--border)", width: "fit-content" }}>
+          {([["actividad", <Activity key="a" size={13} />, "Actividad"] as const, ["fotos", <Camera key="f" size={13} />, "Time-lapse"] as const]).map(([key, icon, label]) => (
+            <button
+              key={key}
+              role="tab"
+              aria-selected={tab === key}
+              onClick={() => setTab(key)}
+              style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 9, border: "none", background: tab === key ? "var(--brand-fill)" : "transparent", color: tab === key ? "#fff" : "var(--muted)", fontSize: 13, fontWeight: 700, cursor: "pointer" }}
+            >
+              {icon} {label}
+            </button>
+          ))}
         </div>
-        <button
-          onClick={() => { void loadActivity(); if (tab === "fotos") void loadPhotoTimeline(); }}
-          disabled={loading || gifLoading}
-          style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", background: "#1f2937", border: "1px solid #374151", borderRadius: 6, color: "#9ca3af", cursor: (loading || gifLoading) ? "not-allowed" : "pointer", fontSize: 13 }}
-        >
-          <RefreshCw size={13} /> Actualizar
-        </button>
-      </div>
 
-      {/* Tabs */}
-      <div style={{ display: "flex", gap: 4, background: "#111827", padding: 4, borderRadius: 10, border: "1px solid #1f2937", marginBottom: 16, width: "fit-content" }}>
-        {([["actividad", <Activity key="a" size={13} />, "Actividad"] as const, ["fotos", <Camera key="f" size={13} />, "Time-lapse"] as const]).map(([key, icon, label]) => (
-          <button
-            key={key}
-            onClick={() => setTab(key)}
-            style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 7, border: "none", background: tab === key ? "var(--brand)" : "transparent", color: tab === key ? "#fff" : "#6b7280", fontSize: 13, fontWeight: 600, cursor: "pointer" }}
-          >
-            {icon} {label}
-          </button>
-        ))}
-      </div>
-
-      {/* Activity Tab */}
-      {tab === "actividad" && (
-        <>
-          {events.length > 0 && (
-            <div style={{ display: "flex", gap: 8, marginBottom: 16, flexWrap: "wrap" }}>
-              <span style={{ fontSize: 12, color: "#6b7280", padding: "4px 10px", background: "#1f2937", borderRadius: 20, border: "1px solid #374151" }}>{events.length} eventos</span>
-              {criticalCount > 0 && <span style={{ fontSize: 12, color: "var(--error)", padding: "4px 10px", background: "#450a0a", borderRadius: 20, border: "1px solid #ef444440" }}>{criticalCount} crítico{criticalCount > 1 ? "s" : ""}</span>}
-              {warningCount > 0 && <span style={{ fontSize: 12, color: "#f59e0b", padding: "4px 10px", background: "#451a03", borderRadius: 20, border: "1px solid #f59e0b40" }}>{warningCount} atención</span>}
-            </div>
-          )}
-          {error && (
-            <div style={{ background: "#1f2937", border: "1px solid #374151", borderRadius: 8, padding: "20px", textAlign: "center", color: "#9ca3af" }}>
-              <Info size={24} style={{ marginBottom: 8 }} />
-              <div style={{ fontSize: 14 }}>{error}</div>
-            </div>
-          )}
-          {loading && !error && (
-            <div style={{ textAlign: "center", padding: "40px", color: "#6b7280" }}>
-              <Activity size={28} style={{ marginBottom: 8 }} />
-              <div>Cargando actividad…</div>
-            </div>
-          )}
-          {!loading && !error && events.length === 0 && (
-            <div style={{ textAlign: "center", padding: "40px", color: "#6b7280" }}>
-              <Clock size={28} style={{ marginBottom: 8 }} />
-              <div style={{ fontSize: 14 }}>Aún no hay actividad registrada para este proyecto.</div>
-            </div>
-          )}
-          {events.length > 0 && (
-            <div style={{ background: "#111827", border: "1px solid #1f2937", borderRadius: 8, padding: "0 16px" }}>
-              {events.map(e => <EventCard key={e.id} event={e} />)}
-            </div>
-          )}
-        </>
-      )}
-
-      {/* Photo Timeline Tab */}
-      {tab === "fotos" && (
-        <div style={{ background: "#111827", border: "1px solid #1f2937", borderRadius: 12, padding: 24 }}>
-          {gifLoading && (
-            <div style={{ textAlign: "center", padding: "40px", color: "#6b7280" }}>
-              <Film size={32} style={{ marginBottom: 12, color: "var(--brand)" }} />
-              <div style={{ fontSize: 14, fontWeight: 600 }}>Construyendo time-lapse visual…</div>
-              <div style={{ fontSize: 12, marginTop: 4, color: "#4b5563" }}>Procesando fotos del proyecto con Vision AI</div>
-            </div>
-          )}
-          {gifError && !gifLoading && (
-            <div style={{ textAlign: "center", padding: "40px", color: "#6b7280" }}>
-              <Camera size={32} style={{ marginBottom: 12 }} />
-              <div style={{ fontSize: 14 }}>{gifError}</div>
-              <button onClick={() => void loadPhotoTimeline()} style={{ marginTop: 12, padding: "7px 14px", borderRadius: 8, border: "1px solid #374151", background: "transparent", color: "#9ca3af", cursor: "pointer", fontSize: 13 }}>
-                Reintentar
-              </button>
-            </div>
-          )}
-          {photoGif && !gifLoading && (
-            <div style={{ textAlign: "center" }}>
-              <div style={{ marginBottom: 12, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
-                <Film size={16} color="var(--brand)" />
-                <span style={{ fontSize: 13, fontWeight: 700, color: "#f9fafb" }}>Time-lapse del proyecto</span>
-                <span style={{ fontSize: 11, color: "#6b7280", padding: "2px 8px", background: "#1f2937", borderRadius: 20 }}>{gifFrames} fotos</span>
+        {/* Activity Tab */}
+        {tab === "actividad" && (
+          <>
+            {events.length > 0 && (
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <Pill tone="muted">{events.length} eventos</Pill>
+                {criticalCount > 0 && <Pill tone="error">{criticalCount} crítico{criticalCount > 1 ? "s" : ""}</Pill>}
+                {warningCount > 0 && <Pill tone="warn">{warningCount} atención</Pill>}
               </div>
-              <img
-                src={`data:image/gif;base64,${photoGif}`}
-                alt="Time-lapse del progreso del proyecto"
-                style={{ maxWidth: "100%", borderRadius: 8, border: "1px solid #374151" }}
+            )}
+            {error && (
+              <Panel>
+                <Empty icon={Info} title={error} description="Cuando el plan de obra esté activo verás aquí hitos, cambios y evidencias." />
+              </Panel>
+            )}
+            {loading && !error && <Loading label="Cargando actividad…" />}
+            {!loading && !error && events.length === 0 && (
+              <Panel>
+                <Empty icon={Clock} title="Aún no hay actividad registrada para este proyecto." />
+              </Panel>
+            )}
+            {events.length > 0 && (
+              <Panel title="Actividad reciente" icon={Activity}>
+                {events.map((e, index) => <EventCard key={e.id} event={e} first={index === 0} />)}
+              </Panel>
+            )}
+          </>
+        )}
+
+        {/* Photo Timeline Tab */}
+        {tab === "fotos" && (
+          <Panel title="Time-lapse del proyecto" icon={Film} actions={photoGif && !gifLoading ? <Pill tone="brand">{gifFrames} fotos</Pill> : undefined}>
+            {gifLoading && (
+              <Empty icon={Film} title="Construyendo time-lapse visual…" description="Procesando fotos del proyecto con Vision AI" />
+            )}
+            {gifError && !gifLoading && (
+              <Empty
+                icon={Camera}
+                title={gifError}
+                action={<Button onClick={() => void loadPhotoTimeline()}>Reintentar</Button>}
               />
-              <p style={{ marginTop: 12, fontSize: 12, color: "#4b5563" }}>
-                Generado automáticamente a partir de las fotos de evidencia del proyecto.
-              </p>
-            </div>
-          )}
-        </div>
-      )}
+            )}
+            {photoGif && !gifLoading && (
+              <div style={{ textAlign: "center" }}>
+                <img
+                  src={`data:image/gif;base64,${photoGif}`}
+                  alt="Time-lapse del progreso del proyecto"
+                  style={{ maxWidth: "100%", borderRadius: 10, border: "1px solid var(--border)" }}
+                />
+                <p style={{ margin: "12px 0 0", fontSize: 12, color: "var(--faint)" }}>
+                  Generado automáticamente a partir de las fotos de evidencia del proyecto.
+                </p>
+              </div>
+            )}
+          </Panel>
+        )}
+      </PageStack>
     </div>
   );
 }

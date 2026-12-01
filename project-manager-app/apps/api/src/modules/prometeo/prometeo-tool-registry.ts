@@ -347,7 +347,7 @@ export const PROMETEO_TOOL_REGISTRY: PrometeoToolDescriptor[] = [
     label: "Inventario de finca",
     description: "Lista insumos, materiales y existencias configuradas de una finca.",
     permissions: ["agro:read"],
-    endpoint: { method: "GET", path: "/v1/agro/farms/:farmId/inventory" },
+    endpoint: { method: "GET", path: "/v1/agro/farms/:farmId/inventory/items" },
     inputSchema: { type: "object", required: ["farmId"], properties: { farmId: { type: "string" } } },
     outputKind: "AgroInventoryItem[]",
     tags: ["agro", "inventory", "read"],
@@ -377,7 +377,7 @@ export const PROMETEO_TOOL_REGISTRY: PrometeoToolDescriptor[] = [
     label: "Resumen de costos de finca",
     description: "Consulta resumen de costos operativos de una finca por periodo.",
     permissions: ["agro:read"],
-    endpoint: { method: "GET", path: "/v1/agro/farms/:farmId/cost-summary" },
+    endpoint: { method: "GET", path: "/v1/agro/farms/:farmId/costs/summary" },
     inputSchema: {
       type: "object",
       required: ["farmId"],
@@ -407,7 +407,8 @@ export const PROMETEO_TOOL_REGISTRY: PrometeoToolDescriptor[] = [
         type: {
           enum: [
             "FEEDING", "VACCINATION", "TREATMENT", "WEIGHING", "MOVEMENT",
-            "CLEANING", "INSPECTION", "INVENTORY", "SALE", "WATER_CHECK", "OTHER",
+            "CLEANING", "INSPECTION", "INVENTORY", "SALE", "WATER_CHECK",
+            "BREEDING", "PREGNANCY_CHECK", "BIRTH", "WEANING", "HEAT_DETECTION", "OTHER",
           ],
         },
         priority: { enum: ["LOW", "MEDIUM", "HIGH", "URGENT"] },
@@ -415,6 +416,74 @@ export const PROMETEO_TOOL_REGISTRY: PrometeoToolDescriptor[] = [
     },
     outputKind: "AgroFarmTask",
     tags: ["agro", "tasks", "write"],
+    adapterPending: false,
+  }),
+  readTool({
+    namespace: "agro",
+    name: "propose_intake",
+    label: "Estructurar reporte de campo agro",
+    description:
+      "Convierte texto o transcripción de un reporte de campo en una propuesta (incidencia, tarea completada o tarea nueva). " +
+      "No persiste nada ni emite diagnósticos; relaciona con tareas e incidencias existentes antes de proponer crear. " +
+      "text es opcional si evidenceIds incluye audio (T-054): se transcribe automáticamente antes de procesar. " +
+      "Una foto identificada solo por fileUrl no se descarga ni se envía a visión (visionSignals vacío) hasta que exista un asset de storage autorizado.",
+    permissions: ["agro:report"],
+    endpoint: { method: "POST", path: "/v1/agro/farms/:farmId/intake/propose" },
+    inputSchema: {
+      type: "object",
+      required: ["farmId"],
+      properties: { farmId: { type: "string" }, text: { type: "string" }, evidenceIds: { type: "array", items: { type: "string" } } },
+    },
+    outputKind: "AgroIntakeProposal",
+    tags: ["agro", "incidents", "intake", "read"],
+  }),
+  readTool({
+    namespace: "agro",
+    name: "list_incidents",
+    label: "Incidencias de la finca",
+    description: "Lista incidencias operativas de una finca con filtros de estado, severidad y tipo.",
+    permissions: ["agro:read"],
+    endpoint: { method: "GET", path: "/v1/agro/farms/:farmId/incidents" },
+    inputSchema: {
+      type: "object",
+      required: ["farmId"],
+      properties: { farmId: { type: "string" }, status: { type: "string" }, severity: { type: "string" }, q: { type: "string" } },
+    },
+    outputKind: "AgroIncident[]",
+    tags: ["agro", "incidents", "read"],
+  }),
+  writeTool({
+    namespace: "agro",
+    name: "create_incident",
+    label: "Registrar incidencia agro",
+    description:
+      "Registra una incidencia propuesta por Prometeo tras confirmación humana. La severidad queda como sugerida " +
+      "(severityConfirmed=false) hasta que un supervisor la confirme.",
+    permissions: ["agro:report"],
+    endpoint: { method: "POST", path: "/v1/agro/farms/:farmId/incidents" },
+    inputSchema: {
+      type: "object",
+      required: ["farmId", "type", "title"],
+      properties: {
+        farmId: { type: "string" },
+        // Must match AGRO_INCIDENT_TYPES in agro-incident.domain.ts.
+        type: {
+          enum: [
+            "ANIMAL_INJURY", "ANIMAL_ILLNESS_OBSERVED", "ANIMAL_MORTALITY", "ANIMAL_ESCAPE", "WATER_SHORTAGE",
+            "FEED_SHORTAGE", "BIOSECURITY_RISK", "INFRASTRUCTURE_DAMAGE", "EQUIPMENT_FAILURE", "CROP_DAMAGE",
+            "PEST_OBSERVED", "IRRIGATION_FAILURE", "SAFETY_HAZARD", "OTHER",
+          ],
+        },
+        title: { type: "string" },
+        description: { type: "string" },
+        severity: { enum: ["LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+        farmUnitId: { type: "string" },
+        animalGroupId: { type: "string" },
+        animalId: { type: "string" },
+      },
+    },
+    outputKind: "AgroIncident",
+    tags: ["agro", "incidents", "write"],
     adapterPending: false,
   }),
   writeTool({
@@ -464,6 +533,95 @@ export const PROMETEO_TOOL_REGISTRY: PrometeoToolDescriptor[] = [
     },
     outputKind: "MaterialsEstimate",
     tags: ["tools", "materials", "read"],
+  }),
+  // ── BO-13 · Business OS (solo lectura y borradores; el alcance lo comprueba el servicio) ──
+  readTool({
+    namespace: "business_os",
+    name: "my_assignments",
+    label: "Mis asignaciones",
+    description: "Lista las tareas que el usuario tiene asignadas y su estado. Solo las propias.",
+    permissions: [],
+    inputSchema: { type: "object", properties: {} },
+    outputKind: "TaskAllocationSummary[]",
+    tags: ["business-os", "tasks", "read"],
+  }),
+  readTool({
+    namespace: "business_os",
+    name: "my_skills",
+    label: "Mi experiencia confirmada",
+    description: "Resume por oficio cuántas tareas confirmó un responsable. Son hechos, no niveles, licencias ni certificaciones.",
+    permissions: [],
+    inputSchema: { type: "object", properties: {} },
+    outputKind: "SkillSummary",
+    tags: ["business-os", "skills", "read"],
+  }),
+  readTool({
+    namespace: "business_os",
+    name: "crew_tasks",
+    label: "Tareas de la cuadrilla",
+    description: "Lista las tareas internas de una cuadrilla. Solo su supervisor o un gestor de cuadrillas de la Org.",
+    permissions: [],
+    inputSchema: { type: "object", required: ["crewId"], properties: { crewId: { type: "string" } } },
+    outputKind: "CrewTaskSummary[]",
+    tags: ["business-os", "crews", "read"],
+  }),
+  readTool({
+    namespace: "business_os",
+    name: "crew_blocked",
+    label: "Tareas bloqueadas de la cuadrilla",
+    description: "Avisa qué asignaciones están bloqueadas y por qué. Solo informa: no reasigna ni libera nada.",
+    permissions: [],
+    inputSchema: { type: "object", required: ["crewId"], properties: { crewId: { type: "string" } } },
+    outputKind: "BlockedAllocationSummary[]",
+    tags: ["business-os", "crews", "read"],
+  }),
+  readTool({
+    namespace: "business_os",
+    name: "draft_report_summary",
+    label: "Borrador de texto del reporte diario",
+    description: "Redacta un borrador de texto a partir de un reporte diario ya generado. Es determinista, no cambia el reporte y un humano debe revisarlo.",
+    permissions: [],
+    inputSchema: {
+      type: "object",
+      required: ["crewId", "reportDate"],
+      properties: { crewId: { type: "string" }, reportDate: { type: "string", format: "date" } },
+    },
+    outputKind: "DraftReportSummary",
+    tags: ["business-os", "reports", "read", "draft"],
+  }),
+  // Acciones: registradas pero desactivadas. Exigen aprobación humana y hoy las aprobaciones de
+  // escritura no están disponibles en este despliegue (adapterPending).
+  writeTool({
+    namespace: "business_os",
+    name: "assign_task",
+    label: "Asignar una tarea a la cuadrilla",
+    description: "Propone asignar una tarea a miembros de una cuadrilla. Requiere aprobación del supervisor; hoy desactivada.",
+    permissions: ["org:crews:manage"],
+    approvalPolicy: "confirm",
+    adapterPending: true,
+    inputSchema: {
+      type: "object",
+      required: ["crewId", "taskId", "userIds"],
+      properties: { crewId: { type: "string" }, taskId: { type: "string" }, userIds: { type: "array", items: { type: "string" } } },
+    },
+    outputKind: "TaskAllocationView[]",
+    tags: ["business-os", "tasks", "write", "disabled"],
+  }),
+  writeTool({
+    namespace: "business_os",
+    name: "release_task",
+    label: "Liberar una asignación",
+    description: "Propone liberar una asignación con motivo. Requiere aprobación del supervisor; hoy desactivada.",
+    permissions: ["org:crews:manage"],
+    approvalPolicy: "confirm",
+    adapterPending: true,
+    inputSchema: {
+      type: "object",
+      required: ["crewId", "taskId", "userId", "reason"],
+      properties: { crewId: { type: "string" }, taskId: { type: "string" }, userId: { type: "string" }, reason: { type: "string" } },
+    },
+    outputKind: "TaskAllocationView",
+    tags: ["business-os", "tasks", "write", "disabled"],
   }),
 ];
 

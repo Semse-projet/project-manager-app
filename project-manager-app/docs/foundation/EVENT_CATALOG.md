@@ -241,6 +241,21 @@ consumer no entrega, sin perder eventos encolados.
 - `evidence.accepted`
 - `evidence.rejected`
 
+## Sense Vision (spec: `docs/specs/vision/sense-vision-field-library.spec.md`)
+
+Eventos de auditoría (`AuditService`), emitidos solo por cambios de dominio del
+usuario — nunca por cada escaneo (ver "Regla anti-ruido"). Ningún payload
+contiene imágenes.
+
+- `vision.dictionary_saved` — `UserDictionaryItem`; `{ libraryItemId, slug, source }`
+- `vision.dictionary_removed` — `UserDictionaryItem`; `{ libraryItemId }`
+- `vision.recognition_corrected` — `VisionCorrection`; `{ predictedLibraryItemId, selectedLibraryItemId, predictedConfidence, source }`
+
+Consumidor: auditoría/evaluación del reconocedor. La telemetría de escaneo
+(`vision.scan_started`, `vision.scan_completed`, …) es ProductEvent de UI,
+no DomainEvent — vive en `PRODUCT_EVENT_ALLOWLIST`
+(`packages/schemas/src/product-events.schema.ts`).
+
 ## Project Originator (F10)
 
 - `project.originator_proposed.v1`
@@ -268,6 +283,20 @@ sin productor real (ver `docs/specs/core/originador-referral-program.spec.md`).
 - `dispute.under_review`
 - `dispute.resolution_proposed`
 - `dispute.resolved`
+
+## Agro (T-052)
+
+Agro ya audita cada mutación en `AgroAuditEvent` (append-only, por finca), así
+que estos eventos no existen para completar una auditoría que ya existe —
+son para consumo *cruzado* (Notifications hoy). Solo se emiten para fincas
+con tenant (`AgroFarm.tenantId`, opcional desde T-051); sin tenant,
+`AgroAuditEvent` sigue siendo el único registro, igual que el espejo a
+`JobTask` (`agro-jobtask-mirror.ts`). Ver
+`docs/specs/agro/agro-domain-events.spec.md`.
+
+- `agro.incident.created`
+- `agro.incident.resolved`
+- `agro.worker_capability.verified`
 
 ## Trust
 
@@ -302,6 +331,31 @@ Ambos se emiten vía `DomainEventBus` (audit + routing canónico). La detección
 contexto, el chat y las quick-actions read-only del Copilot, y la navegación del
 Workspace, son estado de UI y **no** producen eventos (regla anti-ruido).
 
+### Prometeo — Document Sharing Governance (P0 #974)
+
+Eventos de **auditoría transaccional**, no eventos publicados en el bus F1.
+El productor es `PrometeoDocumentGrantService` o el borrado documental en
+`PrometeoRepository`; los registros se escriben en `AuditLog` dentro de la
+misma transacción que modifica el acceso. Convención `aggregate.action`:
+
+- `prometeo.document_share_granted` — `entityType: PrometeoDocumentGrant`,
+  `entityId: grant.id`. `afterJson` incluye IDs de documento, proyecto,
+  organización destinataria y requestId; no contiene el texto del documento.
+- `prometeo.document_share_revoked` — revocación explícita por el propietario
+  u OPS_ADMIN, con IDs y actor autenticado.
+- `prometeo.document_share_revoked_by_delete` — la eliminación del documento
+  invalida todos los grants activos. Se audita cada permiso afectado antes
+  de la cascada SQL.
+- `prometeo.document_deleted` — la eliminación propietaria en la misma
+  transacción, con IDs de permisos revocados y metadatos mínimos.
+
+**Estado:** reservado e implementado únicamente en PR #987, sin despliegue.
+Sin consumidor/outbox: auditoría-only. No equivale a envío a workers.
+No backfill automático de permisos `public_training`; quedan privados hasta
+consentimiento explícito validado. Contrato: 
+[`document-sharing-grants.spec.md`](../specs/prometeo/document-sharing-grants.spec.md).
+El spec permanece en revisión; fusionar requiere aprobación SDD independiente.
+
 ### Prometeo — Live Sessions
 
 Reservado por [`../specs/prometeo/live-sessions.spec.md`](../specs/prometeo/live-sessions.spec.md)
@@ -325,6 +379,27 @@ evento no deja al cliente inconsistente. Si aparece un consumidor durable
 propio incremento. Cada transición deja además `AuditLog`
 (`live_session.<action>`).
 
+### Prometeo — Decision Ledger (propuesto)
+
+**Propuestos, no implementados.** Los reserva
+[`../specs/prometeo/decision-ledger.spec.md`](../specs/prometeo/decision-ledger.spec.md)
+(`REVIEW`). No hay productor ni consumidor en `main`. Se registran para cumplir
+la sección 6 del acta de Operational Intelligence y para que la implementación
+no invente otros nombres; **no autorizan emitirlos** hasta que el spec esté
+`APPROVED`. Si el spec cambia los nombres, esta sección cambia con él.
+
+- `decision.recorded.v1` — una decisión ya autorizada queda registrada.
+  `aggregateType: DecisionRecord`.
+- `decision.superseded.v1` — una corrección sustituye a una decisión
+  (`supersedesDecisionId`).
+- `decision.voided.v1` — una decisión se anula, con motivo.
+
+Payload: el mínimo del catálogo más `decisionKind`, `subjectType`,
+`subjectId`, `entryKind` y `supersedesDecisionId` cuando aplique. **Sin**
+`rationale` ni `decisionValueJson`. Entrega prevista por el outbox F1 cuando el
+productor no comparta transacción; cada operación deja además `AuditLog`. V1
+excluye decisiones financieras.
+
 ## Notifications
 
 - `notification.queued`
@@ -337,6 +412,33 @@ propio incremento. Cada transición deja además `AuditLog`
 - `ops.case_escalated`
 - `ops.alert_raised`
 - `ops.alert_resolved`
+
+### Ops — smoke sintético de Observer (audit-only, #1089)
+
+Runbook: [`../runbooks/OBSERVER_1089_PROD_AB_SMOKE.md`](../runbooks/OBSERVER_1089_PROD_AB_SMOKE.md).
+Acciones de `AuditLog` escritas por el script de operador
+`scripts/ops/observer-prod-synthetic-smoke.mjs`, en la misma transacción que
+la mutación privilegiada, sin bus, outbox ni consumidores. `actorUserId` es
+`null` (herramienta de operador, sin actor humano). Payload sólo con ids,
+clave A/B y estados; nunca credenciales, tokens ni datos de Observer. Quedan
+en el tenant sintético archivado, que no se borra para conservarlas.
+
+- `observer.synthetic_account.provisioned` — `entityType: User`; alta del OPS_ADMIN sintético
+- `observer.synthetic_account.removed` — `entityType: Tenant`; borrado de usuario, org y sesiones y archivo del tenant
+- `observer.synthetic_cleanup.emergency_fallback` — `entityType: Tenant`; falló la limpieza atómica y se revocó el acceso de forma no atómica; exige `--cleanup` del operador
+
+## Labor — FreeProject (audit-only)
+
+Spec: [`../specs/labor/free-project-mutation-guard.spec.md`](../specs/labor/free-project-mutation-guard.spec.md) (S0, D4).
+Acciones de `AuditLog` (`entityType: "FreeProject"`) escritas en la misma
+transacción que la mutación, sin bus, outbox ni consumidores: existen por
+razón de auditoría. Payload sólo con ids y estados (`beforeJson.status`,
+`afterJson.status`, `afterJson.convertedJobId`, `requestId`, `timestamp`);
+nunca nombre, ubicación, coordenadas ni descripción. Un reintento
+idempotente no genera fila nueva.
+
+- `free_project.converted` — `active → converted` hacia un Job asignado al actor
+- `free_project.archived` — `active | converted → archived`
 
 ## Event consumers mínimos
 
@@ -356,6 +458,9 @@ Consume:
 - `payment.released`
 - `dispute.opened`
 - `dispute.resolved`
+- `agro.incident.created`
+- `agro.incident.resolved`
+- `agro.worker_capability.verified`
 
 ### Trust
 
@@ -422,3 +527,78 @@ Un evento se considera correctamente introducido cuando:
 No crear eventos por cada microdetalle de UI.
 
 Crear eventos por cambios de dominio o de consecuencia operativa real.
+
+## Business OS — ofertas internas (BO-05)
+
+- `business_offer.sent`
+- `business_offer.responded`
+- `business_offer.revoked`
+- `business_engagement.activated`
+- `business_engagement.ended`
+
+## Business OS — política de horario y correcciones (BO-08)
+
+- `labor_policy.created`
+- `labor_correction.requested`
+- `labor_correction.approved`
+- `labor_correction.rejected`
+
+## Labor — conciliación semanal (`labor.weekly-reconciliation`)
+
+Spec: `docs/specs/labor/weekly-reconciliation.spec.md` (v0.24, §10.22.3). Están catalogados, pero ninguno se emite todavía (`code_status: NOT_STARTED`). Ningún payload lleva `notes`, tarifas ni ubicación.
+
+- `labor_correction.stale`
+- `labor_correction.accepted_by_worker`
+- `labor_correction.disputed`
+- `labor_reconciliation_cut.created`
+- `labor_reconciliation_cut.expired`
+- `labor_reconciliation_report.sealed`
+- `labor_reconciliation_case.notified`
+- `labor_reconciliation_case.decided`
+- `labor_reconciliation_case.auto_adjusted`
+- `labor_reconciliation_case.reopened`
+- `labor_reconciliation_case.stale`
+- `labor_hours.final_approved`
+- `labor_hours.client_confirmed`
+
+## Business OS — cuadrillas y obras (BO-07)
+
+- `worksite.created`
+- `crew.created`
+- `crew.member_added`
+- `crew.member_removed`
+- `crew.archived`
+
+## Business OS — preferencia de ubicación (BO-09)
+
+- `location_preference.changed` — ya emitido por `GeofenceService.setPreference`; faltaba en el catálogo (registrado con OPEN-18).
+
+## Business OS — ubicación de obra y vínculos (OPEN-18)
+
+Spec: `docs/specs/core/worksite-location-binding.spec.md`. Ningún evento lleva coordenadas.
+
+- `worksite.location_set` — radio, procedencia y si quedó verificada.
+- `worksite_binding.created` — obra, tipo (`JOB`/`FREE_PROJECT`) y objetivo.
+- `worksite_binding.ended`
+
+## Business OS — experiencia y atestaciones (BO-12)
+
+- `skill_experience.confirmed`
+- `skill_experience.rejected`
+- `skill_attestation.created`
+- `skill_attestation.revoked`
+- `skill_attestation.redeemed`
+
+## Business OS — asignación de tareas (BO-10)
+
+- `task_allocation.assigned`
+- `crew_task.created`
+- `task_allocation.status_changed`
+- `task_allocation.released`
+
+## Business OS — reportes diarios (BO-11)
+
+- `daily_report.generated`
+- `daily_report.reviewed`
+- `daily_report.returned`
+- `daily_report.published`

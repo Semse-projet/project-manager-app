@@ -3,6 +3,9 @@ import type { Prisma } from "@prisma/client";
 import { type ReservationRecord } from "../../common/domain-store.js";
 import { ActorContextService } from "../../infrastructure/persistence/actor-context.service.js";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
+import { sameOrg } from "../../common/resource-scope.js";
+import { PROFESSIONAL_ORG_TYPE_FILTER } from "../../common/org-type.js";
+import { lockJobRow } from "../../common/job-lock.js";
 
 type ActorInput = {
   tenantId: string;
@@ -141,6 +144,12 @@ export class ReservationsRepository {
     try {
       reservation = (await this.prisma.$transaction(async (tx) => {
         const db = tx as ReservationTx;
+        // Re-check eligibility under the job row lock: a cancellation committed
+        // since the check above must not be overwritten with RESERVED.
+        const current = await lockJobRow(tx, job.id);
+        if (!current || !["POSTED", "PUBLISHED", "RESERVED"].includes(current)) {
+          throw new BadRequestException("job is not eligible for reservation");
+        }
         const created = await db.jobReservation.create({
           data: {
             jobId: input.jobId,
@@ -152,7 +161,7 @@ export class ReservationsRepository {
           select: reservationSelect
         });
 
-        if (job.status !== "RESERVED") {
+        if (current !== "RESERVED") {
           await db.job.update({
             where: { id: job.id },
             data: { status: "RESERVED" }
@@ -213,7 +222,7 @@ export class ReservationsRepository {
     if (!row) {
       throw new NotFoundException(`Reservation '${input.reservationId}' not found`);
     }
-    if (row.job.clientOrgId !== input.orgId && !input.roles.includes("OPS_ADMIN")) {
+    if (!sameOrg(row.job.clientOrgId, input.orgId) && !input.roles.includes("OPS_ADMIN")) {
       throw new ForbiddenException("actor cannot accept this reservation");
     }
     if (row.status === "ACCEPTED") {
@@ -279,8 +288,8 @@ export class ReservationsRepository {
 
     const row = await this.findReservationOrThrow(input);
     if (
-      (await this.resolveProfessionalOrgId(input.tenantId, row.professionalId)) !== input.orgId &&
-      row.job.clientOrgId !== input.orgId &&
+      !sameOrg(await this.resolveProfessionalOrgId(input.tenantId, row.professionalId), input.orgId) &&
+      !sameOrg(row.job.clientOrgId, input.orgId) &&
       !input.roles.includes("OPS_ADMIN")
     ) {
       throw new ForbiddenException("actor cannot release this reservation");
@@ -383,7 +392,6 @@ export class ReservationsRepository {
 
     return this.prisma.$transaction(async (tx) => {
       const db = tx as ReservationTx;
-
       const stale = (await db.jobReservation.findMany({
         where: {
           status: "ACTIVE",
@@ -397,34 +405,34 @@ export class ReservationsRepository {
         return { expiredCount: 0, jobsReopened: 0 };
       }
 
-      const staleIds = stale.map((r) => r.id);
-      const jobIds = Array.from(new Set(stale.map((r) => r.jobId)));
-
-      // Repetir `status: "ACTIVE"` en el WHERE del update (no solo en el findMany
-      // previo) es lo que evita que el barrido pise una reserva que un actor real
-      // ya aceptó/liberó entre el find y el update.
-      const expiredResult = await db.jobReservation.updateMany({
-        where: { id: { in: staleIds }, status: "ACTIVE" },
+      const staleIds = stale.map((reservation) => reservation.id);
+      const jobIds = Array.from(new Set(stale.map((reservation) => reservation.jobId)));
+      const expired = await db.jobReservation.updateMany({
+        where: {
+          id: { in: staleIds },
+          status: "ACTIVE",
+          expiresAt: { lte: now }
+        },
         data: { status: "EXPIRED", releasedAt: now }
       });
 
       let jobsReopened = 0;
       for (const jobId of jobIds) {
-        const stillActive = await db.jobReservation.count({
-          where: { jobId, status: "ACTIVE" }
+        const reopened = await db.job.updateMany({
+          where: {
+            id: jobId,
+            deletedAt: null,
+            status: "RESERVED",
+            reservations: {
+              none: { status: "ACTIVE" }
+            }
+          },
+          data: { status: "POSTED" }
         });
-        if (stillActive === 0) {
-          // Mismo principio para el job: solo reabrir si sigue "RESERVED" en el
-          // momento del update, no en el momento en que se leyó antes.
-          const reopened = await db.job.updateMany({
-            where: { id: jobId, status: "RESERVED", deletedAt: null },
-            data: { status: "POSTED" }
-          });
-          jobsReopened += reopened.count;
-        }
+        jobsReopened += reopened.count;
       }
 
-      return { expiredCount: expiredResult.count, jobsReopened };
+      return { expiredCount: expired.count, jobsReopened };
     });
   }
 
@@ -456,8 +464,8 @@ export class ReservationsRepository {
   private canReadReservation(actor: ActorInput, row: StoredReservation & { professionalOrgId?: string | null }): boolean {
     return (
       actor.roles.includes("OPS_ADMIN") ||
-      actor.orgId === row.job.clientOrgId ||
-      actor.orgId === row.professionalOrgId
+      sameOrg(actor.orgId, row.job.clientOrgId) ||
+      sameOrg(actor.orgId, row.professionalOrgId)
     );
   }
 
@@ -468,8 +476,8 @@ export class ReservationsRepository {
   ): boolean {
     return (
       actor.roles.includes("OPS_ADMIN") ||
-      actor.orgId === clientOrgId ||
-      rows.some((row) => row.professionalOrgId === actor.orgId)
+      sameOrg(actor.orgId, clientOrgId) ||
+      rows.some((row) => sameOrg(row.professionalOrgId, actor.orgId))
     );
   }
 
@@ -534,7 +542,7 @@ export class ReservationsRepository {
         userId: professionalId,
         org: {
           tenantId,
-          type: "pro"
+          type: PROFESSIONAL_ORG_TYPE_FILTER
         }
       },
       select: {

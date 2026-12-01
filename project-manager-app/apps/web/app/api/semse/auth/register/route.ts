@@ -7,6 +7,8 @@ import {
   type SessionPayload,
 } from "@/lib/auth";
 import { resolveSafeRedirectPath } from "@/lib/safe-redirect";
+import { trustedClientHeaders } from "../../_server";
+import { shouldUseSecureCookies } from "@/lib/cookie-security";
 
 const TTL_SECONDS = 8 * 60 * 60;
 
@@ -63,7 +65,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
     const registered = await fetchApiEnvelope<ApiRegisterData>(`${apiBaseUrl}/v1/auth/register`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { ...trustedClientHeaders(req), "content-type": "application/json" },
       body: JSON.stringify({ email, password, name, role: role ?? "CLIENT" }),
     });
 
@@ -79,7 +81,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     const appRole = roleFromRoles(sessionPayload.roles);
     const redirectTo = resolveSafeRedirectPath(body.redirectTo, defaultDashboardForRole(appRole));
-    const isHttps = req.nextUrl.protocol === "https:";
+    const isHttps = shouldUseSecureCookies(req);
 
     const res = NextResponse.json({ ok: true, redirectTo }, { headers: { "cache-control": "no-store" } });
     res.cookies.set({

@@ -2,10 +2,14 @@ import { ConflictException, Injectable, NotFoundException } from "@nestjs/common
 import prismaClientPackage from "@prisma/client";
 import type { Prisma as PrismaTypes } from "@prisma/client";
 import { type PaymentTxnRecord } from "../../common/domain-store.js";
+import { ReleaseAlreadyActiveError } from "./escrow-release.command.js";
+import { assertVerifiedEscrowReservation } from "./verified-escrow-reservation.gate.js";
+import { evaluateRequiredEvidence, resolveEvidenceRevalidationMode } from "../milestones/evidence-readiness.js";
 import { ActorContextService } from "../../infrastructure/persistence/actor-context.service.js";
+import { lockOpenJobForFunding } from "../../common/job-lock.js";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 import { findProjectLinkByJobIdOrThrow, findProjectLinkByProjectIdOrThrow } from "../projects/project-link.repository.js";
-import { assertProjectFinancialsReadable, type ProjectActor, type ProjectOwnership } from "../projects/projects.policy.js";
+import { assertProjectFinancialsReadable, assertProjectReadable, type ProjectActor, type ProjectOwnership } from "../projects/projects.policy.js";
 
 const { Prisma } = prismaClientPackage as typeof import("@prisma/client");
 const EscrowStatus = {
@@ -92,6 +96,35 @@ export class PaymentsRepository {
     }
 
     return milestone;
+  }
+
+  /**
+   * Read-only participation check (no actor-context upsert): the milestone
+   * exists in the actor's tenant (else 404) and the actor takes part in its
+   * project — client org, assigned pro org or OPS_ADMIN (else 403).
+   * Deliberately the project-READ rule, not the financials rule: product lets
+   * the assigned PRO propose a release of their own milestone (finance:write),
+   * while escrow balances stay client/ops-only.
+   */
+  async assertMilestoneProjectParticipant(input: {
+    tenantId: string;
+    milestoneId: string;
+    orgId: string;
+    userId: string;
+    roles?: string[];
+  }): Promise<void> {
+    const milestone = await this.prisma.milestone.findFirst({
+      where: { id: input.milestoneId, deletedAt: null, project: { tenantId: input.tenantId } },
+      select: { projectId: true },
+    });
+    if (!milestone) {
+      throw new NotFoundException(`Milestone '${input.milestoneId}' not found`);
+    }
+    const project = await findProjectLinkByProjectIdOrThrow(this.prisma, {
+      tenantId: input.tenantId,
+      projectId: milestone.projectId,
+    });
+    assertProjectReadable(this.toActor(input), this.toOwnership(project));
   }
 
   async findEscrowByProject(projectId: string) {
@@ -288,8 +321,20 @@ export class PaymentsRepository {
     amount: number;
     providerRef: string;
   }) {
-    return this.prisma.$transaction(async (tx) => {
+    // Serializable may abort when a cancellation commits while funding waits
+    // for the Job row lock. Retry only the DB reservation, before any external
+    // payment-provider call; a subsequent attempt observes the closed job.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await this.prisma.$transaction(async (tx) => {
       const db = tx as PaymentTx;
+      // Required transactional proof check BEFORE any escrow reservation.
+      // Shadow until a separately reviewed staging canary enables enforce.
+      await assertVerifiedEscrowReservation(tx, input.projectId, "deposit");
+      // Same row lock as a job's terminal transition: no deposit after (or while)
+      // the job is completed or cancelled. See common/job-lock.ts.
+      const fundedJob = await tx.project.findFirst({ where: { id: input.projectId }, select: { jobId: true } });
+      if (fundedJob?.jobId) await lockOpenJobForFunding(tx, fundedJob.jobId);
       const existing = await db.paymentEscrow.findFirst({
         where: {
           projectId: input.projectId,
@@ -340,7 +385,15 @@ export class PaymentsRepository {
         escrow,
         transaction: this.toRecord(transaction)
       };
-    });
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      } catch (error) {
+        if ((error as { code?: unknown } | null)?.code !== "P2034") throw error;
+        if (attempt === 2) {
+          throw new ConflictException("escrow funding conflicted with a concurrent transition; retry safely");
+        }
+      }
+    }
+    throw new ConflictException("escrow funding reservation could not be completed");
   }
 
   /**
@@ -379,6 +432,10 @@ export class PaymentsRepository {
         if (!escrow || escrow.deletedAt) {
           throw new NotFoundException(`Escrow '${input.escrowId}' not found`);
         }
+
+        // Shared guard for manual, agent and auto-release; provider is called
+        // only AFTER this transaction successfully reserves the payout.
+        await assertVerifiedEscrowReservation(tx, escrow.projectId, "release");
 
         // `escrow.totalAmount` is bumped optimistically at deposit reservation
         // time (see depositFunds) and is never decremented if that deposit
@@ -429,6 +486,58 @@ export class PaymentsRepository {
           throw new ConflictException("insufficient escrow funds for release");
         }
 
+        // C18 — revalidacion DENTRO de la misma transaccion que reserva los fondos
+        // (Serializable): el hito debe seguir APPROVED y su evidencia requerida validada.
+        // Cierra la ventana aprobar -> rechazar/cambiar evidencia -> reservar, tanto en
+        // el camino manual como en el auto-release.
+        const milestoneRow = await db.milestone.findUnique({
+          where: { id: input.milestoneId },
+          select: { projectId: true, status: true, evidenceItems: { select: { required: true, status: true } } }
+        });
+        if (!milestoneRow || milestoneRow.status !== "APPROVED") {
+          throw new ConflictException(
+            `milestone '${input.milestoneId}' must be APPROVED to reserve funds (current: ${milestoneRow?.status ?? "not found"})`
+          );
+        }
+        // A caller must never charge escrow A using an approved milestone of
+        // project B (including another tenant). Bind both IDs using rows read
+        // INSIDE this same Serializable reservation transaction, regardless of
+        // whether signature verification is temporarily in shadow mode.
+        if (milestoneRow.projectId !== escrow.projectId) {
+          throw new ConflictException("milestone does not belong to escrow project");
+        }
+        const evidenceMode = resolveEvidenceRevalidationMode();
+        if (evidenceMode !== "off") {
+          const evidence = evaluateRequiredEvidence(milestoneRow.evidenceItems);
+          if (!evidence.complete) {
+            if (evidenceMode === "enforce") {
+              throw new ConflictException({
+                message: "cannot reserve funds: required evidence is not validated",
+                blockers: evidence.blockers
+              });
+            }
+            // eslint-disable-next-line no-console
+            console.warn(JSON.stringify({ event: "release_evidence_shadow_would_block", milestoneId: input.milestoneId, blockers: evidence.blockers }));
+          }
+        }
+
+        // ADR-041 slice 2: a milestone has at most ONE active (PENDING or
+        // SUCCEEDED) RELEASE. Without this, auto-release and a manual release
+        // of the same approved milestone (or two repeated calls) could each
+        // reserve and both trigger a real transfer when the escrow covers
+        // several milestones. Serializable isolation makes the check + create atomic.
+        const active = await db.paymentTxn.findFirst({
+          where: {
+            milestoneId: input.milestoneId,
+            type: "RELEASE",
+            status: { in: ["PENDING", "SUCCEEDED"] }
+          },
+          select: { id: true }
+        });
+        if (active) {
+          throw new ReleaseAlreadyActiveError(input.milestoneId);
+        }
+
         // Reserve only — status stays PENDING until the caller confirms the
         // real provider outcome via finalizeRelease(). The milestone is not
         // marked PAID here: it must wait for confirmed success, otherwise a
@@ -458,6 +567,87 @@ export class PaymentsRepository {
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable
       }
     );
+  }
+
+  /** RELEASE activo (PENDING/SUCCEEDED) de un milestone, para idempotencia/replay. */
+  async findActiveRelease(milestoneId: string): Promise<{ id: string; status: string; providerRef: string; amount: number } | null> {
+    const txn = await this.prisma.paymentTxn.findFirst({
+      where: { milestoneId, type: "RELEASE", status: { in: ["PENDING", "SUCCEEDED"] } },
+      select: { id: true, status: true, providerRef: true, amount: true },
+      orderBy: { createdAt: "desc" }
+    });
+    return txn ? { id: txn.id, status: txn.status, providerRef: txn.providerRef, amount: txn.amount.toNumber() } : null;
+  }
+
+  /** RELEASE (cualquier estado) con esa providerRef exacta (UNIQUE): identidad de idempotencia. */
+  async findReleaseByRef(providerRef: string): Promise<{ id: string; status: string; providerRef: string; amount: number } | null> {
+    const txn = await this.prisma.paymentTxn.findFirst({
+      where: { type: "RELEASE", providerRef },
+      select: { id: true, status: true, providerRef: true, amount: true }
+    });
+    return txn ? { id: txn.id, status: txn.status, providerRef: txn.providerRef, amount: txn.amount.toNumber() } : null;
+  }
+
+  /** Intentos RELEASE FAILED que conservan una referencia con ese prefijo. */
+  async countFailedReleaseAttempts(refPrefix: string): Promise<number> {
+    return this.prisma.paymentTxn.count({
+      where: { type: "RELEASE", status: "FAILED", providerRef: { startsWith: refPrefix } }
+    });
+  }
+
+  /** Registro visible de un RELEASE ya existente (para devolverlo en un replay). */
+  async getReleaseTransaction(transactionId: string): Promise<PaymentTxnRecord> {
+    const txn = await this.prisma.paymentTxn.findUnique({
+      where: { id: transactionId },
+      include: { escrow: { include: { project: true } } }
+    });
+    if (!txn) {
+      throw new NotFoundException(`Payment transaction '${transactionId}' not found`);
+    }
+    return this.toRecord(txn);
+  }
+
+  /** RELEASE PENDING creados antes de `before`: entrada de la reconciliacion proveedor<->DB. */
+  async findStalePendingReleases(before: Date): Promise<Array<{ id: string; tenantId: string; milestoneId: string | null; providerRef: string; amount: number; createdAt: Date }>> {
+    const rows = await this.prisma.paymentTxn.findMany({
+      where: { type: "RELEASE", status: "PENDING", createdAt: { lt: before } },
+      include: { escrow: { select: { project: { select: { tenantId: true } } } } },
+      orderBy: { createdAt: "asc" },
+      take: 200
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      tenantId: r.escrow.project.tenantId,
+      milestoneId: r.milestoneId,
+      providerRef: r.providerRef,
+      amount: r.amount.toNumber(),
+      createdAt: r.createdAt
+    }));
+  }
+
+  /** ADR-041 2b: ya se alerto este PENDING desde `since`? (evita una alerta cada 15 min por el mismo caso). */
+  async hasRecentReleaseReconcileAlert(transactionId: string, since: Date): Promise<boolean> {
+    const found = await this.prisma.auditLog.findFirst({
+      where: { entityType: "PaymentTxn", entityId: transactionId, action: "escrow.release.reconcile_alert", occurredAt: { gte: since } },
+      select: { id: true }
+    });
+    return found !== null;
+  }
+
+  /**
+   * Registro append-only de la alerta (AuditLog, sin actor: la emite el sistema).
+   * NO modifica PaymentTxn, Milestone ni Escrow.
+   */
+  async recordReleaseReconcileAlert(input: { tenantId: string; transactionId: string; payload: Record<string, unknown> }): Promise<void> {
+    await this.prisma.auditLog.create({
+      data: {
+        tenantId: input.tenantId,
+        entityType: "PaymentTxn",
+        entityId: input.transactionId,
+        action: "escrow.release.reconcile_alert",
+        afterJson: input.payload as never
+      }
+    });
   }
 
   /**

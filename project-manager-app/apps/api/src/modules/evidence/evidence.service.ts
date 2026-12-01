@@ -33,36 +33,43 @@ export class EvidenceService {
     capturedAt?: Date;
     category?: string;
     description?: string;
+    /** Anotaciones de cliente (contrato validado en evidence-metadata.ts). */
+    metadata?: Record<string, unknown>;
   }) {
-    const evidence = await this.evidenceRepository.create(input);
+    // Canonical Evidence ownership: guard HERE, not only in controllers.
+    // Smart Intake and Evidence Gateway also register directly through
+    // this service; every record/audit must share the same staging ticket.
+    return this.storageService.withWriteGateMutation("EVIDENCE_REGISTER", async () => {
+      const evidence = await this.evidenceRepository.create(input);
 
-    await this.auditService.append({
-      id: `aud_${Date.now()}`,
-      tenantId: input.tenantId,
-      orgId: input.orgId,
-      actorUserId: input.userId,
-      action: "evidence.register",
-      entityType: "Evidence",
-      entityId: evidence.id,
-      requestId: input.requestId,
-      timestamp: new Date().toISOString(),
-      afterJson: {
-        jobId: evidence.jobId,
+      await this.auditService.append({
+        id: `aud_${Date.now()}`,
+        tenantId: input.tenantId,
+        orgId: input.orgId,
+        actorUserId: input.userId,
+        action: "evidence.register",
+        entityType: "Evidence",
+        entityId: evidence.id,
+        requestId: input.requestId,
+        timestamp: new Date().toISOString(),
+        afterJson: {
+          jobId: evidence.jobId,
+          projectId: evidence.projectId,
+          milestoneId: evidence.milestoneId,
+          kind: evidence.kind,
+          canonicalScope: evidence.milestoneId ? "milestone" : "job"
+        }
+      });
+
+      this.operationalContext?.invalidateScope({
+        tenantId: input.tenantId,
         projectId: evidence.projectId,
-        milestoneId: evidence.milestoneId,
-        kind: evidence.kind,
-        canonicalScope: evidence.milestoneId ? "milestone" : "job"
-      }
-    });
+        source: "evidence.registered",
+        reason: "evidence registered",
+      });
 
-    this.operationalContext?.invalidateScope({
-      tenantId: input.tenantId,
-      projectId: evidence.projectId,
-      source: "evidence.registered",
-      reason: "evidence registered",
+      return evidence;
     });
-
-    return evidence;
   }
 
   async listByProject(input: { tenantId: string; orgId: string; userId: string; roles: string[]; projectId: string }) {
@@ -101,7 +108,14 @@ export class EvidenceService {
     category?: string;
     description?: string;
   }) {
-    const buffer = await this.storageService.readBuffer(input.key);
+    // Policy must succeed BEFORE opening the photo. A caller who knows a key
+    // belonging to another org in the same tenant must not probe its bytes
+    // through the EXIF registration endpoint.
+    const authorizedKey = await this.evidenceRepository.authorizeOriginalReadForRegistration({
+      ...input,
+      kind: "PHOTO",
+    });
+    const buffer = await this.storageService.readBuffer(authorizedKey);
     const exif = parsePhotoExif(buffer);
     if (!exif) {
       throw new BadRequestException(

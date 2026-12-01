@@ -8,8 +8,11 @@ import { fetchJobDetail } from "../../api/jobs";
 import { acceptBid, fetchJobBids } from "../../api/bids";
 import { approveMilestone, fetchMilestonesByJob } from "../../api/milestones";
 import { buildEvidenceFileUrl, fetchEvidenceByJob } from "../../api/evidence";
+import { createLiveSession } from "../../api/liveSessions";
 import { useTheme } from "../../theme/theme";
 import { formatCurrency } from "../../utils/format";
+import { EmptyState } from "../../components/EmptyState";
+import { ErrorState } from "../../components/ErrorState";
 import type { ClientJobsStackParamList } from "../../navigation/types";
 import {
   BID_STATUS_COLOR_KEY,
@@ -43,6 +46,7 @@ export default function JobDetailScreen({ route, navigation }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [busyBidId, setBusyBidId] = useState<string | null>(null);
   const [busyMilestoneId, setBusyMilestoneId] = useState<string | null>(null);
+  const [startingLive, setStartingLive] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -99,6 +103,25 @@ export default function JobDetailScreen({ route, navigation }: Props) {
     }
   }
 
+  async function handleStartLiveSession() {
+    if (startingLive) return;
+    setStartingLive(true);
+    setError(null);
+    try {
+      const session = await createLiveSession({
+        scopeType: "job",
+        scopeId: jobId,
+        purpose: "inspection",
+        idempotencyKey: `job-${jobId}-live-${Date.now()}`,
+      });
+      navigation.navigate("LiveSession", { sessionId: session.id });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "No se pudo iniciar la inspección en vivo.");
+    } finally {
+      setStartingLive(false);
+    }
+  }
+
   if (loading) {
     return (
       <View style={styles.center}>
@@ -110,7 +133,7 @@ export default function JobDetailScreen({ route, navigation }: Props) {
   if (!job) {
     return (
       <View style={styles.center}>
-        <Text style={styles.error}>{error ?? "Job no encontrado."}</Text>
+        <ErrorState message={error ?? "Job no encontrado."} />
       </View>
     );
   }
@@ -119,7 +142,7 @@ export default function JobDetailScreen({ route, navigation }: Props) {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {error ? <ErrorState message={error} /> : null}
 
       <Text style={styles.title}>{job.title}</Text>
       {(() => {
@@ -161,6 +184,20 @@ export default function JobDetailScreen({ route, navigation }: Props) {
       <Text style={styles.sectionLabel}>Alcance</Text>
       <Text style={styles.scope}>{job.scope}</Text>
 
+      {["in_progress", "reserved", "accepted", "review"].includes(job.status) ? (
+        <Pressable
+          style={[styles.secondaryButton, startingLive && styles.buttonDisabled]}
+          onPress={() => void handleStartLiveSession()}
+          disabled={startingLive}
+          accessibilityRole="button"
+          accessibilityLabel="Iniciar inspección en vivo"
+        >
+          <Text style={styles.secondaryButtonText}>
+            {startingLive ? "Abriendo…" : "🎥 Inspección en vivo"}
+          </Text>
+        </Pressable>
+      ) : null}
+
       {job.status === "completed" && acceptedBid ? (
         <Pressable
           style={styles.secondaryButton}
@@ -179,7 +216,7 @@ export default function JobDetailScreen({ route, navigation }: Props) {
 
       <Text style={styles.sectionLabel}>Propuestas recibidas</Text>
       {bids.length === 0 ? (
-        <Text style={styles.hint}>Todavía no llegaron propuestas para este job.</Text>
+        <EmptyState title="Todavía no llegaron propuestas para este job." />
       ) : (
         bids.map((bid) => {
           const colorKey = BID_STATUS_COLOR_KEY[bid.status] ?? "brand";
@@ -211,7 +248,7 @@ export default function JobDetailScreen({ route, navigation }: Props) {
 
       <Text style={styles.sectionLabel}>Milestones</Text>
       {milestones.length === 0 ? (
-        <Text style={styles.hint}>Este job todavía no tiene milestones.</Text>
+        <EmptyState title="Este job todavía no tiene milestones." />
       ) : (
         milestones.map((milestone) => (
           <View key={milestone.id} style={styles.card}>
@@ -237,7 +274,7 @@ export default function JobDetailScreen({ route, navigation }: Props) {
 
       <Text style={styles.sectionLabel}>Evidencia</Text>
       {evidence.length === 0 ? (
-        <Text style={styles.hint}>Todavía no hay evidencia subida para este job.</Text>
+        <EmptyState title="Todavía no hay evidencia subida para este job." />
       ) : (
         <View style={styles.evidenceGrid}>
           {evidence.map((item) => (

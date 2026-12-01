@@ -1,11 +1,15 @@
-@import url('https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap');
 @import "tailwindcss";
+/* Tailwind v4 only scans this app; shared components (AppShell, cards…) live in
+   packages/ui and their classes were silently left out of the build. */
+@source "../../../packages/ui/src";
 
 /* ── Design tokens exposed as Tailwind utilities ── */
 @theme {
   /* Typography */
-  --font-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: 'Geist Mono', ui-monospace, "SFMono-Regular", Consolas, monospace;
+  /* Geist is self-hosted through the `geist` package (next/font/local), see app/layout.tsx:
+     no request to Google Fonts, which the CSP's style-src/font-src would block. */
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", Consolas, monospace;
 
   /* Brand — SEMSE blue + orange accent */
   --color-brand:        #3b82f6;
@@ -14,6 +18,9 @@
   --color-brand-bright: #60a5fa;
   --color-accent:       #ff6a00;
   --color-accent-dim:   rgba(255,106,0,.12);
+  /* Filled-button backgrounds: 4.5:1 with white text (WCAG AA). */
+  --color-brand-fill:   #2563eb;
+  --color-accent-fill:  #c2410c;
 
   /* Surfaces — 4-level dark hierarchy */
   --color-base:     #050810;
@@ -23,13 +30,13 @@
 
   /* Borders */
   --color-border:   #1f2d3d;
-  --color-border-2: #273548;
+  --color-border-2: #56667c;
   --color-line:     rgba(255,255,255,.06);
 
   /* Text */
   --color-ink:   #f1f5f9;
   --color-muted: #94a3b8;
-  --color-faint: #4b6280;
+  --color-faint: #728298;
 
   /* Status */
   --color-ok:      #10b981;
@@ -77,19 +84,23 @@
   --overlay:    #1a2333;
   --ink:        #f1f5f9;
   --muted:      #94a3b8;
-  --faint:      #4b6280;
+  --faint:      #728298;
   --line:       rgba(255,255,255,.06);
   --border:     #1f2d3d;
-  --border-2:   #273548;
+  --border-2:   #56667c;
   --brand:      #3b82f6;
   --brand-dim:  rgba(59,130,246,.12);
   --brand-dark: #60a5fa;
+  --brand-fill: #2563eb;
   --accent:     #ff6a00;
   --accent-dim: rgba(255,106,0,.12);
+  --accent-fill: #c2410c;
   --ok:         #10b981;
+  --ok-dark:    #34d399;
   --warn:       #f59e0b;
   --error:      #ef4444;
   --signal:     #06b6d4;
+  --info:       #06b6d4;
   --violet:     #8b5cf6;
   --radius:     10px;
   --radius-sm:  6px;
@@ -104,20 +115,54 @@
   --overlay:    #e6edf7;
   --ink:        #0f172a;
   --muted:      #475569;
-  --faint:      #64748b;
+  --faint:      #617087;
   --line:       rgba(15,23,42,.08);
   --border:     #d7e0ea;
-  --border-2:   #c4d0de;
+  --border-2:   #7e8da1;
   --brand:      #2563eb;
   --brand-dim:  rgba(37,99,235,.10);
   --brand-dark: #1d4ed8;
-  --accent:     #ea580c;
-  --accent-dim: rgba(234,88,12,.10);
-  --ok:         #059669;
-  --warn:       #d97706;
+  --brand-fill: #2563eb;
+  --accent:     #c2410c;
+  --accent-dim: rgba(194,65,12,.10);
+  --accent-fill: #c2410c;
+  --ok:         #047857;
+  --ok-dark:    #065f46;
+  --warn:       #b45309;
   --error:      #dc2626;
-  --signal:     #0891b2;
+  --signal:     #0e7490;
+  --info:       #0e7490;
   --violet:     #7c3aed;
+
+  /* Tailwind @theme palette (bg-surface, text-ink, text-muted, border-border…) follows the
+     light theme too; without this, every Tailwind-styled card kept its dark surface and
+     light text when the user switched to "Claro". Values mirror the tokens above. */
+  --color-brand:        #2563eb;
+  --color-brand-dim:    rgba(37,99,235,.10);
+  --color-brand-glow:   rgba(37,99,235,.20);
+  --color-brand-bright: #1d4ed8;
+  --color-accent:       #c2410c;
+  --color-accent-dim:   rgba(194,65,12,.10);
+  --color-base:     #f4f7fb;
+  --color-surface:  #ffffff;
+  --color-raised:   #eef3f9;
+  --color-overlay:  #e6edf7;
+  --color-border:   #d7e0ea;
+  --color-border-2: #7e8da1;
+  --color-line:     rgba(15,23,42,.08);
+  --color-ink:   #0f172a;
+  --color-muted: #475569;
+  --color-faint: #617087;
+  --color-ok:      #047857;
+  --color-ok-dim:  rgba(4,120,87,.10);
+  --color-warn:    #b45309;
+  --color-warn-dim:rgba(180,83,9,.10);
+  --color-error:   #dc2626;
+  --color-error-dim:rgba(220,38,38,.10);
+  --color-info:    #0e7490;
+  --color-info-dim:rgba(14,116,144,.10);
+  --color-violet:     #7c3aed;
+  --color-violet-dim: rgba(124,58,237,.10);
 }
 
 .public-theme {
@@ -127,19 +172,23 @@
   --overlay:    #e6edf7;
   --ink:        #0f172a;
   --muted:      #475569;
-  --faint:      #64748b;
+  --faint:      #617087;
   --line:       rgba(15,23,42,.08);
   --border:     #d7e0ea;
-  --border-2:   #c4d0de;
+  --border-2:   #7e8da1;
   --brand:      #2563eb;
   --brand-dim:  rgba(37,99,235,.10);
   --brand-dark: #1d4ed8;
-  --accent:     #ea580c;
-  --accent-dim: rgba(234,88,12,.10);
-  --ok:         #059669;
-  --warn:       #d97706;
+  --brand-fill: #2563eb;
+  --accent:     #c2410c;
+  --accent-dim: rgba(194,65,12,.10);
+  --accent-fill: #c2410c;
+  --ok:         #047857;
+  --ok-dark:    #065f46;
+  --warn:       #b45309;
   --error:      #dc2626;
-  --signal:     #0891b2;
+  --signal:     #0e7490;
+  --info:       #0e7490;
   --violet:     #7c3aed;
 }
 
@@ -151,19 +200,23 @@ html[data-theme="dark"] .public-theme,
   --overlay:    #1a2333;
   --ink:        #f1f5f9;
   --muted:      #94a3b8;
-  --faint:      #4b6280;
+  --faint:      #728298;
   --line:       rgba(255,255,255,.06);
   --border:     #1f2d3d;
-  --border-2:   #273548;
+  --border-2:   #56667c;
   --brand:      #3b82f6;
   --brand-dim:  rgba(59,130,246,.12);
   --brand-dark: #60a5fa;
+  --brand-fill: #2563eb;
   --accent:     #ff6a00;
   --accent-dim: rgba(255,106,0,.12);
+  --accent-fill: #c2410c;
   --ok:         #10b981;
+  --ok-dark:    #34d399;
   --warn:       #f59e0b;
   --error:      #ef4444;
   --signal:     #06b6d4;
+  --info:       #06b6d4;
   --violet:     #8b5cf6;
 }
 
@@ -199,41 +252,48 @@ html[data-theme="dark"] .public-theme,
   border-radius: var(--radius-sm);
 }
 
-/* ── Base ── */
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
+/* ── Base ──
+   Inside @layer base on purpose: Tailwind v4 puts utilities in @layer utilities,
+   and unlayered rules beat every layer. Unlayered, `* { padding: 0 }` and
+   `a { color }` overrode every padding, margin and text-colour utility (white
+   CTA text rendered brand-blue on a blue button with no padding). Inline styles
+   still win. Never write a star followed by a slash in this comment: it ends it. */
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
 
-html,
-body {
-  min-height: 100%;
-  background: var(--bg);
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.6;
-  -webkit-font-smoothing: antialiased;
-}
+  html,
+  body {
+    min-height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
 
-button,
-input,
-textarea,
-select {
-  font: inherit;
-  color: inherit;
-}
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
 
-a {
-  color: var(--brand);
-  text-decoration: none;
-}
+  a {
+    color: var(--brand);
+    text-decoration: none;
+  }
 
-a:hover {
-  text-decoration: underline;
+  a:hover {
+    text-decoration: underline;
+  }
 }
 
 ::selection {
@@ -2235,7 +2295,7 @@ input[type="range"]::-moz-range-thumb {
 
 /* Buttons */
 .btn-primary {
-  background: var(--brand);
+  background: var(--brand-fill);
   color: #fff;
   padding: 7px 16px;
   border-radius: 8px;
@@ -2254,7 +2314,7 @@ input[type="range"]::-moz-range-thumb {
 .btn-primary:disabled { opacity: .4; cursor: not-allowed; }
 
 .btn-accent {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
   padding: 7px 16px;
   border-radius: 8px;
@@ -2395,9 +2455,32 @@ input[type="range"]::-moz-range-thumb {
 .card-lift {
   transition: transform 160ms var(--ease-out), border-color 160ms, box-shadow 160ms var(--ease-out);
 }
-.card-lift:hover {
+.card-lift:hover,
+.card-lift:focus-visible {
   transform: translateY(-2px);
   box-shadow: var(--shadow-md);
+}
+
+/* List-row border highlight (same intent as .card-lift, for flat rows instead of tiles) */
+.row-hover {
+  border-color: var(--border);
+  transition: border-color 160ms;
+}
+.row-hover:hover,
+.row-hover:focus-visible {
+  border-color: var(--row-hover-color, var(--ok));
+}
+
+/* Same as .row-hover, plus a colored glow (e.g. toggle buttons with a per-item accent) */
+.row-hover-glow {
+  border-color: var(--border);
+  box-shadow: none;
+  transition: border-color 160ms, box-shadow 160ms;
+}
+.row-hover-glow:hover,
+.row-hover-glow:focus-visible {
+  border-color: var(--row-hover-color, var(--ok));
+  box-shadow: var(--row-hover-shadow, none);
 }
 
 /* Empty state */
@@ -2424,5 +2507,21 @@ input[type="range"]::-moz-range-thumb {
   max-width: 280px;
   margin: 0 auto 16px;
   line-height: 1.5;
+}
+
+/*
+ * Reduced motion — global safety net (design-system §14/§16). Applies to
+ * every transition/animation in the app, including .card-lift above and
+ * anything future work adds; nothing here needs to opt in per-component.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 }

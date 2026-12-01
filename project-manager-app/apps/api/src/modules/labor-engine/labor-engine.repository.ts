@@ -1,7 +1,10 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+﻿import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
+import { ActorContextService } from "../../infrastructure/persistence/actor-context.service.js";
 import { randomUUID } from "node:crypto";
 import { jobAssignmentWhere } from "../../common/job-assignment.js";
+import { NATIONAL_BASELINE_HOURLY_RATE } from "../pricing/contractor-rate.service.js";
 
 // FLSA-style weekly overtime: hours beyond 40/week pay 1.5x. This is
 // deliberately separate from QUALITY_GUARD.overtimeWeekMinutes (48h) in
@@ -70,9 +73,16 @@ export type FreeProjectRecord = {
   updatedAt: Date;
 };
 
+/** Dueño de un FreeProject, tomado siempre de la sesión, nunca del cuerpo. */
+export type FreeProjectOwner = { tenantId: string; userId: string };
+export type FreeProjectMutationActor = FreeProjectOwner & { orgId: string; requestId: string };
+
 @Injectable()
 export class LaborEngineRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly actorContext: ActorContextService,
+  ) {}
 
   // ── TimeEntry ──────────────────────────────────────────────────────────────
 
@@ -101,6 +111,28 @@ export class LaborEngineRepository {
     /** Idempotency key from the client's offline-safe event queue (Time Tracker). */
     clientEventId?: string;
   }): Promise<TimeEntryRecord> {
+    const createData = this.buildTimeEntryData(data);
+
+    if (!data.clientEventId) {
+      return this.prisma.timeEntry.create({ data: createData }) as unknown as TimeEntryRecord;
+    }
+
+    // Idempotent insert: a client-supplied event id is unique per (tenant, worker).
+    // If this exact event already produced a row (retried sync after a partial-batch
+    // failure, or the success response never reached the client), return that row
+    // instead of inserting a duplicate payable time entry.
+    try {
+      return await this.prisma.timeEntry.create({ data: createData }) as unknown as TimeEntryRecord;
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        const existing = await this.findTimeEntryByClientEventId(data.tenantId, data.createdBy, data.clientEventId);
+        if (existing) return existing;
+      }
+      throw error;
+    }
+  }
+
+  private buildTimeEntryData(data: Parameters<LaborEngineRepository["createTimeEntry"]>[0]) {
     const now = new Date();
     const breakMinutes = Math.max(0, data.breakMinutes ?? 0);
     const duration = data.durationMinutes
@@ -123,7 +155,7 @@ export class LaborEngineRepository {
       breakMinutes,
       durationMinutes: duration,
       accumulatedSeconds: duration ? duration * 60 : 0,
-      hourlyRate: data.hourlyRate ? String(data.hourlyRate) as unknown as number : null,
+      hourlyRate: data.hourlyRate != null ? String(data.hourlyRate) as unknown as number : null,
       currency: data.currency ?? "MXN",
       location: data.location ?? null,
       checkInLatitude: data.checkInLatitude ?? null,
@@ -137,24 +169,7 @@ export class LaborEngineRepository {
       createdAt: now,
       updatedAt: now,
     };
-
-    if (!data.clientEventId) {
-      return this.prisma.timeEntry.create({ data: createData }) as unknown as TimeEntryRecord;
-    }
-
-    // Idempotent insert: a client-supplied event id is unique per (tenant, worker).
-    // If this exact event already produced a row (retried sync after a partial-batch
-    // failure, or the success response never reached the client), return that row
-    // instead of inserting a duplicate payable time entry.
-    try {
-      return await this.prisma.timeEntry.create({ data: createData }) as unknown as TimeEntryRecord;
-    } catch (error) {
-      if (isUniqueConstraintError(error)) {
-        const existing = await this.findTimeEntryByClientEventId(data.tenantId, data.createdBy, data.clientEventId);
-        if (existing) return existing;
-      }
-      throw error;
-    }
+    return createData;
   }
 
   async findTimeEntryByClientEventId(tenantId: string, createdBy: string, clientEventId: string): Promise<TimeEntryRecord | null> {
@@ -226,6 +241,77 @@ export class LaborEngineRepository {
       mode: "realtime",
       startedAt: new Date(),
     });
+  }
+
+  /**
+   * OPEN-18 AC-08: inicia un reloj `proximity_auto` consumiendo, en la MISMA transacción,
+   * la decisión AUTO_START_ALLOWED del servidor. La reclamación es condicional (no
+   * consumida, de esta persona y tenant, AUTO_START_ALLOWED, más reciente que `notBefore`)
+   * y `consumedByTimeEntryId` es único: dos inicios con el mismo evento → solo uno gana; el
+   * otro recibe 409 y no deja TimeEntry.
+   */
+  async startRealtimeEntryConsumingDecision(
+    data: Parameters<LaborEngineRepository["startRealtimeEntry"]>[0],
+    decision: {
+      geofenceEventId: string;
+      notBefore: Date;
+      /**
+       * Revalidación del alcance DENTRO de la transacción (vínculo, membresía, asignación,
+       * consentimiento): una revocación que confirma entre la validación previa y la
+       * reclamación no deja pasar el inicio. Con aislamiento Serializable, una revocación
+       * concurrente aborta la transacción (P2034 → 409).
+       */
+      revalidate?: (tx: Prisma.TransactionClient) => Promise<void>;
+    },
+  ): Promise<TimeEntryRecord> {
+    const createData = this.buildTimeEntryData({ ...data, mode: "realtime", startedAt: new Date() });
+    const denied = () => new ConflictException({
+      code: "auto_start_not_authorized",
+      message: "La decisión de auto-inicio ya no es válida; confirma el inicio.",
+    });
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        if (decision.revalidate) await decision.revalidate(tx);
+        const claim = await tx.geofenceEvent.updateMany({
+          where: {
+            id: decision.geofenceEventId,
+            tenantId: data.tenantId,
+            userId: data.createdBy,
+            decision: "AUTO_START_ALLOWED",
+            consumedByTimeEntryId: null,
+            createdAt: { gte: decision.notBefore },
+          },
+          data: { consumedByTimeEntryId: createData.id },
+        });
+        if (claim.count !== 1) throw denied();
+        return tx.timeEntry.create({ data: createData }) as unknown as TimeEntryRecord;
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      // Conflicto de serialización (revocación o consumo concurrente): nunca un 500.
+      if ((error as { code?: unknown } | null)?.code === "P2034") throw denied();
+      throw error;
+    }
+  }
+
+  /** OPEN-18: lectura de la decisión de geocerca de la persona (para validar el vínculo antes de consumirla). */
+  async findGeofenceDecision(tenantId: string, userId: string, geofenceEventId: string) {
+    return this.prisma.geofenceEvent.findFirst({
+      where: { id: geofenceEventId, tenantId, userId },
+      select: { id: true, decision: true, bindingId: true, consumedByTimeEntryId: true, createdAt: true },
+    });
+  }
+
+  /** OPEN-18: vínculo ACTIVE de la decisión (objetivo exacto que se puede iniciar). */
+  async findActiveBinding(tenantId: string, bindingId: string) {
+    return this.prisma.worksiteBinding.findFirst({
+      where: { id: bindingId, tenantId, status: "ACTIVE" },
+      select: { id: true, kind: true, jobId: true, freeProjectId: true },
+    });
+  }
+
+  /** Cliente Prisma para la resolución compartida de sitios (solo lectura). */
+  get sitePrisma() {
+    return this.prisma;
   }
 
   async pauseTimeEntry(id: string, tenantId: string, createdBy: string): Promise<TimeEntryRecord> {
@@ -377,16 +463,24 @@ export class LaborEngineRepository {
         startedAt: { gte: params.from, lte: params.to },
         purpose: { not: "personal" },
       },
-      select: { createdBy: true, durationMinutes: true, hourlyRate: true, startedAt: true },
+      select: { createdBy: true, durationMinutes: true, startedAt: true },
       orderBy: { startedAt: "asc" },
     });
 
     const byWorker = new Map<string, { totalMinutes: number; totalEntries: number; knownCost: number; minutesWithoutRate: number }>();
     const weekMinutesSoFar = new Map<string, number>();
 
-    for (const entry of entries as Array<{ createdBy: string; durationMinutes: number | null; hourlyRate: unknown; startedAt: Date }>) {
+    for (const entry of entries as Array<{
+      createdBy: string;
+      durationMinutes: number | null;
+      startedAt: Date;
+    }>) {
       const minutes = entry.durationMinutes ?? 0;
-      const rate = entry.hourlyRate != null ? parseFloat(String(entry.hourlyRate)) : null;
+      // Historical TimeEntry.hourlyRate/currency values have no provenance and
+      // may have come from the old client-controlled payload. Never use them in
+      // the supervisor KPI. The national BLS baseline is the only authorized,
+      // single-currency source until product defines per-worker compensation.
+      const rate = NATIONAL_BASELINE_HOURLY_RATE;
 
       const bucketKey = `${entry.createdBy}::${weekKeyOf(entry.startedAt)}`;
       const priorWeekMinutes = weekMinutesSoFar.get(bucketKey) ?? 0;
@@ -397,7 +491,7 @@ export class LaborEngineRepository {
       current.totalMinutes += minutes;
       current.totalEntries += 1;
 
-      if (rate != null && Number.isFinite(rate)) {
+      if (Number.isFinite(rate)) {
         const regularMinutesBefore = Math.min(priorWeekMinutes, OVERTIME_WEEKLY_THRESHOLD_MINUTES);
         const regularMinutesAfter = Math.min(newWeekMinutes, OVERTIME_WEEKLY_THRESHOLD_MINUTES);
         const regularMinutesThisEntry = Math.max(0, regularMinutesAfter - regularMinutesBefore);
@@ -405,8 +499,6 @@ export class LaborEngineRepository {
         current.knownCost +=
           (regularMinutesThisEntry / 60) * rate +
           (overtimeMinutesThisEntry / 60) * rate * OVERTIME_MULTIPLIER;
-      } else {
-        current.minutesWithoutRate += minutes;
       }
       byWorker.set(entry.createdBy, current);
     }
@@ -518,7 +610,21 @@ export class LaborEngineRepository {
     }) as unknown as FreeProjectRecord[];
   }
 
-  async updateFreeProject(id: string, tenantId: string, data: {
+  // FreeProject es un agregado personal: toda lectura o mutación por id se
+  // acota por `createdBy`, no sólo por `tenantId` — antes PATCH, archivar y
+  // convertir aceptaban el proyecto de cualquier persona del tenant
+  // (docs/specs/labor/free-project-mutation-guard.spec.md, D10). `null`
+  // significa ajeno o inexistente; el servicio responde 404 en ambos casos.
+
+  async findOwnedFreeProject(owner: FreeProjectOwner, id: string): Promise<FreeProjectRecord | null> {
+    return this.prisma.freeProject.findFirst({
+      where: { id, tenantId: owner.tenantId, createdBy: owner.userId },
+    }) as unknown as FreeProjectRecord | null;
+  }
+
+  /** Sólo campos descriptivos. `status`/`convertedJobId` cambian únicamente
+   * por archive/convert, que validan la transición y la auditan. */
+  async updateOwnedFreeProject(owner: FreeProjectOwner, id: string, data: {
     name?: string;
     color?: string;
     location?: string;
@@ -526,19 +632,77 @@ export class LaborEngineRepository {
     longitude?: number;
     locationSource?: "geocoded" | "manual";
     description?: string;
-    status?: string;
-    convertedJobId?: string;
-  }): Promise<FreeProjectRecord> {
-    const existing = await this.prisma.freeProject.findFirst({ where: { id, tenantId } });
-    if (!existing) throw new NotFoundException("FreeProject not found");
-    return this.prisma.freeProject.update({
-      where: { id },
+  }): Promise<FreeProjectRecord | null> {
+    const { count } = await this.prisma.freeProject.updateMany({
+      where: { id, tenantId: owner.tenantId, createdBy: owner.userId },
       data: { ...data, updatedAt: new Date() },
-    }) as unknown as FreeProjectRecord;
+    });
+    if (count === 0) return null;
+    return this.findOwnedFreeProject(owner, id);
   }
 
-  async archiveFreeProject(id: string, tenantId: string): Promise<FreeProjectRecord> {
-    return this.updateFreeProject(id, tenantId, { status: "archived" });
+  /** active → converted. `null` si el proyecto ya no estaba activo (otra
+   * petición ganó la carrera); el servicio relee y decide 200/409. */
+  async convertOwnedFreeProject(actor: FreeProjectMutationActor, id: string, jobId: string): Promise<FreeProjectRecord | null> {
+    return this.transitionOwnedFreeProject(actor, id, {
+      fromStatus: "active",
+      data: { status: "converted", convertedJobId: jobId },
+      action: "free_project.converted",
+      after: { status: "converted", convertedJobId: jobId },
+    });
+  }
+
+  /** `fromStatus` → archived. `convertedJobId` se conserva como referencia
+   * histórica. `null` si el estado cambió entre la lectura y la escritura. */
+  async archiveOwnedFreeProject(actor: FreeProjectMutationActor, id: string, fromStatus: string): Promise<FreeProjectRecord | null> {
+    return this.transitionOwnedFreeProject(actor, id, {
+      fromStatus,
+      data: { status: "archived" },
+      action: "free_project.archived",
+      after: { status: "archived" },
+    });
+  }
+
+  /** Escritura condicional (compare-and-set sobre el estado) y su AuditLog en
+   * la misma transacción: si el audit falla, la transición no queda escrita. */
+  private async transitionOwnedFreeProject(
+    actor: FreeProjectMutationActor,
+    id: string,
+    transition: {
+      fromStatus: string;
+      data: { status: string; convertedJobId?: string };
+      action: "free_project.converted" | "free_project.archived";
+      after: Record<string, string>;
+    },
+  ): Promise<FreeProjectRecord | null> {
+    // Upserts de tenant/org/user que exige la FK del AuditLog; van fuera de la
+    // transacción, igual que en AuditService.append.
+    await this.actorContext.ensureActorContext({ tenantId: actor.tenantId, orgId: actor.orgId, userId: actor.userId });
+    return this.prisma.$transaction(async (tx) => {
+      const now = new Date();
+      const { count } = await tx.freeProject.updateMany({
+        where: { id, tenantId: actor.tenantId, createdBy: actor.userId, status: transition.fromStatus },
+        data: { ...transition.data, updatedAt: now },
+      });
+      if (count !== 1) return null;
+      // Sólo ids y estados: nunca nombre, ubicación, coordenadas ni descripción.
+      await tx.auditLog.create({
+        data: {
+          id: `aud_${randomUUID()}`,
+          tenantId: actor.tenantId,
+          actorUserId: actor.userId,
+          entityType: "FreeProject",
+          entityId: id,
+          action: transition.action,
+          beforeJson: { status: transition.fromStatus },
+          afterJson: { ...transition.after, requestId: actor.requestId, timestamp: now.toISOString() },
+          occurredAt: now,
+        },
+      });
+      return tx.freeProject.findFirst({
+        where: { id, tenantId: actor.tenantId, createdBy: actor.userId },
+      }) as unknown as FreeProjectRecord | null;
+    });
   }
 }
 

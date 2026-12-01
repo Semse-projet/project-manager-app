@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLanguage } from "../../../../lib/language-context";
 import { CheckSquare, Clock, DollarSign, ChevronDown, ChevronRight, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
-import { HtmlInCanvasPanel } from "@semse/ui";
+import { ErrorState, HtmlInCanvasPanel } from "@semse/ui";
 import { fetchJobMilestones, fetchJobs, mutateMilestone } from "../../../semse-api";
 import { ClientPageHeader } from "../../../components/client/ClientPageHeader";
 import { NotificationBanner } from "../../../components/notifications/NotificationBanner";
@@ -212,9 +212,7 @@ export default function ClientMilestonesPage() {
           ))}
         </div>
       ) : error ? (
-        <div style={{ padding: "16px 18px", borderRadius: "12px", background: "rgba(239,68,68,.08)", border: "1px solid rgba(239,68,68,.18)", color: "var(--error)", fontSize: "13px" }}>
-          {error}
-        </div>
+        <ErrorState message={error} />
       ) : groups.length === 0 ? (
         <div style={{ textAlign: "center", padding: "48px 24px", borderRadius: "12px", border: "1px dashed var(--border)", background: "var(--bg)" }}>
           <p style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)", marginBottom: "8px" }}>No tienes hitos de pago activos</p>
@@ -224,13 +222,56 @@ export default function ClientMilestonesPage() {
             style={{
               display: "inline-flex", alignItems: "center", gap: "6px",
               padding: "10px 16px", borderRadius: "9px",
-              background: "linear-gradient(135deg, var(--brand), #2563eb)",
+              background: "linear-gradient(135deg, var(--brand), var(--brand-dark))",
               color: "#fff", textDecoration: "none", fontSize: "13px", fontWeight: 700,
             }}
           >
             Ver mis trabajos
           </Link>
         </div>
+      ) : groups.length === 0 ? (
+        <HtmlInCanvasPanel
+          as="section"
+          style={{
+            minHeight: "260px",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "10px",
+            padding: "32px",
+            textAlign: "center",
+          }}
+          canvasClassName="rounded-2xl"
+          minHeight={260}
+        >
+          <div
+            aria-hidden="true"
+            style={{
+              width: "44px",
+              height: "44px",
+              display: "grid",
+              placeItems: "center",
+              borderRadius: "12px",
+              background: "color-mix(in srgb, var(--brand) 12%, transparent)",
+              color: "var(--brand)",
+            }}
+          >
+            <CheckSquare size={22} />
+          </div>
+          <h2 style={{ margin: 0, color: "var(--ink)", fontSize: "16px", fontWeight: 800 }}>
+            Aún no hay hitos de pago
+          </h2>
+          <p style={{ margin: 0, maxWidth: "440px", color: "var(--muted)", fontSize: "13px", lineHeight: 1.5 }}>
+            Los hitos aparecerán aquí cuando un proyecto activo tenga entregables y pagos definidos.
+          </p>
+          <Link
+            href="/client/jobs"
+            style={{ marginTop: "4px", color: "var(--brand)", fontSize: "13px", fontWeight: 700, textDecoration: "none" }}
+          >
+            Ver mis proyectos
+          </Link>
+        </HtmlInCanvasPanel>
       ) : (
       <HtmlInCanvasPanel as="section" style={{ display: "flex", flexDirection: "column", gap: "12px" }} canvasClassName="rounded-2xl" minHeight={380}>
         {groups.map(group => {

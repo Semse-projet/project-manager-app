@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { Plus, X, Play, CheckCircle2, Ban, XCircle, CheckSquare, ChevronRight } from "lucide-react";
-import { farmTabs } from "../farm-tabs";
+import { useFarmTabs, useFarmViewer } from "../use-farm-viewer";
 import { useAgroSync } from "../../AgroSyncProvider";
 import { AgroSyncHttpError, shouldPreserveAgroLocalEvent } from "../../agroSyncUi";
 import type { AgroPendingEvent } from "../../agroLocalStore";
@@ -52,6 +52,10 @@ export default function TasksPage() {
   const [newPriority, setNewPrio] = useState("MEDIUM");
   const [newDue, setNewDue]       = useState("");
   const [reason, setReason]       = useState("");
+  // Rol del usuario en esta finca (T-050). null = desconocido → se muestran todas
+  // las acciones y el API decide, como antes.
+  const viewer = useFarmViewer(farmId);
+  const canManageTasks = viewer === null || viewer.actions.includes("task.update");
 
   useEffect(() => { if (farmId) void load(); }, [farmId]);
 
@@ -155,12 +159,16 @@ export default function TasksPage() {
         });
         closeModal();
       } else {
-        setFormError(err?.message); setBusy(false);
+        const forbidden = err instanceof AgroSyncHttpError && err.status === 403;
+        setFormError(forbidden
+          ? "Tu rol en esta finca no permite esta acción (por ejemplo, la tarea está asignada a otra persona)."
+          : err?.message);
+        setBusy(false);
       }
     }
   }
 
-  const tabs = farmId ? farmTabs(farmId) : [];
+  const tabs = useFarmTabs(farmId);
 
   return (
     <div className="agro-shell">
@@ -174,9 +182,11 @@ export default function TasksPage() {
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 20 }}>
         <h1 style={{ fontSize: 20, fontWeight: 800, color: "var(--ink)", letterSpacing: "-0.03em" }}>Tareas operativas</h1>
-        <button className="btn-accent" onClick={() => setModal({ type: "create" })}>
-          <Plus size={13} /> Nueva tarea
-        </button>
+        {canManageTasks && (
+          <button className="btn-accent" onClick={() => setModal({ type: "create" })}>
+            <Plus size={13} /> Nueva tarea
+          </button>
+        )}
       </div>
 
       <nav className="tab-bar">
@@ -208,6 +218,8 @@ export default function TasksPage() {
       </div>
 
       {error && <div className="alert-banner alert-critical" style={{ marginBottom: 16 }}>{error}</div>}
+      {/* Errores de iniciar/completar/bloquear desde la lista (sin modal abierto). */}
+      {!modal && formError && <div className="alert-banner alert-critical" role="alert" style={{ marginBottom: 16 }}>{formError}</div>}
 
       {loading ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -218,7 +230,7 @@ export default function TasksPage() {
           <CheckSquare size={36} className="empty-icon" />
           <p className="empty-title">{filter === "ALL" ? "Sin tareas registradas" : `Sin tareas ${filter}`}</p>
           <p className="empty-desc">Crea tareas para planificar vacunaciones, pesajes, alimentación y más.</p>
-          {filter === "ALL" && (
+          {filter === "ALL" && canManageTasks && (
             <button className="btn-accent" onClick={() => setModal({ type: "create" })}>
               <Plus size={13} /> Nueva tarea
             </button>
@@ -299,10 +311,12 @@ export default function TasksPage() {
                         className="btn-danger" style={{ fontSize: 11, padding: "4px 12px" }}>
                         <Ban size={11} /> Bloquear
                       </button>
-                      <button onClick={() => { setReason(""); setModal({ type: "cancel", task }); }}
-                        className="btn-ghost" style={{ fontSize: 11, padding: "4px 12px" }}>
-                        <XCircle size={11} /> Cancelar
-                      </button>
+                      {canManageTasks && (
+                        <button onClick={() => { setReason(""); setModal({ type: "cancel", task }); }}
+                          className="btn-ghost" style={{ fontSize: 11, padding: "4px 12px" }}>
+                          <XCircle size={11} /> Cancelar
+                        </button>
+                      )}
                     </>
                   )}
                 </div>

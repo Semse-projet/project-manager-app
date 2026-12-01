@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Bot, Check, ChevronDown, Globe, Layers, MapPin, MessageSquare, Save, Settings } from "lucide-react";
-import { HtmlInCanvasPanel } from "@semse/ui";
+import { ErrorState, HtmlInCanvasPanel } from "@semse/ui";
 import {
   fetchMyProfile,
   updateMyProfile,
@@ -13,6 +13,8 @@ import {
   type UserProfileView,
 } from "../../../semse-api";
 import { NotificationBanner } from "../../../components/notifications/NotificationBanner";
+import Link from "next/link";
+import { LocationPreferencePanel } from "../../../../components/location/LocationPreferencePanel";
 
 // ── Option maps ───────────────────────────────────────────────────────────────
 
@@ -147,6 +149,9 @@ export default function WorkerSettingsPage() {
   const [unified,    setUnified]    = useState(false);
   const [expert,     setExpert]     = useState(false);
   const [proximityMode, setProximityMode] = useState<ProximityCheckInMode>("ask");
+  // OPEN-17: when the BO-09 location preference is enabled it replaces the
+  // legacy profile proximityCheckInMode (the panel reports 404 → legacy).
+  const [bo09Location, setBo09Location] = useState(true);
 
   useEffect(() => {
     setLoading(true);
@@ -175,7 +180,7 @@ export default function WorkerSettingsPage() {
         assistantVerbosity: verbosity,
         unifiedMode: unified,
         expertMode: expert,
-        proximityCheckInMode: proximityMode,
+        ...(bo09Location ? {} : { proximityCheckInMode: proximityMode }),
       });
       setProfile(updated);
       setSaved(true);
@@ -217,11 +222,7 @@ export default function WorkerSettingsPage() {
         </div>
       </div>
 
-      {error && (
-        <div style={{ padding: "12px 16px", background: "rgba(239,68,68,.08)", border: "1px solid rgba(239,68,68,.18)", borderRadius: 12, color: "var(--error)", fontSize: 13 }}>
-          {error}
-        </div>
-      )}
+      {error && <ErrorState message={error} />}
 
       {saved && (
         <div style={{ padding: "12px 16px", background: "rgba(16,185,129,.08)", border: "1px solid rgba(16,185,129,.22)", borderRadius: 12, color: "var(--ok)", fontSize: 13, display: "flex", alignItems: "center", gap: 8 }}>
@@ -238,14 +239,14 @@ export default function WorkerSettingsPage() {
 
       {/* Language */}
       <HtmlInCanvasPanel style={card} minHeight={60}>
-        <Section icon={<Globe size={14} color="#06b6d4" />} title="Idioma de respuesta">
+        <Section icon={<Globe size={14} color="var(--info)" />} title="Idioma de respuesta">
           <OptionCard<AssistantLanguage> options={LANGUAGE_OPTIONS} value={language} onChange={setLanguage} />
         </Section>
       </HtmlInCanvasPanel>
 
       {/* Verbosity */}
       <HtmlInCanvasPanel style={card} minHeight={80}>
-        <Section icon={<ChevronDown size={14} color="#f59e0b" />} title="Nivel de detalle">
+        <Section icon={<ChevronDown size={14} color="var(--warn)" />} title="Nivel de detalle">
           <OptionCard<AssistantVerbosity> options={VERBOSITY_OPTIONS} value={verbosity} onChange={setVerbosity} />
         </Section>
       </HtmlInCanvasPanel>
@@ -273,13 +274,27 @@ export default function WorkerSettingsPage() {
       {/* Proximity check-in */}
       <HtmlInCanvasPanel style={card} minHeight={60}>
         <Section icon={<MapPin size={14} color="#ef4444" />} title="Check-in automático por ubicación">
-          <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 12px", lineHeight: 1.5 }}>
-            Si activas esta opción, el navegador te pedirá permiso de ubicación para detectar
-            cuándo llegas a un job o proyecto libre. Solo se usa mientras tienes el Time Tracker
-            abierto — nunca en segundo plano ni fuera de esta pantalla — y solo para
-            iniciar/sugerir el reloj, no para rastrear tu recorrido.
-          </p>
-          <OptionCard<ProximityCheckInMode> options={PROXIMITY_OPTIONS} value={proximityMode} onChange={setProximityMode} />
+          {bo09Location ? (
+            <>
+              <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 12px", lineHeight: 1.5 }}>
+                Este ajuste se guarda al instante y aplica al Time Tracker y a la app móvil.{" "}
+                <Link href="/worker/location" style={{ color: "var(--brand)", fontWeight: 600 }}>
+                  Ver mis eventos y decisiones
+                </Link>
+              </p>
+              <LocationPreferencePanel onUnavailable={() => setBo09Location(false)} />
+            </>
+          ) : (
+            <>
+              <p style={{ fontSize: 12, color: "var(--muted)", margin: "0 0 12px", lineHeight: 1.5 }}>
+                Si activas esta opción, el navegador te pedirá permiso de ubicación para detectar
+                cuándo llegas a un job o proyecto libre. Solo se usa mientras tienes el Time Tracker
+                abierto — nunca en segundo plano ni fuera de esta pantalla — y solo para
+                iniciar/sugerir el reloj, no para rastrear tu recorrido.
+              </p>
+              <OptionCard<ProximityCheckInMode> options={PROXIMITY_OPTIONS} value={proximityMode} onChange={setProximityMode} />
+            </>
+          )}
         </Section>
       </HtmlInCanvasPanel>
 

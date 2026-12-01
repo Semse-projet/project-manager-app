@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { JobRecordView } from "@semse/schemas";
+import { ErrorState } from "@semse/ui";
+import { ActionErrorBanner, RetryButton } from "../../../../components/feedback/ActionErrorBanner";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -38,15 +40,21 @@ import {
 import { JobDisputeHistory } from "../../../../components/disputes/JobDisputeHistory";
 import { ClientDetailDrawer } from "../../../../components/client/ClientDetailDrawer";
 import { ClientPageHeader } from "../../../../components/client/ClientPageHeader";
+import { EscrowFundModal } from "../../../../components/payments/EscrowFundModal";
+import { EscrowReleaseModal } from "../../../../components/payments/EscrowReleaseModal";
 import { NotificationBanner } from "../../../../components/notifications/NotificationBanner";
 import { CLIENT_ROUTES, clientDisputesHref } from "../../../../lib/client-routes";
-import { EscrowFundModal } from "../../../../components/payments/EscrowFundModal";
-import { ConfirmDialog } from "../../../../../components/ui/confirm-dialog";
 
 type JobDetail = JobRecordView & Record<string, unknown>;
 type JobMilestone = Record<string, unknown>;
 type JobEvidence = Record<string, unknown>;
 type JobPayment = Record<string, unknown>;
+type ReleaseCandidate = {
+  id: string;
+  title: string;
+  amount: number;
+  currency: string;
+};
 type InsightPanelId = "escrow" | "milestones" | "evidence" | "signals";
 type PreferredProfessional = NonNullable<JobRecordView["preferredProfessional"]>;
 
@@ -54,10 +62,10 @@ const JOB_STATUS_META: Record<string, { label: string; color: string; bg: string
   draft: { label: "Borrador", color: "#64748b", bg: "rgba(100,116,139,.12)" },
   posted: { label: "Publicado", color: "var(--brand)", bg: "rgba(59,130,246,.12)" },
   published: { label: "Publicado", color: "var(--brand)", bg: "rgba(59,130,246,.12)" },
-  reserved: { label: "Reservado", color: "#f59e0b", bg: "rgba(245,158,11,.12)" },
-  accepted: { label: "Aceptado", color: "#8b5cf6", bg: "rgba(139,92,246,.12)" },
-  in_progress: { label: "En progreso", color: "#06b6d4", bg: "rgba(6,182,212,.12)" },
-  review: { label: "En revisión", color: "#f59e0b", bg: "rgba(245,158,11,.12)" },
+  reserved: { label: "Reservado", color: "var(--warn)", bg: "rgba(245,158,11,.12)" },
+  accepted: { label: "Aceptado", color: "var(--violet)", bg: "rgba(139,92,246,.12)" },
+  in_progress: { label: "En progreso", color: "var(--info)", bg: "rgba(6,182,212,.12)" },
+  review: { label: "En revisión", color: "var(--warn)", bg: "rgba(245,158,11,.12)" },
   dispute: { label: "En disputa", color: "var(--error)", bg: "rgba(239,68,68,.12)" },
   completed: { label: "Completado", color: "var(--ok)", bg: "rgba(16,185,129,.12)" },
   awarded: { label: "Adjudicado", color: "#6366f1", bg: "rgba(99,102,241,.12)" },
@@ -65,9 +73,9 @@ const JOB_STATUS_META: Record<string, { label: string; color: string; bg: string
 };
 
 const MILESTONE_STATUS_META: Record<string, { label: string; color: string; bg: string }> = {
-  DRAFT: { label: "Borrador", color: "#64748b", bg: "rgba(100,116,139,.12)" },
-  AWAITING_REVIEW: { label: "En revisión", color: "#f59e0b", bg: "rgba(245,158,11,.12)" },
-  SUBMITTED: { label: "Enviado", color: "#06b6d4", bg: "rgba(6,182,212,.12)" },
+  DRAFT: { label: "Borrador", color: "var(--faint)", bg: "rgba(100,116,139,.12)" },
+  AWAITING_REVIEW: { label: "En revisión", color: "var(--warn)", bg: "rgba(245,158,11,.12)" },
+  SUBMITTED: { label: "Enviado", color: "var(--info)", bg: "rgba(6,182,212,.12)" },
   APPROVED: { label: "Aprobado", color: "var(--ok)", bg: "rgba(16,185,129,.12)" },
   REJECTED: { label: "Rechazado", color: "var(--error)", bg: "rgba(239,68,68,.12)" },
   PAID: { label: "Pagado", color: "#22c55e", bg: "rgba(34,197,94,.12)" }
@@ -76,8 +84,8 @@ const MILESTONE_STATUS_META: Record<string, { label: string; color: string; bg: 
 const PAYMENT_TYPE_META: Record<string, { label: string; color: string; bg: string }> = {
   DEPOSIT: { label: "Depósito", color: "var(--brand)", bg: "rgba(59,130,246,.12)" },
   RELEASE: { label: "Liberación", color: "var(--ok)", bg: "rgba(16,185,129,.12)" },
-  HOLDBACK: { label: "Retención", color: "#f59e0b", bg: "rgba(245,158,11,.12)" },
-  FEE: { label: "Fee", color: "#8b5cf6", bg: "rgba(139,92,246,.12)" },
+  HOLDBACK: { label: "Retención", color: "var(--warn)", bg: "rgba(245,158,11,.12)" },
+  FEE: { label: "Fee", color: "var(--violet)", bg: "rgba(139,92,246,.12)" },
   REFUND: { label: "Reembolso", color: "var(--error)", bg: "rgba(239,68,68,.12)" }
 };
 
@@ -85,7 +93,7 @@ const BID_STATUS_META: Record<BidView["status"], { label: string; color: string;
   submitted: { label: "Enviada", color: "var(--brand)", bg: "rgba(59,130,246,.12)" },
   accepted: { label: "Aceptada", color: "var(--ok)", bg: "rgba(16,185,129,.12)" },
   rejected: { label: "Rechazada", color: "var(--error)", bg: "rgba(239,68,68,.12)" },
-  withdrawn: { label: "Retirada", color: "#64748b", bg: "rgba(100,116,139,.12)" },
+  withdrawn: { label: "Retirada", color: "var(--faint)", bg: "rgba(100,116,139,.12)" },
 };
 
 function asString(value: unknown): string | undefined {
@@ -219,6 +227,9 @@ export default function ClientJobDetailPage() {
   const [agentSignals, setAgentSignals] = useState<JobAgentSignal[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Errores de acciones (aprobar, aceptar propuesta, publicar...). Se muestran
+  // sobre el contenido: antes reemplazaban toda la página y se perdía lo escrito.
+  const [actionError, setActionError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [changeReasons, setChangeReasons] = useState<Record<string, string>>({});
   const [showChangeForm, setShowChangeForm] = useState<Record<string, boolean>>({});
@@ -228,12 +239,8 @@ export default function ClientJobDetailPage() {
   const [rateAdjustedEstimate, setRateAdjustedEstimate] = useState<BudgetSuggestion | null>(null);
   const [rateEstimateLoading, setRateEstimateLoading] = useState(false);
   const [rateEstimateError, setRateEstimateError] = useState<string | null>(null);
-  // 1.1 — both money actions below used to fire immediately on click with no
-  // confirmation and no visible amount. Fund now opens the existing
-  // EscrowFundModal (same one already wired up in client/payments); release
-  // now requires an explicit confirm step showing the milestone amount.
   const [fundModalOpen, setFundModalOpen] = useState(false);
-  const [releaseConfirm, setReleaseConfirm] = useState<{ milestoneId: string; title: string; amount?: number } | null>(null);
+  const [releaseCandidate, setReleaseCandidate] = useState<ReleaseCandidate | null>(null);
 
   const loadDetail = useCallback(async () => {
     if (!jobId) return;
@@ -297,14 +304,6 @@ export default function ClientJobDetailPage() {
   });
   const preferredProfessional = readPreferredProfessional(job?.preferredProfessional);
 
-  // 1.1 — opens the confirmation-safe EscrowFundModal (shows amount, provider,
-  // method and a dedicated confirm step) instead of firing fundJobEscrow
-  // directly with no confirmation and no visible amount.
-  function handleFundEscrow() {
-    if (!jobId || pendingAction) return;
-    setFundModalOpen(true);
-  }
-
   // 2.40 — "Mis Tarifas" only affects a real estimate once this job has an
   // assigned professional (an accepted bid). Re-requests the same budget
   // suggestion the job used at creation time, but with `jobId` so the backend
@@ -328,7 +327,6 @@ export default function ClientJobDetailPage() {
       setRateEstimateLoading(false);
     }
   }
-
   async function handleMilestoneAction(
     milestoneId: string,
     action: "approve" | "request-changes"
@@ -337,13 +335,13 @@ export default function ClientJobDetailPage() {
     if (action === "request-changes") {
       const reason = changeReasons[milestoneId]?.trim();
       if (!reason) {
-        setError("Escribe una razón para pedir cambios.");
+        setActionError("Escribe una razón para pedir cambios.");
         return;
       }
     }
 
     setPendingAction(`${action}:${milestoneId}`);
-    setError(null);
+    setActionError(null);
     try {
       await mutateMilestone(
         milestoneId,
@@ -353,29 +351,16 @@ export default function ClientJobDetailPage() {
       setShowChangeForm((current) => ({ ...current, [milestoneId]: false }));
       await loadDetail();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudo actualizar el milestone.");
+      setActionError(caught instanceof Error ? caught.message : "No se pudo actualizar el milestone.");
     } finally {
       setPendingAction(null);
     }
   }
 
-  // 1.1 — opens a confirmation step showing the exact milestone amount
-  // instead of releasing the payment immediately on click.
-  function handleRelease(milestoneId: string) {
+  async function confirmRelease(milestoneId: string) {
     if (pendingAction) return;
-    const ms = milestones.find(m => asString(m.id) === milestoneId);
-    setReleaseConfirm({
-      milestoneId,
-      title: ms ? (asString(ms.title) ?? "Milestone") : "Milestone",
-      amount: ms ? asNumber(ms.amount) : undefined,
-    });
-  }
-
-  async function confirmRelease() {
-    if (!releaseConfirm || pendingAction) return;
-    const { milestoneId } = releaseConfirm;
     setPendingAction(`release:${milestoneId}`);
-    setError(null);
+    setActionError(null);
     try {
       await releaseMilestoneEscrow(milestoneId);
       const ms = milestones.find(m => asString(m.id) === milestoneId);
@@ -388,19 +373,19 @@ export default function ClientJobDetailPage() {
         targetRole: "worker",
         linkHref: "/worker/payments",
       }).catch(() => {});
-      setReleaseConfirm(null);
       await loadDetail();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudo liberar el pago.");
+      const releaseError = caught instanceof Error ? caught : new Error("No se pudo liberar el pago.");
+      setActionError(releaseError.message);
+      throw releaseError;
     } finally {
       setPendingAction(null);
     }
   }
-
   async function handleAcceptBid(bid: BidView) {
     if (pendingAction || acceptingBidId || bid.status !== "submitted") return;
     setAcceptingBidId(bid.id);
-    setError(null);
+    setActionError(null);
     try {
       await acceptBid(bid.id);
       const proName = bid.proEmail ?? bid.professionalUserId ?? "Profesional";
@@ -414,7 +399,7 @@ export default function ClientJobDetailPage() {
       }).catch(() => {});
       await loadDetail();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudo aceptar la propuesta.");
+      setActionError(caught instanceof Error ? caught.message : "No se pudo aceptar la propuesta.");
     } finally {
       setAcceptingBidId(null);
     }
@@ -423,12 +408,12 @@ export default function ClientJobDetailPage() {
   async function handlePublishJob() {
     if (pendingAction) return;
     setPendingAction("publish-job");
-    setError(null);
+    setActionError(null);
     try {
       await transitionJobStatus(jobId, "posted");
       await loadDetail();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudo publicar el trabajo.");
+      setActionError(caught instanceof Error ? caught.message : "No se pudo publicar el trabajo.");
     } finally {
       setPendingAction(null);
     }
@@ -438,16 +423,16 @@ export default function ClientJobDetailPage() {
     if (pendingAction || !newMilestone.title.trim()) return;
     const amount = Number(newMilestone.amount);
     const sequence = newMilestone.sequence ? Number(newMilestone.sequence) : milestones.length + 1;
-    if (!amount || amount <= 0) { setError("El monto debe ser mayor a cero."); return; }
+    if (!amount || amount <= 0) { setActionError("El monto debe ser mayor a cero."); return; }
     setPendingAction("create-milestone");
-    setError(null);
+    setActionError(null);
     try {
       await createJobMilestone(jobId, { title: newMilestone.title.trim(), amount, sequence });
       setNewMilestone({ title: "", amount: "", sequence: "" });
       setShowMilestoneForm(false);
       await loadDetail();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudo crear el milestone.");
+      setActionError(caught instanceof Error ? caught.message : "No se pudo crear el milestone.");
     } finally {
       setPendingAction(null);
     }
@@ -463,9 +448,9 @@ export default function ClientJobDetailPage() {
     reserved:    { label: "Acepta o rechaza la reserva", detail: "Un profesional reservó el trabajo. Acepta para avanzar o libera la reserva.", tone: "#fbbf24" },
     accepted:    escrowStatus === "FUNDED" || escrowStatus === "ACTIVE"
       ? { label: "Escrow fondeado — esperando al profesional", detail: "Los fondos ya están protegidos. El profesional puede iniciar el trabajo en cualquier momento.", tone: "var(--ok)" }
-      : { label: "Fondea el escrow", detail: "El trabajo fue aceptado. Fondea el escrow para que el profesional pueda comenzar.", tone: "#f59e0b" },
-    in_progress: { label: "Revisa el avance", detail: "El profesional está trabajando. Revisa milestones y evidencia.", tone: "#06b6d4" },
-    review:      { label: "Aprueba o pide cambios", detail: "El profesional envió para revisión. Aprueba el milestone o solicita cambios.", tone: "#8b5cf6" },
+      : { label: "Fondea el escrow", detail: "El trabajo fue aceptado. Fondea el escrow para que el profesional pueda comenzar.", tone: "var(--warn)" },
+    in_progress: { label: "Revisa el avance", detail: "El profesional está trabajando. Revisa milestones y evidencia.", tone: "var(--info)" },
+    review:      { label: "Aprueba o pide cambios", detail: "El profesional envió para revisión. Aprueba el milestone o solicita cambios.", tone: "var(--violet)" },
     dispute:     { label: "Disputa activa", detail: "Hay una disputa abierta. El equipo de ops está revisando. Puedes aportar evidencia.", tone: "var(--error)" },
     completed:   { label: "Trabajo completado", detail: "El trabajo se cerró correctamente. Puedes dejar una calificación.", tone: "var(--ok)" },
     cancelled:   { label: "Trabajo cancelado", detail: "Este trabajo fue cancelado.", tone: "#64748b" }
@@ -477,16 +462,17 @@ export default function ClientJobDetailPage() {
     setActiveInsight(null);
   }
 
-  const summaryButtonStyle = (accent: string): React.CSSProperties => ({
+  const summaryButtonStyle = (accent: string, glow: string): React.CSSProperties => ({
     textDecoration: "none",
     padding: "12px 14px",
     borderRadius: "12px",
     background: "var(--bg)",
     border: "1px solid var(--border)",
-    transition: "border-color .15s, box-shadow .15s",
     cursor: "pointer",
     display: "block",
     textAlign: "left",
+    ["--row-hover-color" as string]: accent,
+    ["--row-hover-shadow" as string]: `0 2px 8px ${glow}`,
   });
 
   const drawerCard: React.CSSProperties = {
@@ -522,7 +508,7 @@ export default function ClientJobDetailPage() {
                 color: jobStatusMeta.color,
                 fontSize: "11px",
                 fontWeight: 700,
-                border: `1px solid ${jobStatusMeta.color}30`
+                border: `1px solid color-mix(in srgb, ${jobStatusMeta.color} 19%, transparent)`
               }}
             >
               {jobStatusMeta.label}
@@ -530,6 +516,29 @@ export default function ClientJobDetailPage() {
           </div>
         }
       />
+
+      {fundModalOpen ? (
+        <EscrowFundModal
+          jobId={jobId}
+          jobTitle={asString(job?.title) ?? "Trabajo"}
+          suggestedAmount={asNumber(job?.budgetMax) ?? asNumber(job?.budgetMin)}
+          onClose={() => setFundModalOpen(false)}
+          onSuccess={() => {
+            setFundModalOpen(false);
+            void loadDetail();
+          }}
+        />
+      ) : null}
+
+      {releaseCandidate ? (
+        <EscrowReleaseModal
+          milestoneTitle={releaseCandidate.title}
+          amount={releaseCandidate.amount}
+          currency={releaseCandidate.currency}
+          onClose={() => setReleaseCandidate(null)}
+          onConfirm={() => confirmRelease(releaseCandidate.id)}
+        />
+      ) : null}
 
       {loading ? (
         <div style={{ display: "grid", gap: "12px" }}>
@@ -547,13 +556,12 @@ export default function ClientJobDetailPage() {
           ))}
         </div>
       ) : error ? (
-        <div style={{ padding: "18px 20px", background: "rgba(239,68,68,.08)", border: "1px solid rgba(239,68,68,.18)", borderRadius: "14px", color: "var(--error)", fontSize: "13px" }}>
-          {error}
-        </div>
+        <ErrorState message={error} action={<RetryButton onRetry={() => void loadDetail()} />} />
       ) : (
         <>
+          <ActionErrorBanner message={actionError} onDismiss={() => setActionError(null)} />
           {nextActionGuide ? (
-            <div style={{ borderRadius: "14px", border: `1px solid ${nextActionGuide.tone}44`, background: `${nextActionGuide.tone}11`, padding: "14px 18px", display: "flex", gap: "10px", alignItems: "flex-start" }}>
+            <div style={{ borderRadius: "14px", border: `1px solid color-mix(in srgb, ${nextActionGuide.tone} 27%, transparent)`, background: `color-mix(in srgb, ${nextActionGuide.tone} 7%, transparent)`, padding: "14px 18px", display: "flex", gap: "10px", alignItems: "flex-start" }}>
               <span style={{ fontSize: "16px", lineHeight: 1 }}>▶</span>
               <div style={{ flex: 1 }}>
                 <strong style={{ fontSize: "14px", color: nextActionGuide.tone, display: "block", marginBottom: "2px" }}>{nextActionGuide.label}</strong>
@@ -663,7 +671,7 @@ export default function ClientJobDetailPage() {
                                 {meta.label}
                               </span>
                               {bid.avgRating != null ? (
-                                <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", fontSize: "11px", color: "#f59e0b", fontWeight: 700 }}>
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", fontSize: "11px", color: "var(--warn)", fontWeight: 700 }}>
                                   &#9733; {bid.avgRating.toFixed(1)}
                                   <span style={{ color: "var(--muted)", fontWeight: 400 }}>({bid.ratingCount})</span>
                                 </span>
@@ -727,7 +735,7 @@ export default function ClientJobDetailPage() {
               </div>
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "14px" }}>
-              <button type="button" onClick={() => setActiveInsight("escrow")} style={summaryButtonStyle("var(--brand)")} onMouseOver={e => { e.currentTarget.style.borderColor = "var(--brand)"; e.currentTarget.style.boxShadow = "0 2px 8px rgba(59,130,246,.12)"; }} onMouseOut={e => { e.currentTarget.style.borderColor = "var(--border)"; e.currentTarget.style.boxShadow = ""; }}>
+              <button type="button" onClick={() => setActiveInsight("escrow")} className="row-hover-glow" style={summaryButtonStyle("var(--brand)", "rgba(59,130,246,.12)")}>
                 <div style={{ fontSize: "11px", color: "var(--muted)", marginBottom: "4px" }}>Presupuesto y escrow</div>
                 <div style={{ fontSize: "18px", fontWeight: 800, color: "var(--ink)" }}>
                   {formatMoney(asNumber(job?.budgetMin))} {asNumber(job?.budgetMax) ? `- ${formatMoney(asNumber(job?.budgetMax))}` : ""}
@@ -736,24 +744,24 @@ export default function ClientJobDetailPage() {
                   {escrowStatus || "PENDING"} · abrir contexto →
                 </div>
               </button>
-              <button type="button" onClick={() => setActiveInsight("milestones")} style={summaryButtonStyle("var(--accent)")} onMouseOver={e => { e.currentTarget.style.borderColor = "var(--accent)"; e.currentTarget.style.boxShadow = "0 2px 8px rgba(255,106,0,.1)"; }} onMouseOut={e => { e.currentTarget.style.borderColor = "var(--border)"; e.currentTarget.style.boxShadow = ""; }}>
+              <button type="button" onClick={() => setActiveInsight("milestones")} className="row-hover-glow" style={summaryButtonStyle("var(--accent)", "rgba(255,106,0,.1)")}>
                 <div style={{ fontSize: "11px", color: "var(--muted)", marginBottom: "4px" }}>Milestones</div>
                 <div style={{ fontSize: "18px", fontWeight: 800, color: "var(--ink)" }}>{milestoneSummary.approved}/{milestoneSummary.total}</div>
                 <div style={{ fontSize: "11px", color: "var(--accent)", marginTop: "4px" }}>
                   {asString(job?.urgency) ?? "normal"} · abrir contexto →
                 </div>
               </button>
-              <button type="button" onClick={() => setActiveInsight("evidence")} style={summaryButtonStyle("var(--ok)")} onMouseOver={e => { e.currentTarget.style.borderColor = "var(--ok)"; e.currentTarget.style.boxShadow = "0 2px 8px rgba(16,185,129,.1)"; }} onMouseOut={e => { e.currentTarget.style.borderColor = "var(--border)"; e.currentTarget.style.boxShadow = ""; }}>
+              <button type="button" onClick={() => setActiveInsight("evidence")} className="row-hover-glow" style={summaryButtonStyle("var(--ok)", "rgba(16,185,129,.1)")}>
                 <div style={{ fontSize: "11px", color: "var(--muted)", marginBottom: "4px" }}>Evidencias</div>
                 <div style={{ fontSize: "18px", fontWeight: 800, color: "var(--ink)" }}>{evidence.length}</div>
                 <div style={{ fontSize: "11px", color: "var(--ok)", marginTop: "4px" }}>
                   {(asString(job?.location) ?? asString(job?.city)) ? `${asString(job?.city) ?? asString(job?.location)} · ` : ""}abrir contexto →
                 </div>
               </button>
-              <button type="button" onClick={() => setActiveInsight("signals")} style={summaryButtonStyle("#8b5cf6")} onMouseOver={e => { e.currentTarget.style.borderColor = "#8b5cf6"; e.currentTarget.style.boxShadow = "0 2px 8px rgba(139,92,246,.1)"; }} onMouseOut={e => { e.currentTarget.style.borderColor = "var(--border)"; e.currentTarget.style.boxShadow = ""; }}>
+              <button type="button" onClick={() => setActiveInsight("signals")} className="row-hover-glow" style={summaryButtonStyle("var(--violet)", "rgba(139,92,246,.1)")}>
                 <div style={{ fontSize: "11px", color: "var(--muted)", marginBottom: "4px" }}>Operación y agentes</div>
                 <div style={{ fontSize: "18px", fontWeight: 800, color: "var(--ink)" }}>{approvedSignals.length}</div>
-                <div style={{ fontSize: "11px", color: "#8b5cf6", marginTop: "4px" }}>
+                <div style={{ fontSize: "11px", color: "var(--violet)", marginTop: "4px" }}>
                   {formatDate(asString(job?.deadline))} · abrir contexto →
                 </div>
               </button>
@@ -810,7 +818,8 @@ export default function ClientJobDetailPage() {
               </div>
               {escrowStatus !== "FUNDED" && escrowStatus !== "ACTIVE" ? (
                 <button
-                  onClick={() => void handleFundEscrow()}
+                  data-testid="client-job-open-fund-confirmation"
+                  onClick={() => setFundModalOpen(true)}
                   disabled={pendingAction !== null}
                   style={{
                     padding: "9px 14px",
@@ -943,6 +952,8 @@ export default function ClientJobDetailPage() {
                   const status = asString(milestone.status) ?? "DRAFT";
                   const meta = MILESTONE_STATUS_META[status] ?? MILESTONE_STATUS_META.DRAFT;
                   const milestoneId = asString(milestone.id) ?? `milestone-${index}`;
+                  const milestoneTitle = asString(milestone.title) ?? "Milestone";
+                  const milestoneAmount = asNumber(milestone.amount) ?? 0;
                   const canReview = status === "SUBMITTED" || status === "AWAITING_REVIEW";
                   const canRelease = status === "APPROVED";
                   const isBusy = pendingAction?.includes(milestoneId);
@@ -953,7 +964,7 @@ export default function ClientJobDetailPage() {
                           {index + 1}
                         </div>
                         <div>
-                          <div style={{ fontSize: "13px", fontWeight: 700, color: "var(--ink)" }}>{asString(milestone.title) ?? "Milestone"}</div>
+                          <div style={{ fontSize: "13px", fontWeight: 700, color: "var(--ink)" }}>{milestoneTitle}</div>
                           <div style={{ fontSize: "11px", color: "var(--muted)" }}>
                             Secuencia {asNumber(milestone.sequence) ?? index + 1} · {formatMoney(asNumber(milestone.amount))}
                           </div>
@@ -1006,7 +1017,13 @@ export default function ClientJobDetailPage() {
                       {canRelease ? (
                         <div style={{ marginTop: "12px" }}>
                           <button
-                            onClick={() => void handleRelease(milestoneId)}
+                            data-testid={`client-job-open-release-confirmation-${milestoneId}`}
+                            onClick={() => setReleaseCandidate({
+                              id: milestoneId,
+                              title: milestoneTitle,
+                              amount: milestoneAmount,
+                              currency: asString(escrow?.currency) ?? "USD",
+                            })}
                             disabled={isBusy}
                             style={{ padding: "8px 12px", borderRadius: "8px", border: "none", background: "var(--brand)", color: "#fff", fontSize: "12px", fontWeight: 700, cursor: "pointer" }}
                           >
@@ -1052,7 +1069,7 @@ export default function ClientJobDetailPage() {
                         <div style={{ fontSize: "12px", fontWeight: 600, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "210px" }}>
                           {key}
                         </div>
-                        <span style={{ fontSize: "10px", padding: "2px 6px", borderRadius: "4px", background: accessMode === "direct" ? "rgba(16,185,129,.12)" : "rgba(100,116,139,.12)", color: accessMode === "direct" ? "var(--ok)" : "#64748b", fontWeight: 700 }}>
+                        <span style={{ fontSize: "10px", padding: "2px 6px", borderRadius: "4px", background: accessMode === "direct" ? "rgba(16,185,129,.12)" : "rgba(100,116,139,.12)", color: accessMode === "direct" ? "var(--ok)" : "var(--faint)", fontWeight: 700 }}>
                           {accessMode === "direct" ? "Acceso directo" : "Desde proyecto"}
                         </span>
                       </div>
@@ -1363,7 +1380,7 @@ export default function ClientJobDetailPage() {
         onClose={() => setActiveInsight(null)}
         title="Operación y agentes"
         subtitle="Señales de copilotos, confianza y foco humano antes de tomar decisiones de costo, riesgo o cierre."
-        tone="#8b5cf6"
+        tone="var(--violet)"
       >
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "10px" }}>
           {[
@@ -1385,7 +1402,7 @@ export default function ClientJobDetailPage() {
               {approvedSignals.slice(0, 4).map((signal) => (
                 <div key={signal.id} style={{ padding: "10px 12px", borderRadius: "10px", border: "1px solid var(--border)", background: "var(--surface)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: "8px", marginBottom: "4px" }}>
-                    <span style={{ fontSize: "12px", fontWeight: 700, color: "#8b5cf6" }}>{signal.agentType}</span>
+                    <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--violet)" }}>{signal.agentType}</span>
                     <span style={{ fontSize: "11px", color: "var(--muted)" }}>{signal.confidence != null ? `${Math.round(signal.confidence * 100)}%` : "sin score"}</span>
                   </div>
                   <p style={{ fontSize: "12px", color: "var(--muted)", lineHeight: 1.5 }}>
@@ -1405,7 +1422,7 @@ export default function ClientJobDetailPage() {
           </p>
         </div>
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-          <button onClick={() => scrollToSection("signals-section")} style={{ padding: "9px 12px", borderRadius: "10px", border: "none", background: "#8b5cf6", color: "#fff", fontSize: "12px", fontWeight: 700, cursor: "pointer" }}>
+          <button onClick={() => scrollToSection("signals-section")} style={{ padding: "9px 12px", borderRadius: "10px", border: "none", background: "var(--violet)", color: "#fff", fontSize: "12px", fontWeight: 700, cursor: "pointer" }}>
             Ir al bloque señales
           </button>
           <Link href={CLIENT_ROUTES.projects} style={{ padding: "9px 12px", borderRadius: "10px", border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", fontSize: "12px", fontWeight: 700, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "6px" }}>
@@ -1424,20 +1441,6 @@ export default function ClientJobDetailPage() {
         />
       ) : null}
 
-      <ConfirmDialog
-        open={releaseConfirm !== null}
-        title="Confirmar liberación de pago"
-        description="Los fondos retenidos en escrow para este hito se liberarán al profesional. Esta acción no se puede deshacer."
-        details={releaseConfirm ? [
-          { label: "Hito", value: releaseConfirm.title },
-          { label: "Monto", value: formatMoney(releaseConfirm.amount) },
-        ] : []}
-        confirmLabel="Liberar pago"
-        loading={pendingAction !== null && pendingAction === `release:${releaseConfirm?.milestoneId ?? ""}`}
-        error={error}
-        onConfirm={() => void confirmRelease()}
-        onCancel={() => setReleaseConfirm(null)}
-      />
     </div>
   );
 }

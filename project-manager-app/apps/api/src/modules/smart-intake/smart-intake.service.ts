@@ -14,10 +14,8 @@ import { JobsService } from "../jobs/jobs.service.js";
 import {
   buildInitialIntake,
   buildLiveSummary,
-  buildNormalizedTitle,
-  detectCategoryConfidence,
   buildVoicePrompt,
-  detectLanguage,
+  applyAnalyzeUpdate,
   derivePaintingScope,
   getAccuracyDetail,
   generateEstimate,
@@ -28,6 +26,7 @@ import {
   updateAnswerSet,
 } from "./smart-intake.logic.js";
 import { CATEGORY_REGISTRY } from "./config/category-registry.js";
+import { reconcileIntakeEvidenceResults } from "./smart-intake-evidence-results.js";
 import { getScoringProfile } from "./config/scoring-profiles.js";
 import type {
   IntakeAnswer,
@@ -307,27 +306,7 @@ export class SmartIntakeService {
     if (input.intakeId) {
       const existing = await this.findById(input.intakeId);
       this.assertSessionAccess(existing, input.sessionToken);
-      intake = refreshDerivedState({
-        ...existing,
-        rawDescription: input.rawDescription,
-        providedTitle: input.title?.trim() || null,
-        normalizedTitle: buildNormalizedTitle({
-          providedTitle: input.title?.trim() || existing.providedTitle,
-          rawDescription: input.rawDescription,
-        }),
-        selectedCategoryId: input.category?.trim() || existing.selectedCategoryId,
-        selectedSubcategoryId: input.subcategory?.trim() || existing.selectedSubcategoryId,
-        modality: input.modality ?? existing.modality,
-        city: input.city?.trim() || existing.city,
-        urgency: input.urgency ?? existing.urgency,
-        detectedLanguage: detectLanguage(input.rawDescription),
-        categoryConfidence: detectCategoryConfidence({
-          selectedCategoryId: input.category?.trim() || existing.selectedCategoryId,
-          selectedSubcategoryId: input.subcategory?.trim() || existing.selectedSubcategoryId,
-          rawDescription: input.rawDescription,
-        }),
-        updatedAt: new Date().toISOString(),
-      });
+      intake = applyAnalyzeUpdate(existing, input);
     } else {
       intake = buildInitialIntake({
         id: `intk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -559,7 +538,7 @@ export class SmartIntakeService {
         jobId: intake.publishedJobId,
         status: "published",
         jobUrl: `/client/jobs/${intake.publishedJobId}`,
-        attachedEvidenceCount: intake.uploadedImages.length,
+        attachedEvidenceCount: intake.uploadedImages.filter((image) => image.evidenceStatus === "attached_to_job").length,
       };
     }
 
@@ -610,8 +589,8 @@ export class SmartIntakeService {
         }),
       ),
     );
-    const attachedEvidenceCount = evidenceResults.filter((r) => r.status === "fulfilled").length;
-    const failedEvidence = evidenceResults.filter((r) => r.status === "rejected").length;
+    const reconciledEvidence = reconcileIntakeEvidenceResults(intake.uploadedImages, evidenceResults);
+    const { attachedEvidenceCount, failedEvidence } = reconciledEvidence;
     if (failedEvidence > 0) {
       this.logger.warn(`[intake.publish] ${failedEvidence}/${intake.uploadedImages.length} evidence registrations failed for jobId=${job.id}`);
     }
@@ -629,7 +608,7 @@ export class SmartIntakeService {
       urgency: (urgency as ProjectIntakeRecord["urgency"] | undefined) ?? null,
       generatedEstimate: estimate,
       generatedMilestones: intake.generatedMilestones.length > 0 ? intake.generatedMilestones : generateMilestones(intake),
-      uploadedImages: intake.uploadedImages.map((image) => ({ ...image, evidenceStatus: "attached_to_job" })),
+      uploadedImages: reconciledEvidence.images,
       publishedJobId: job.id,
       publishedAt: new Date().toISOString(),
       status: "published",

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
 import {
   chatWithPrometeo,
@@ -17,6 +17,9 @@ import {
 import { useAgentPanelState, type PanelAgentId } from "./agent-panel-state";
 import { DraftPreviewCard } from "./draft-preview-card";
 import { trackProductEvent } from "@/lib/product-intelligence";
+import { buildChatHistory } from "@/lib/prometeo-widget-chat";
+import { safeChatRoute, toChatActionViews, type ChatActionView } from "@/lib/prometeo-chat-actions";
+import { EVIDENCE_OPINION_LABEL, requestEvidenceAnalysis, type EvidenceAnalysisState } from "@/lib/prometeo-chat-evidence";
 import {
   PROMETEO_ATTACHMENT_ACCEPT,
   classifyPrometeoAttachment,
@@ -29,6 +32,7 @@ import {
   shouldRenderPrometeoToolError,
 } from "./prometeo-response";
 import type { ToolResultPart } from "@semse/schemas";
+import { useModalOpen } from "../../lib/use-modal-open";
 
 // ── Tipos ─────────────────────────────────────────────────────
 
@@ -85,11 +89,11 @@ interface PanelAgent {
 
 const PANEL_AGENT_FALLBACKS: Record<AgentId, Omit<PanelAgent, "id">> = {
   assistant: { name: "Prometeo", emoji: "◈", color: "var(--brand)", desc: "Orquestador principal del ecosistema SEMSE" },
-  marta: { name: "Marta", emoji: "⚖", color: "#8b5cf6", desc: "Legal, cumplimiento y contratos" },
+  marta: { name: "Marta", emoji: "⚖", color: "var(--violet)", desc: "Legal, cumplimiento y contratos" },
   felix: { name: "Felix", emoji: "🔍", color: "var(--ok)", desc: "Evidencia, documentos y verificación" },
   pulse: { name: "Pulse", emoji: "📊", color: "#f97316", desc: "Métricas, salud operativa y actividad" },
   justus: { name: "Justus", emoji: "⚡", color: "var(--error)", desc: "Pagos, escrow y disputas" },
-  planner: { name: "Planner", emoji: "🗓", color: "#06b6d4", desc: "Agenda, hitos y próximos pasos" },
+  planner: { name: "Planner", emoji: "🗓", color: "var(--info)", desc: "Agenda, hitos y próximos pasos" },
 };
 
 function isPanelAgentId(value: string | null | undefined): value is AgentId {
@@ -341,8 +345,62 @@ type LastReplyMeta = {
   timestamp?: string;
 };
 
+/** Botones de las acciones de chat de Prometeo: nada se ejecuta solo; crear un trabajo sigue requiriendo confirmar el borrador. */
+function ChatActionButtons({
+  actions,
+  used,
+  disabled,
+  color,
+  onAction,
+}: {
+  actions: ChatActionView[];
+  used: (actionId: string) => boolean;
+  disabled: boolean;
+  color: string;
+  onAction: (action: ChatActionView) => void;
+}) {
+  if (actions.length === 0) return null;
+  return (
+    <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", gap: 8 }}>
+      {actions.map((action) => (
+        <button
+          key={action.id}
+          type="button"
+          onClick={() => onAction(action)}
+          disabled={disabled || used(action.id)}
+          style={{
+            padding: "8px 14px", borderRadius: 99, fontSize: 12, fontWeight: 700, cursor: "pointer",
+            border: `1px solid ${color}66`, background: `${color}22`, color: "#e2e8f0",
+            opacity: disabled || used(action.id) ? 0.45 : 1,
+          }}
+        >
+          {action.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Resultado del análisis de una evidencia lanzado con el botón: cargando / hecho / degradado / error, siempre con la etiqueta fija. */
+function EvidenceAnalysisResult({ result }: { result: EvidenceAnalysisState }) {
+  return (
+    <div style={{ marginTop: 8, padding: "8px 12px", borderRadius: 10, fontSize: 12, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.04)", color: "#e2e8f0" }} role={result.state === "error" || result.state === "limit" ? "alert" : "status"}>
+      {result.state === "loading" && <div>Analizando la evidencia…</div>}
+      {(result.state === "error" || result.state === "limit") && <div>{result.message}</div>}
+      {(result.state === "done" || result.state === "degraded") && (
+        <>
+          {result.state === "degraded" && <div style={{ color: "#fbbf24" }}>{result.message}</div>}
+          <div>Calidad: {result.summary.qualityScore ?? "s/d"} · Riesgo: {result.summary.riskLevel ?? "s/d"}</div>
+          {result.summary.riskReasons.map((reason) => <div key={reason}>• {reason}</div>)}
+        </>
+      )}
+      <div style={{ marginTop: 4, fontWeight: 700 }}>{EVIDENCE_OPINION_LABEL}</div>
+    </div>
+  );
+}
+
 function StructuredResponseCards({ message, color }: { message: ChatMessage; color: string }) {
-  const actions = message.proposedActions ?? [];
+  const actions = (message.proposedActions ?? []).filter((action) => action.namespace !== "chat");
   const mission = message.mission;
   const blocks = message.blocks ?? [];
   const results = message.executionResults ?? [];
@@ -381,7 +439,7 @@ function StructuredResponseCards({ message, color }: { message: ChatMessage; col
           <div style={{ marginTop: 8, display: "grid", gap: 4 }}>
             {mission.steps.slice(0, 5).map((step) => (
               <div key={step.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11, color: "rgba(255,255,255,0.58)" }}>
-                <span style={{ width: 7, height: 7, borderRadius: 99, background: step.status === "completed" ? "var(--ok)" : step.status === "pending" ? "#f59e0b" : "rgba(255,255,255,0.25)" }} />
+                <span style={{ width: 7, height: 7, borderRadius: 99, background: step.status === "completed" ? "var(--ok)" : step.status === "pending" ? "var(--warn)" : "rgba(255,255,255,0.25)" }} />
                 <span>{step.label}</span>
               </div>
             ))}
@@ -567,7 +625,7 @@ function useAgentChat(
   }, []);
 
   const sendMessage = useCallback(
-    async (content: string, attachments: PrometeoAttachment[] = []): Promise<boolean> => {
+    async (content: string, attachments: PrometeoAttachment[] = [], opts: { forcePublishJob?: boolean; silentUser?: boolean } = {}): Promise<boolean> => {
       const userMsg: ChatMessage = {
         id: `u-${Date.now()}`,
         role: "user",
@@ -576,12 +634,14 @@ function useAgentChat(
         ts: Date.now(),
         attachments,
       };
-      setMessages(prev => [...prev, userMsg]);
+      // `silentUser`: el clic en una acción de chat reutiliza el mensaje que el usuario ya escribió; no se muestra otra vez.
+      if (!opts.silentUser) setMessages(prev => [...prev, userMsg]);
       trackProductEvent("prometeo.message_sent", { surface: "agent-chat-panel" });
       setThinking(true);
 
       const isAssistant = activeAgent === "assistant";
-      const inPublishJobMode = attachments.length === 0 && isAssistant && (publishJobDraft !== null || isPublishJobIntent(content));
+      // `forcePublishJob`: el usuario pulsó "Crear el trabajo" (acción de chat). El borrador sigue exigiendo su confirmación.
+      const inPublishJobMode = attachments.length === 0 && (opts.forcePublishJob === true || (isAssistant && (publishJobDraft !== null || isPublishJobIntent(content))));
 
       try {
         if (inPublishJobMode) {
@@ -608,6 +668,7 @@ function useAgentChat(
         } else {
           const data = await chatWithPrometeo({
             message: content || undefined,
+            history: buildChatHistory(messages), // `messages` aún no incluye el mensaje actual
             agentId: activeAgent,
             threadId: activeConversationId ?? undefined,
             projectId: selectedProjectId ?? undefined,
@@ -665,7 +726,7 @@ function useAgentChat(
         setThinking(false);
       }
     },
-    [activeAgent, activeConversationId, selectedProjectId, pathname, publishJobDraft, publishJobSessionId, setActiveConversationId]
+    [activeAgent, activeConversationId, selectedProjectId, pathname, publishJobDraft, publishJobSessionId, setActiveConversationId, messages]
   );
 
   const clearHistory = useCallback(() => {
@@ -682,6 +743,7 @@ function useAgentChat(
 // ── Componente principal ──────────────────────────────────────
 
 export function AgentChatPanel() {
+  const modalOpen = useModalOpen();
   const [input, setInput] = useState("");
   const [attachmentDrafts, setAttachmentDrafts] = useState<AttachmentDraft[]>([]);
   const [composerError, setComposerError] = useState<string | null>(null);
@@ -690,6 +752,9 @@ export function AgentChatPanel() {
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const attachmentDraftsRef = useRef<AttachmentDraft[]>([]);
   const pathname = usePathname();
+  const router = useRouter();
+  const [usedChatActions, setUsedChatActions] = useState<ReadonlySet<string>>(new Set());
+  const [evidenceResults, setEvidenceResults] = useState<Readonly<Record<string, EvidenceAnalysisState>>>({});
   const {
     selectedAgentId,
     activeConversationId,
@@ -716,6 +781,32 @@ export function AgentChatPanel() {
     pathname,
     setActiveConversationId,
   );
+  function handleChatAction(action: ChatActionView, messageIndex: number) {
+    const key = `${messages[messageIndex]?.id}:${action.id}`;
+    if (usedChatActions.has(key)) return;
+    if (action.kind === "analyze_evidence") {
+      // analyze_evidence: SOLO con el clic y de un solo uso; el API aplica permiso, pertenencia, tope diario y auditoría.
+      if (!action.evidenceId) return;
+      setUsedChatActions((prev) => new Set(prev).add(key));
+      setEvidenceResults((prev) => ({ ...prev, [key]: { state: "loading" } }));
+      void requestEvidenceAnalysis(action.evidenceId).then((outcome) => setEvidenceResults((prev) => ({ ...prev, [key]: outcome })));
+      return;
+    }
+    if (action.kind === "navigate") {
+      const route = safeChatRoute(action.route);
+      if (!route) return;
+      setUsedChatActions((prev) => new Set(prev).add(key));
+      router.push(route);
+      return;
+    }
+    // create_job_draft: reutiliza el borrador del asistente con el mensaje que el usuario ya escribió. No se publica
+    // nada: el borrador sigue pasando por su confirmación explícita.
+    const original = messages.slice(0, messageIndex).reverse().find((m) => m.role === "user")?.content;
+    if (!original) return;
+    setUsedChatActions((prev) => new Set(prev).add(key));
+    void sendMessage(original, [], { forcePublishJob: true, silentUser: true });
+  }
+
   useEffect(() => {
     if (selectedAgentId !== activeAgent) {
       setSelectedAgentId(activeAgent);
@@ -1012,6 +1103,17 @@ export function AgentChatPanel() {
                 {message.role === "assistant" && (
                   <div style={{ marginLeft: 42 }}>
                     <StructuredResponseCards message={message} color={agent.color} />
+                    <ChatActionButtons
+                      actions={toChatActionViews(message.proposedActions)}
+                      used={(actionId) => usedChatActions.has(`${message.id}:${actionId}`)}
+                      disabled={thinking}
+                      color={agent.color}
+                      onAction={(action) => handleChatAction(action, index)}
+                    />
+                    {toChatActionViews(message.proposedActions).map((action) => {
+                      const result = evidenceResults[`${message.id}:${action.id}`];
+                      return result ? <EvidenceAnalysisResult key={`${action.id}-result`} result={result} /> : null;
+                    })}
                   </div>
                 )}
               </div>
@@ -1210,7 +1312,7 @@ export function AgentChatPanel() {
 
 
       {/* FAB — only shown when panel is closed */}
-      {!isOpen && (
+      {!isOpen && !modalOpen && (
         <button
           onClick={() => openPanel(activeAgent)}
           style={{

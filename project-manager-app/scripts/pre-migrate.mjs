@@ -8,13 +8,10 @@
  * 2. Repara migraciones fantasma: registradas como aplicadas por el bug
  *    anterior a #447, pero sin ejecutar su SQL. Las reabre para que el paso 4
  *    las aplique de verdad.
- * 3. Deduplica filas que violarian constraints unicos.
- * 4. Aplica las migraciones pendientes con prisma migrate deploy.
+ * 3. Aplica las migraciones pendientes con prisma migrate deploy.
  *
- * El paso 3 es la unica via por la que el SQL de una migracion se ejecuta en
- * produccion. Antes no existia, y el paso 1 marcaba como aplicada cualquier
- * migracion nueva, asi que ningun backfill ni limpieza de datos llegaba a
- * correr — ni en el arranque ni despues a mano.
+ * C57: este script NUNCA borra filas de negocio. La deduplicacion es una
+ * operacion de mantenimiento explicita (scripts/maintenance/dedup.mjs).
  *
  * Uses require.resolve("prisma/build/index.js") for the Prisma CLI so it works
  * regardless of symlink state or package manager (npm/pnpm).
@@ -253,67 +250,60 @@ async function repairPhantomMigrations() {
 }
 
 // ---------------------------------------------------------------------------
-// Dedup rows that would block unique-constraint migrations
+// Reparar migraciones realmente fallidas (P3009/P3018)
 // ---------------------------------------------------------------------------
+//
+// Distinto del caso fantasma de arriba: aqui la migracion nunca termino
+// (finished_at IS NULL) porque su SQL literalmente fallo a mitad de camino
+// (p.ej. error de sintaxis). Mientras esa fila exista, `migrate deploy`
+// rechaza CUALQUIER migracion nueva con P3009 -ni siquiera revisa las demas
+// pendientes- asi que un solo nombre stuck bloquea todos los deploys futuros
+// hasta resolverse a mano en produccion.
+//
+// 20260916_fix_contributor_terms_v1_0 (PR #629) fallo en produccion por un
+// bug de SQL crudo (apostrofe sin escapar). Su carpeta fue eliminada del
+// repo (no solo corregida): con el nombre de 8 digitos "20260916_..." sin
+// hora/minuto/segundo presente en el directorio de migraciones, el motor de
+// Prisma dejaba de descubrir *otras* migraciones validas que ordenan antes
+// alfabeticamente (20260916021251_knowledge_contributor_program y
+// 20260916021252_fix_contributor_terms_v1_0) al aplicar desde cero -se
+// reproduce de forma consistente contra una base nueva/CI, aunque nunca se
+// manifesto en produccion porque esas dos ya estaban aplicadas antes de que
+// la carpeta rota existiera-. Eliminar la carpeta resuelve ese bug de
+// descubrimiento; el dato real ya quedo insertado por
+// 20260916021252_fix_contributor_terms_v1_0. Pero borrar el archivo no
+// limpia la fila fallida que produccion ya grabo en `_prisma_migrations`
+// -Prisma nunca reintenta una migracion que ya registro como fallida, exista
+// o no su carpeta-, asi que sigue bloqueando todo con P3009. Mismo patron
+// que repairPhantomMigrations: lista explicita y revisada a mano, borra el
+// registro stuck para que `migrate deploy` deje de verlo como pendiente
+// (ya no hay carpeta que aplicar) y continue con normalidad.
+//
+// 20261005160000_h05_tool_call_audit_lifecycle (H05, #796) fallo en produccion con P3018
+// (`relation "prometeo_tool_invocation_audit" does not exist`): la migracion original que crea esa tabla
+// (20260722000000_prometeo_tool_governance) figura como aplicada pero la tabla nunca se creo (migracion fantasma).
+// A diferencia del caso anterior, SU CARPETA SIGUE EN EL REPO y ahora es idempotente y autosuficiente (crea con
+// IF NOT EXISTS lo que falte y anade las columnas con ADD COLUMN IF NOT EXISTS): al borrar la fila fallida,
+// `migrate deploy` la vuelve a aplicar con el SQL corregido. El intento fallido no dejo nada a medias porque
+// Postgres ejecuta el script en una transaccion.
+const FAILED_MIGRATION_REPAIRS = ["20260916_fix_contributor_terms_v1_0", "20261005160000_h05_tool_call_audit_lifecycle"];
 
-async function runDedup() {
-  let total = 0;
+async function repairFailedMigrations() {
+  const stuckRows = await prisma.$queryRaw`
+    SELECT migration_name FROM "_prisma_migrations" WHERE finished_at IS NULL
+  `;
 
-  const steps = [
-    {
-      name: "BuildOpsProject (same jobId)",
-      sql: `DELETE FROM "BuildOpsProject" b1 USING "BuildOpsProject" b2
-            WHERE b1."jobId" = b2."jobId" AND b1.id > b2.id`,
-    },
-    {
-      name: "BuildOpsTask (same projectId+templateKey)",
-      sql: `DELETE FROM "BuildOpsTask" t1 USING "BuildOpsTask" t2
-            WHERE t1."projectId" = t2."projectId"
-              AND t1."templateKey" = t2."templateKey"
-              AND t1.id > t2.id`,
-    },
-    {
-      name: "Milestone (same projectId+sequence, not deleted)",
-      sql: `DELETE FROM "Milestone" m1 USING "Milestone" m2
-            WHERE m1."projectId" = m2."projectId"
-              AND m1."sequence" = m2."sequence"
-              AND m1."deletedAt" IS NULL AND m2."deletedAt" IS NULL
-              AND m1.id > m2.id`,
-    },
-    {
-      name: "Project (same promotedFromBuildOpsProjectId)",
-      sql: `DELETE FROM "Project" p1 USING "Project" p2
-            WHERE p1."promotedFromBuildOpsProjectId" = p2."promotedFromBuildOpsProjectId"
-              AND p1."promotedFromBuildOpsProjectId" IS NOT NULL
-              AND p1.id > p2.id`,
-    },
-    {
-      name: "JobTask (same jobId+promotedFromBuildOpsTaskId)",
-      sql: `DELETE FROM "JobTask" jt1 USING "JobTask" jt2
-            WHERE jt1."jobId" = jt2."jobId"
-              AND jt1."promotedFromBuildOpsTaskId" = jt2."promotedFromBuildOpsTaskId"
-              AND jt1.id > jt2.id`,
-    },
-  ];
+  for (const row of stuckRows) {
+    if (!FAILED_MIGRATION_REPAIRS.includes(row.migration_name)) continue; // no es un caso conocido, no tocar
 
-  for (const step of steps) {
-    try {
-      const deleted = await prisma.$executeRawUnsafe(step.sql);
-      if (deleted > 0) {
-        console.log(`  [pre-migrate] dedup ${step.name}: ${deleted} rows removed`);
-        total += deleted;
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/does not exist|relation .* does not exist/i.test(msg)) {
-        // Table not yet created — normal on first deploy
-      } else {
-        console.warn(`  [pre-migrate] warn dedup ${step.name}: ${msg}`);
-      }
-    }
+    console.warn(
+      `  [pre-migrate] ⚠ migracion fallida detectada: ${row.migration_name} sin finished_at — reabriendo para reintento`,
+    );
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM "_prisma_migrations" WHERE migration_name = $1`,
+      row.migration_name,
+    );
   }
-
-  console.log(`[pre-migrate] dedup complete — ${total} rows removed`);
 }
 
 // ---------------------------------------------------------------------------
@@ -344,17 +334,19 @@ try {
 }
 
 try {
-  await runDedup();
+  await repairFailedMigrations();
 } catch (err) {
-  console.warn("[pre-migrate] warn: dedup error:", err?.message ?? err);
+  console.warn("[pre-migrate] warn: repair de migraciones fallidas fallo:", err?.message ?? err);
 }
 
 // ---------------------------------------------------------------------------
 // Aplicar migraciones pendientes
 // ---------------------------------------------------------------------------
 //
-// Va DESPUES del dedup, que existe precisamente para limpiar filas que
-// impedirian crear un constraint unico.
+// C57: el arranque ya NO borra datos de negocio. Si una migracion fallara por
+// filas duplicadas, `migrate deploy` falla y el contenedor no arranca; la
+// limpieza es una operacion explicita: scripts/maintenance/dedup.mjs
+// (dry-run por defecto, `pnpm db:dedup`).
 //
 // Si esto falla, se sale con codigo 1 y el contenedor no arranca: es
 // deliberado. Arrancar la API con un cliente Prisma que conoce columnas que la
@@ -369,6 +361,15 @@ try {
   console.error("[pre-migrate] FATAL: migrate deploy fallo:", err?.message ?? err);
   prisma.$disconnect().catch(() => {});
   process.exit(1);
+}
+
+// Identidad de servicio del worker (runbook WORKER_SERVICE_IDENTITY_MEMBERSHIP): apagado salvo que
+// SEMSE_WORKER_SERVICE_MEMBERSHIP_MODE sea dry-run o apply. Nunca bloquea el arranque.
+try {
+  const { ensureWorkerServiceMembershipFromEnv } = await import("./ops/ensure-worker-service-membership.mjs");
+  await ensureWorkerServiceMembershipFromEnv(prisma);
+} catch (err) {
+  console.warn("[pre-migrate] warn: membresía de servicio del worker no evaluada:", err?.message ?? err);
 }
 
 // Force exit — prisma.$disconnect() can hang keeping the process alive,

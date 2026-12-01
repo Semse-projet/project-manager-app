@@ -41,6 +41,9 @@ function createService() {
     async findById(input: { jobId: string }) {
       return { ...baseJob, id: input.jobId };
     },
+    async findVisibleById(input: { jobId: string }) {
+      return { ...baseJob, id: input.jobId };
+    },
     async create(input: Record<string, unknown>) {
       calls.created.push(input);
       return {
@@ -160,11 +163,13 @@ test("jobs service list/detail enriches preferred professional from workspace me
     tenantId: "tenant_default",
     orgId: "org_client_001",
     userId: "usr_client_001",
+    roles: ["CLIENT"],
   });
   const detail = await service.detail({
     tenantId: "tenant_default",
     orgId: "org_client_001",
     userId: "usr_client_001",
+    roles: ["CLIENT"],
     jobId: "job_pref_1",
   });
 
@@ -218,9 +223,10 @@ test("jobs service transition preserves preferred professional in returned job",
 
   const updated = await service.transitionJob({
     tenantId: "tenant_default",
-    orgId: "org_client_001",
-    userId: "usr_client_001",
-    roles: ["CLIENT"],
+    // Reserving goes through the reservation flow; only ops may force it here.
+    orgId: "org_admin_001",
+    userId: "usr_admin_001",
+    roles: ["OPS_ADMIN"],
     jobId: "job_pref_1",
     targetStatus: "reserved",
     requestId: "req_jobs_transition",

@@ -86,6 +86,62 @@ export const JOB_CATEGORIES: JobCategory[] = [
     ],
   },
   {
+    id: "techos", name: "Techos", subcategories: [
+      { id: "reparacion_techo", name: "Reparación de goteras", basePrice: 250 },
+      { id: "reemplazo_techo", name: "Reemplazo de techo", basePrice: 6000 },
+      { id: "canaletas", name: "Canaletas y desagües", basePrice: 200 },
+    ],
+  },
+  {
+    id: "climatizacion", name: "Climatización (A/C)", subcategories: [
+      { id: "mantenimiento_ac", name: "Mantenimiento y reparación", basePrice: 120 },
+      { id: "instalacion_ac", name: "Instalación de mini split", basePrice: 1800 },
+      { id: "ductos", name: "Ductos y sistema central", basePrice: 4000 },
+    ],
+  },
+  {
+    id: "cercas", name: "Cercas y Decks", subcategories: [
+      { id: "cerca_nueva", name: "Cerca nueva", basePrice: 1500 },
+      { id: "deck_nuevo", name: "Deck nuevo", basePrice: 3500 },
+      { id: "reparacion_cerca_deck", name: "Reparación o refinado", basePrice: 300 },
+    ],
+  },
+  {
+    id: "handyman", name: "Arreglos generales (Handyman)", subcategories: [
+      { id: "armado_montaje", name: "Armado y montaje", basePrice: 90 },
+      { id: "reparaciones_menores", name: "Reparaciones menores", basePrice: 120 },
+      { id: "lista_arreglos", name: "Lista de arreglos varios", basePrice: 250 },
+    ],
+  },
+  {
+    id: "albanileria", name: "Albañilería y Concreto", subcategories: [
+      { id: "losa_entrada", name: "Losa, patio o entrada de autos", basePrice: 3000 },
+      { id: "muro_ladrillo", name: "Muro de ladrillo o bloque", basePrice: 1500 },
+      { id: "reparacion_concreto", name: "Reparación de concreto", basePrice: 400 },
+    ],
+  },
+  {
+    id: "demolicion", name: "Demolición", subcategories: [
+      { id: "acabados_interiores", name: "Retiro de acabados interiores", basePrice: 500 },
+      { id: "pared_no_estructural", name: "Pared no estructural", basePrice: 800 },
+      { id: "estructura_exterior", name: "Deck, cobertizo o concreto", basePrice: 1500 },
+    ],
+  },
+  {
+    id: "mudanzas", name: "Mudanzas", subcategories: [
+      { id: "mudanza_completa", name: "Mudanza de casa o apartamento", basePrice: 600 },
+      { id: "pocos_articulos", name: "Pocos muebles o artículos", basePrice: 200 },
+      { id: "carga_descarga", name: "Carga y descarga de camión", basePrice: 250 },
+    ],
+  },
+  {
+    id: "lavado_presion", name: "Lavado a Presión", subcategories: [
+      { id: "concreto_entrada", name: "Entrada de autos, acera o patio", basePrice: 150 },
+      { id: "paredes_exteriores", name: "Paredes exteriores", basePrice: 300 },
+      { id: "deck_cerca", name: "Deck o cerca de madera", basePrice: 200 },
+    ],
+  },
+  {
     id: "drywall", name: "Drywall / Tablaroca", subcategories: [
       { id: "reparacion", name: "Reparación de agujeros y grietas", basePrice: 150 },
       { id: "instalacion", name: "Instalación nueva", basePrice: 400 },
@@ -123,11 +179,23 @@ export const SMART_INTAKE_CATEGORY_IDS = new Set([
   "cocina",
   "limpieza",
   "carpinteria",
+  "plomeria",
+  "electricidad",
+  "pisos",
+  "jardineria",
+  "techos",
+  "climatizacion",
+  "cercas",
+  "handyman",
+  "albanileria",
+  "demolicion",
+  "mudanzas",
+  "lavado_presion",
 ]);
 
 export const JOB_URGENCY_OPTIONS: JobUrgencyOption[] = [
   { value: "low", label: "Baja", description: "Sin prisa, flexible", color: "var(--ok)" },
-  { value: "medium", label: "Media", description: "En las próximas semanas", color: "#f59e0b" },
+  { value: "medium", label: "Media", description: "En las próximas semanas", color: "var(--warn)" },
   { value: "high", label: "Alta", description: "Esta semana", color: "#f97316" },
   { value: "urgent", label: "Urgente", description: "Lo antes posible", color: "var(--error)" },
 ];
@@ -207,79 +275,4 @@ export function buildJobIntakeHref(prefill: Partial<JobIntakePrefill>): string {
 
   const query = qs.toString();
   return query ? `/client/jobs/new?${query}` : "/client/jobs/new";
-}
-
-// ──────────────────────────────────────────────
-// CLIENT JOB WIZARD DRAFT (localStorage)
-// ──────────────────────────────────────────────
-
-const JOB_WIZARD_DRAFT_KEY = "semse-job-wizard-draft";
-
-export type JobWizardDraft = {
-  step: number;
-  categoryId: string;
-  subcategoryId: string;
-  title: string;
-  description: string;
-  locationType: JobLocationType;
-  city: string;
-  latitude: number | null;
-  longitude: number | null;
-  budgetType: JobBudgetType;
-  budgetMin: number;
-  budgetMax: number;
-  urgency: string;
-  deadline: string;
-  savedAt: string;
-};
-
-export function saveJobWizardDraft(draft: JobWizardDraft): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(JOB_WIZARD_DRAFT_KEY, JSON.stringify(draft));
-  } catch {
-    // ignore storage errors
-  }
-}
-
-export function loadJobWizardDraft(): JobWizardDraft | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(JOB_WIZARD_DRAFT_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<JobWizardDraft>;
-    if (!parsed || typeof parsed !== "object") return null;
-    return {
-      step: typeof parsed.step === "number" && parsed.step >= 1 && parsed.step <= 4 ? parsed.step : 1,
-      categoryId: String(parsed.categoryId ?? ""),
-      subcategoryId: String(parsed.subcategoryId ?? ""),
-      title: String(parsed.title ?? ""),
-      description: String(parsed.description ?? ""),
-      locationType: ["remote", "on_site", "hybrid"].includes(parsed.locationType as string)
-        ? (parsed.locationType as JobLocationType)
-        : "on_site",
-      city: String(parsed.city ?? ""),
-      latitude: typeof parsed.latitude === "number" && Number.isFinite(parsed.latitude) ? parsed.latitude : null,
-      longitude: typeof parsed.longitude === "number" && Number.isFinite(parsed.longitude) ? parsed.longitude : null,
-      budgetType: ["fixed", "range", "hourly"].includes(parsed.budgetType as string)
-        ? (parsed.budgetType as JobBudgetType)
-        : "range",
-      budgetMin: Number.isFinite(Number(parsed.budgetMin)) ? Number(parsed.budgetMin) : 500,
-      budgetMax: Number.isFinite(Number(parsed.budgetMax)) ? Number(parsed.budgetMax) : 2000,
-      urgency: String(parsed.urgency ?? "medium"),
-      deadline: String(parsed.deadline ?? ""),
-      savedAt: String(parsed.savedAt ?? ""),
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function clearJobWizardDraft(): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(JOB_WIZARD_DRAFT_KEY);
-  } catch {
-    // ignore storage errors
-  }
 }

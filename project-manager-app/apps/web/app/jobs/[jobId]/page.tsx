@@ -27,10 +27,12 @@ import { Input, Textarea } from "../../../components/ui/input";
 import { EmptyState } from "../../../components/ui/empty-state";
 import { FeedbackBanner } from "../../../components/ui/error-state";
 import { PageSpinner } from "../../../components/ui/spinner";
-import { ConfirmDialog } from "../../../components/ui/confirm-dialog";
+import { DisputeResolutionModal } from "../../components/disputes/DisputeResolutionModal";
+import { EscrowReleaseModal } from "../../components/payments/EscrowReleaseModal";
 
 type JobDetailPageProps = { params: Promise<{ jobId: string }> };
 type MilestoneAction = "submit" | "approve" | "reject" | "request-changes";
+type ReleaseCandidate = { id: string; title: string; amount: number };
 
 function formatStatus(status: string) {
   return status.replace(/_/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
@@ -61,13 +63,14 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
   const [actingMilestoneId, setActingMilestoneId]     = useState<string | null>(null);
   const [releasingMilestoneId, setReleasingMilestoneId] = useState<string | null>(null);
   const [resolvingDisputeId, setResolvingDisputeId]   = useState<string | null>(null);
-  const [disputeConfirmId, setDisputeConfirmId]       = useState<string | null>(null);
   const [msTitle, setMsTitle]   = useState("Milestone 1");
   const [msAmount, setMsAmount] = useState("500");
   const [msSeq, setMsSeq]       = useState("1");
   const [disputeReason, setDisputeReason] = useState("Need ops review for this job.");
   const [uploadingEvidence, setUploadingEvidence] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<string | null>(null);
+  const [releaseCandidate, setReleaseCandidate] = useState<ReleaseCandidate | null>(null);
+  const [resolutionCandidate, setResolutionCandidate] = useState<{ id: string; label: string } | null>(null);
 
   async function refresh(id: string) {
     const [jobResult, milestonesResult, disputesResult, evidenceResult, escrowResult] = await Promise.allSettled([
@@ -244,7 +247,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
     }
   }
 
-  async function handleReleaseMilestone(milestoneId: string) {
+  async function confirmReleaseMilestone(milestoneId: string) {
     setReleasingMilestoneId(milestoneId);
     setError(null);
     setFeedback(null);
@@ -253,7 +256,9 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
       await refresh(jobId);
       setFeedback("Release ejecutado correctamente.");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "No se pudo liberar el pago.");
+      const releaseError = e instanceof Error ? e : new Error("No se pudo liberar el pago.");
+      setError(releaseError.message);
+      throw releaseError;
     } finally {
       setReleasingMilestoneId(null);
     }
@@ -275,41 +280,30 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
     }
   }
 
-  // 1.3 — this used to fire immediately with a hardcoded "pro_favor"
-  // outcome and no confirmation. The backend's own dispute policy
-  // (disputes.policy.ts assertDisputeResolvable) only allows a CLIENT actor
-  // to settle a dispute in the professional's favor — refunds, splits, and
-  // legal escalation require OPS_ADMIN — so a client-facing outcome picker
-  // would offer choices the API rejects. The correct, backend-supported fix
-  // is a confirmation step that makes the one available outcome (and its
-  // consequence — releasing held funds) explicit before it fires, not a
-  // picker for outcomes this actor cannot actually choose.
-  function handleResolveDispute(disputeId: string) {
+  async function confirmResolveDispute(
+    disputeId: string,
+    resolution: string,
+    resolutionType: "pro_favor"
+  ) {
     if (resolvingDisputeId) return;
-    setDisputeConfirmId(disputeId);
-  }
-
-  async function confirmResolveDispute() {
-    if (!disputeConfirmId || resolvingDisputeId) return;
-    const disputeId = disputeConfirmId;
     setResolvingDisputeId(disputeId);
     setError(null);
     setFeedback(null);
     try {
       await resolveDispute(disputeId, {
-        resolution: "Resolved by client in favor of the professional",
-        resolutionType: "pro_favor",
+        resolution,
+        resolutionType,
       });
-      setDisputeConfirmId(null);
       await refresh(jobId);
       setFeedback("Dispute resuelta. El job volvió a estado operativo.");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "No se pudo resolver la disputa.");
+      const resolutionError = e instanceof Error ? e : new Error("No se pudo resolver la disputa.");
+      setError(resolutionError.message);
+      throw resolutionError;
     } finally {
       setResolvingDisputeId(null);
     }
   }
-
   const escrowTotal = readNumber(escrow?.totalAmount ?? escrow?.amount ?? escrow?.fundedAmount) ?? 0;
   const escrowCurrency = typeof escrow?.currency === "string" ? escrow.currency : "USD";
 
@@ -318,7 +312,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
       {/* Breadcrumb */}
       <nav aria-label="Breadcrumb" className="mb-6 flex items-center gap-2 text-xs text-muted">
         <Link href="/" className="hover:text-brand transition-colors">Jobs</Link>
-        <span aria-hidden className="text-white/20">/</span>
+        <span aria-hidden className="text-faint">/</span>
         <span className="text-ink font-medium truncate max-w-[200px]">
           {job ? job.title : "Detalle"}
         </span>
@@ -341,11 +335,31 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
         ) : null}
       </HtmlInCanvasPanel>
 
+      {releaseCandidate ? (
+        <EscrowReleaseModal
+          milestoneTitle={releaseCandidate.title}
+          amount={releaseCandidate.amount}
+          currency={escrowCurrency}
+          onClose={() => setReleaseCandidate(null)}
+          onConfirm={() => confirmReleaseMilestone(releaseCandidate.id)}
+        />
+      ) : null}
+
+      {resolutionCandidate ? (
+        <DisputeResolutionModal
+          disputeLabel={resolutionCandidate.label}
+          onClose={() => setResolutionCandidate(null)}
+          onConfirm={(resolution, resolutionType) =>
+            confirmResolveDispute(resolutionCandidate.id, resolution, resolutionType)
+          }
+        />
+      ) : null}
+
       {/* Runtime banner */}
       {!runtimeEnabled ? (
         <div className="mb-6 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-4 py-3">
-          <p className="text-xs font-semibold text-amber-300">Modo simulación</p>
-          <p className="mt-0.5 text-xs text-amber-300/70">
+          <p className="text-xs font-semibold text-[var(--warn)]">Modo simulación</p>
+          <p className="mt-0.5 text-xs text-[var(--warn)] opacity-80">
             Configura las variables de entorno del servidor para usar esta vista.
           </p>
         </div>
@@ -371,7 +385,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
           </div>
 
           {/* Scope + quick links */}
-          <HtmlInCanvasPanel as="section" className="rounded-2xl border border-white/[0.08] bg-[#0d0d20] p-5" canvasClassName="rounded-2xl" minHeight={170}>
+          <HtmlInCanvasPanel as="section" className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" canvasClassName="rounded-2xl" minHeight={170}>
             <p className="text-[0.68rem] font-semibold tracking-widest uppercase text-muted mb-2">
               Alcance
             </p>
@@ -387,18 +401,18 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
           </HtmlInCanvasPanel>
 
           {/* Progress checklist */}
-          <HtmlInCanvasPanel as="section" aria-labelledby="progress-heading" className="rounded-2xl border border-white/[0.08] bg-[#0d0d20] p-5" canvasClassName="rounded-2xl" minHeight={280}>
+          <HtmlInCanvasPanel as="section" aria-labelledby="progress-heading" className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" canvasClassName="rounded-2xl" minHeight={280}>
             <div className="mb-4 flex items-center justify-between gap-4">
               <h2 id="progress-heading" className="text-sm font-semibold text-ink">
                 Progreso
               </h2>
-              <span className="text-xs text-muted bg-white/[0.04] border border-white/[0.06] rounded px-2 py-0.5">
+              <span className="text-xs text-muted bg-[var(--raised)] border border-[var(--border)] rounded px-2 py-0.5">
                 {journey.completed}/{journey.total} pasos
               </span>
             </div>
 
             {/* Progress bar */}
-            <div className="mb-4 h-1.5 w-full rounded-full bg-white/[0.06]" role="progressbar"
+            <div className="mb-4 h-1.5 w-full rounded-full bg-[var(--overlay)]" role="progressbar"
               aria-valuenow={journey.completed} aria-valuemin={0} aria-valuemax={journey.total}>
               <div
                 className="h-full rounded-full bg-brand transition-all"
@@ -411,7 +425,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
                 <li key={item.key}>
                   <Link
                     href={item.href}
-                    className="group flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#131328] px-4 py-3 hover:border-white/[0.12] transition-colors"
+                    className="group flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--raised)] px-4 py-3 hover:border-[var(--border-2)] transition-colors"
                   >
                     <div className="flex items-center gap-3">
                       <span
@@ -419,7 +433,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
                         className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs ${
                           item.done
                             ? "bg-brand/20 text-brand"
-                            : "border border-white/[0.1] text-faint"
+                            : "border border-[var(--border)] text-faint"
                         }`}
                       >
                         {item.done ? "✓" : "○"}
@@ -440,7 +454,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
 
           {/* Create milestone */}
           <HtmlInCanvasPanel id="create-milestone" as="section" aria-labelledby="ms-create-heading"
-            className="rounded-2xl border border-white/[0.08] bg-[#0d0d20] p-5" canvasClassName="rounded-2xl" minHeight={220}>
+            className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" canvasClassName="rounded-2xl" minHeight={220}>
             <h2 id="ms-create-heading" className="mb-4 text-sm font-semibold text-ink">
               Nuevo milestone
             </h2>
@@ -483,7 +497,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
 
           {/* Milestones list */}
           <HtmlInCanvasPanel id="milestones-list" as="section" aria-labelledby="ms-list-heading"
-            className="rounded-2xl border border-white/[0.08] bg-[#0d0d20] p-5" canvasClassName="rounded-2xl" minHeight={320}>
+            className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" canvasClassName="rounded-2xl" minHeight={320}>
             <div className="mb-4 flex items-center justify-between gap-4">
               <h2 id="ms-list-heading" className="text-sm font-semibold text-ink">
                 Milestones
@@ -509,7 +523,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
 
                   return (
                     <li key={id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#131328] px-4 py-3">
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--raised)] px-4 py-3">
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-ink">
                           {String(ms.title ?? "Untitled")}
@@ -561,7 +575,11 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
                             size="sm"
                             disabled={busy}
                             loading={releasingMilestoneId === id}
-                            onClick={() => handleReleaseMilestone(id)}
+                            onClick={() => setReleaseCandidate({
+                              id,
+                              title: String(ms.title ?? "Milestone"),
+                              amount: readNumber(ms.amount) ?? 0,
+                            })}
                           >
                             Release
                           </Button>
@@ -576,7 +594,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
 
           {/* Disputes */}
           <HtmlInCanvasPanel as="section" aria-labelledby="disputes-heading"
-            className="rounded-2xl border border-white/[0.08] bg-[#0d0d20] p-5" canvasClassName="rounded-2xl" minHeight={260}>
+            className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" canvasClassName="rounded-2xl" minHeight={260}>
             <h2 id="disputes-heading" className="mb-4 text-sm font-semibold text-ink">
               Disputes
             </h2>
@@ -616,7 +634,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
                       const status = String(d.status ?? "unknown");
                       return (
                         <li key={dId}
-                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#131328] px-4 py-3">
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--raised)] px-4 py-3">
                           <div className="min-w-0">
                             <p className="text-sm font-semibold text-ink">Dispute {dId}</p>
                             <p className="text-xs text-muted">{String(d.reason ?? "")}</p>
@@ -627,7 +645,10 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
                               <button
                                 className="ghost-action-button text-xs"
                                 disabled={resolvingDisputeId === dId}
-                                onClick={() => handleResolveDispute(dId)}
+                                onClick={() => setResolutionCandidate({
+                                  id: dId,
+                                  label: `Disputa ${dId}`,
+                                })}
                               >
                                 {resolvingDisputeId === dId ? "Resolviendo…" : "Resolver"}
                               </button>
@@ -644,18 +665,6 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
         </div>
       ) : null}
 
-      <ConfirmDialog
-        open={disputeConfirmId !== null}
-        title="Confirmar resolución de disputa"
-        description="Esta disputa se resolverá a favor del profesional y los fondos retenidos en escrow se liberarán. Esta acción no se puede deshacer. Refunds, splits o escalamiento requieren revisión de operaciones."
-        details={disputeConfirmId ? [{ label: "Disputa", value: disputeConfirmId }, { label: "Resultado", value: "A favor del profesional" }] : []}
-        confirmLabel="Resolver a favor del profesional"
-        confirmVariant="destructive"
-        loading={resolvingDisputeId === disputeConfirmId && resolvingDisputeId !== null}
-        error={error}
-        onConfirm={() => void confirmResolveDispute()}
-        onCancel={() => setDisputeConfirmId(null)}
-      />
     </div>
   );
 }

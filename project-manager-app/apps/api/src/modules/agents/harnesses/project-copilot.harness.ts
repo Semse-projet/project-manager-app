@@ -6,11 +6,14 @@ import { getActionPolicy } from "@semse/agents";
 import type { AgentAction, AgentActionType } from "@semse/schemas";
 import { agentActionTypeSchema } from "@semse/schemas";
 import { AgentMemoryService } from "../../knowledge/agent-memory.service.js";
+import { ProjectAccessService } from "../project-access.service.js";
+import { isOpsAdmin } from "../../../common/resource-scope.js";
 import { AgentPolicyService } from "../agent-policy.service.js";
 import { PlanExecutionService } from "../plan-execution.service.js";
+import { resolveAuditLifecycleMode } from "../../prometeo/tool-governance/tool-call-audit.js";
 import { PlanModeService } from "../plan-mode.service.js";
 import type { CopilotProposedPlan } from "../plan-mode.types.js";
-import { COPILOT_TOOLS, PLAN_TOOL_NAME, toolCallToProposedPlan, toolCallsToActions } from "./copilot-tools.js";
+import { PLAN_TOOL_NAME, getExposedCopilotTools, isExecutableActionType, toolCallToProposedPlan, toolCallsToActions } from "./copilot-tools.js";
 import { AuditService } from "../../../infrastructure/audit/audit.service.js";
 import { DisputesRepository } from "../../disputes/disputes.repository.js";
 import { DisputesService } from "../../disputes/disputes.service.js";
@@ -70,6 +73,22 @@ import { PrometeoService } from "../../prometeo/prometeo.service.js";
 import { OperationalContextService } from "../../ai-models/context/operational-context.service.js";
 import { PrometeoOrchestratorService } from "../../ai-models/orchestrator/prometeo-orchestrator.service.js";
 
+/** OPS_ADMIN is tenant-authorized after the live-project preflight; keep full
+ * project RAG coverage without granting that scope to ordinary org actors. */
+export function resolveCopilotRagScope(actor: AgentActor, projectId: string) {
+  return isOpsAdmin(actor)
+    ? null
+    : { orgId: actor.orgId, projectIds: [projectId], jobIds: [] as string[] };
+}
+
+/** Una acción anunciada sin handler real, o un comando que terminó con error: nunca se reporta como completada. */
+export class ActionNotExecutableError extends Error {
+  constructor(readonly actionType: string) {
+    super(`La acción '${actionType}' no está disponible: no tiene un handler de ejecución real.`);
+    this.name = "ActionNotExecutableError";
+  }
+}
+
 @Injectable()
 export class ProjectCopilotHarness {
   private readonly logger = new Logger(ProjectCopilotHarness.name);
@@ -98,6 +117,7 @@ export class ProjectCopilotHarness {
     private readonly prometeoOrchestrator: PrometeoOrchestratorService,
     @Inject(forwardRef(() => BrowserAgentService))
     private readonly browserAgentService: BrowserAgentService,
+    private readonly projectAccess: ProjectAccessService,
   ) {}
 
   // ── Public entry point ────────────────────────────────────────────────────
@@ -107,6 +127,7 @@ export class ProjectCopilotHarness {
     requestId: string,
     input: ProjectCopilotHarnessInput
   ): Promise<ProjectCopilotHarnessOutput> {
+    await this.projectAccess.assertProjectAccess(actor, input.projectId);
     const runtime = await this.resolveRuntime(actor, requestId, input.projectId);
 
     switch (input.kind) {
@@ -189,7 +210,6 @@ export class ProjectCopilotHarness {
   ): Promise<ProjectWorkspaceView["preferredProfessional"]> {
     const entries = await this.safeCall(() => this.workspaceMemoryRepository.query({
       tenantId: actor.tenantId,
-      orgId: actor.orgId,
       workspaceId: `job:${jobId}`,
       kinds: ["decision"],
       tags: ["preferred-professional"],
@@ -297,7 +317,12 @@ export class ProjectCopilotHarness {
         projectId,
         query: message,
         topK: 6,
-      }).catch(() => ""),
+      }).catch(() => {
+        // Fail closed for memory context, but keep chat available. Do not log
+        // exception details: upstream errors may contain sensitive data.
+        this.logger.warn("[memory] project-copilot context retrieval failed; continuing without memory");
+        return "";
+      }),
       this.coordinatorService.collectProjectSnapshot({
         tenantId: actor.tenantId,
         coordinatorId: "project-copilot",
@@ -305,17 +330,23 @@ export class ProjectCopilotHarness {
         limit: 10,
       }).catch(() => null),
       this.usersRepository.findProfile(actor.userId).catch(() => null),
-      this.prometeoService.buildRagContext({
-        tenantId: actor.tenantId,
-        projectId,
-        query: message,
-        topK: 4,
-      }).catch(() => null),
+      // A project may have become archived/deleted since the run() preflight.
+      // Fail closed for private RAG unless its linked job remains active.
+      this.projectAccess.assertProjectAccess(actor, projectId, true)
+        .then(() => this.prometeoService.buildRagContext({
+          tenantId: actor.tenantId,
+          projectId,
+          scope: resolveCopilotRagScope(actor, projectId),
+          query: message,
+          topK: 4,
+        }))
+        .catch(() => null),
       this.operationalContextService.buildContext({
         tenantId: actor.tenantId,
         orgId: actor.orgId,
         userId: actor.userId,
         role: actor.roles[0] ?? "CLIENT",
+        roles: actor.roles,
         projectId,
       }).catch(() => null),
     ]);
@@ -355,9 +386,12 @@ export class ProjectCopilotHarness {
       userId: actor.userId,
       message,
       agentId: "project-copilot",
+      projectId,
       threadId,
       context: llmContext,
-      tools: COPILOT_TOOLS,
+      // Private RAG, workspace and operational context must never leave local inference.
+      localOnly: true,
+      tools: getExposedCopilotTools(),
     });
 
     const planToolCall = reply.toolCalls.find((c) => c.toolName === PLAN_TOOL_NAME);
@@ -493,6 +527,19 @@ export class ProjectCopilotHarness {
     const knownType = this.resolveActionType(actionType);
     const policy = knownType ? getActionPolicy(knownType) : { approvalMode: "required" as const, riskLevel: "high" as const };
     const refreshTargets: RefreshTarget[] = ["workspace", "context", "journal", "runs", "actions", "corpus"];
+
+    // H02: una capacidad sin handler real se bloquea antes de pedir aprobación, ligar pasos o despachar.
+    if (!isExecutableActionType(actionType)) {
+      await this.audit(runtime, "project.copilot.action.blocked_not_executable", { actionType });
+      return {
+        kind: "action",
+        success: false,
+        message: new ActionNotExecutableError(actionType).message,
+        approvalMode: policy.approvalMode,
+        refreshTargets: [],
+      };
+    }
+
     const evidenceContext = { evidenceCount: runtime.corpusStatus.evidenceCount };
     const gating = this.agentPolicy.checkActionAllowed({
       actionType,
@@ -559,6 +606,10 @@ export class ProjectCopilotHarness {
       }).catch(() => undefined);
     }
 
+    // D5: la acción pasó todas las compuertas; se abre su run padre de observabilidad (terminal, no ejecutable) para que
+    // la aprobación, la delegación y la auditoría apunten a un origen real. No es una compuerta: si falla, la acción sigue.
+    runtime = await this.withParentRun(runtime, actionType);
+
     // REQUIRED: register approval request and block execution — waits for explicit human approval
     if (policy.approvalMode === "required") {
       const approval = await this.registerApprovalRequest(runtime, actionType, payload, policy.riskLevel, linkedStep);
@@ -591,7 +642,7 @@ export class ProjectCopilotHarness {
       );
 
       try {
-        const executionSummary = await this.executeApprovedAction(runtime, actionType, payload, linkedStep);
+        const executionSummary = await this.executeApprovedAction(runtime, actionType, payload, linkedStep, { approvalId: approval.id });
 
         await this.audit(runtime, "project.copilot.action.executed", {
           actionType,
@@ -870,10 +921,25 @@ export class ProjectCopilotHarness {
 
   // ── Post-approval execution ───────────────────────────────────────────────
 
+  /**
+   * H01: la decisión sobre una aprobación del copiloto exige participación en el proyecto de esa aprobación, y debe
+   * comprobarse ANTES de persistir la decisión (antes se guardaba la aprobación y solo después fallaba la ejecución).
+   */
+  async authorizeApprovalDecision(
+    actor: AgentActor,
+    approval: { correlationId: string; contextSummary?: string }
+  ): Promise<void> {
+    if (!approval.correlationId.startsWith("copilot:")) return;
+    const context = this.parseContextSummary(approval.contextSummary);
+    if (!context) return;
+    await this.projectAccess.assertProjectAccess(actor, context.projectId);
+  }
+
   async executeFromApproval(
     actor: AgentActor,
     requestId: string,
-    approval: { id: string; contextSummary?: string; correlationId: string }
+    approval: { id: string; contextSummary?: string; correlationId: string; runId?: string },
+    opts: { alreadyClaimed?: boolean } = {}
   ): Promise<{ executed: boolean; summary: string; error?: string }> {
     const context = this.parseContextSummary(approval.contextSummary);
     if (!context) {
@@ -881,7 +947,29 @@ export class ProjectCopilotHarness {
     }
 
     const { projectId, actionType, payload, linkedPlanId, linkedStepId } = context;
-    const runtime = await this.resolveRuntime(actor, requestId, projectId);
+    await this.projectAccess.assertProjectAccess(actor, projectId);
+
+    // H05 (entrega B): la ejecución se reclama con una transición condicional (NOT_STARTED → EXECUTING) y se cierra con
+    // su resultado, así una caída entre aprobar y ejecutar deja un estado explícito. Solo con el ciclo de vida activo.
+    const trackExecution = resolveAuditLifecycleMode() !== "off";
+    if (trackExecution && !opts.alreadyClaimed) {
+      const claimed = await this.agentApprovalService.claimExecution({
+        tenantId: actor.tenantId,
+        approvalId: approval.id,
+        executionId: `exec_${crypto.randomUUID()}`,
+        from: ["NOT_STARTED"],
+      });
+      if (!claimed) {
+        return { executed: false, summary: "La ejecución de esta aprobación ya fue reclamada o ejecutada." };
+      }
+    }
+    const resolved = await this.resolveRuntime(actor, requestId, projectId);
+    // D5: la aprobación guarda el run padre que abrió la solicitud (los ids `copilot_action_*` son los anteriores a D5,
+    // sin run real detrás).
+    const runtime: ProjectCopilotHarnessRuntime =
+      approval.runId && !approval.runId.startsWith("copilot_action_")
+        ? { ...resolved, parentRunId: approval.runId }
+        : resolved;
 
     try {
       const summary = await this.executeApprovedAction(
@@ -889,6 +977,7 @@ export class ProjectCopilotHarness {
         actionType,
         payload,
         linkedPlanId && linkedStepId ? { planId: linkedPlanId, stepId: linkedStepId } : undefined,
+        { approvalId: approval.id },
       );
 
       await this.audit(runtime, "project.copilot.action.post_approval_executed", {
@@ -899,6 +988,11 @@ export class ProjectCopilotHarness {
 
       this.logger.log(`[post-approval] executed action=${actionType} approval=${approval.id} project=${projectId}`);
 
+      if (trackExecution) {
+        await this.agentApprovalService
+          .finishExecution({ tenantId: actor.tenantId, approvalId: approval.id, status: "SUCCEEDED" })
+          .catch((e: unknown) => this.logger.warn(`finishExecution(SUCCEEDED) failed for ${approval.id}: ${String(e)}`));
+      }
       return { executed: true, summary };
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
@@ -910,6 +1004,12 @@ export class ProjectCopilotHarness {
       });
 
       this.logger.warn(`[post-approval] failed action=${actionType} approval=${approval.id}: ${error}`);
+
+      if (trackExecution) {
+        await this.agentApprovalService
+          .finishExecution({ tenantId: actor.tenantId, approvalId: approval.id, status: "FAILED", error })
+          .catch((e: unknown) => this.logger.warn(`finishExecution(FAILED) failed for ${approval.id}: ${String(e)}`));
+      }
 
       return { executed: false, summary: `Ejecución fallida: ${error}`, error };
     }
@@ -942,7 +1042,8 @@ export class ProjectCopilotHarness {
     runtime: ProjectCopilotHarnessRuntime,
     actionType: string,
     payload: Record<string, unknown>,
-    linkedStep?: { planId: string; stepId: string }
+    linkedStep?: { planId: string; stepId: string },
+    origin?: { approvalId?: string }
   ): Promise<string> {
     const resolvedLink = linkedStep ?? await this.resolveLinkedStep(runtime, actionType);
 
@@ -996,17 +1097,14 @@ export class ProjectCopilotHarness {
           summary = await this.executeRunCommand(runtime, { command: "npm test" });
           break;
         case "DELEGATE_TASK":
-          summary = await this.executeDelegateTask(runtime, payload);
-          break;
-        case "REQUEST_AGENT_HELP":
-          summary = await this.executeRequestHelp(runtime, payload);
+          summary = await this.executeDelegateTask(runtime, payload, origin);
           break;
         case "RUN_BROWSER_MISSION":
           summary = await this.executeBrowserMission(runtime, payload);
           break;
         default:
-          summary = `Sin handler de ejecución registrado para '${actionType}'.`;
-          break;
+          // Falla tipada: el catch de abajo marca el paso como fallido y NO llama a completeStep.
+          throw new ActionNotExecutableError(actionType);
       }
 
       if (resolvedLink) {
@@ -1065,6 +1163,7 @@ export class ProjectCopilotHarness {
       milestoneId,
       amount: amount > 0 ? amount : undefined,
       requestId: runtime.requestId,
+      source: "agent",
     });
 
     return `Release de escrow ejecutado para milestone '${milestoneId}' con transacción '${result.transaction.id}'.`;
@@ -1150,6 +1249,10 @@ export class ProjectCopilotHarness {
     if (result.stderr) {
       summary += `\n\nSTDERR:\n${result.stderr}`;
     }
+    // H04: un build/test/comando que falla no puede completar el paso del plan.
+    if (result.exitCode !== 0) {
+      throw new Error(summary.slice(0, 4000));
+    }
     return summary.slice(0, 8000);
   }
 
@@ -1165,7 +1268,8 @@ export class ProjectCopilotHarness {
 
   private async executeDelegateTask(
     runtime: ProjectCopilotHarnessRuntime,
-    payload: Record<string, unknown>
+    payload: Record<string, unknown>,
+    origin?: { approvalId?: string }
   ): Promise<string> {
     const role = typeof payload.agentRole === "string" ? payload.agentRole : "unknown";
     const task = typeof payload.task === "string" ? payload.task : "";
@@ -1177,7 +1281,16 @@ export class ProjectCopilotHarness {
       userId: runtime.actor.userId,
       roles: runtime.actor.roles,
       projectId: runtime.projectId,
-      sourceRunId: undefined, // El harness no siempre corre bajo un run explícito en este modelo, pero podríamos vincularlo si existiera
+      // D5: run padre de observabilidad de la acción (terminal, no ejecutable). Sigue existiendo `lineage` como origen
+      // durable (solicitud y aprobación) por si el run padre no se pudo registrar.
+      sourceRunId: runtime.parentRunId,
+      lineage: {
+        parent: "project-copilot",
+        requestId: runtime.requestId,
+        approvalId: origin?.approvalId,
+        actorUserId: runtime.actor.userId,
+        projectId: runtime.projectId,
+      },
       coordinatorId: "project-copilot",
       targetAgentId: role,
       taskTitle: task,
@@ -1186,15 +1299,6 @@ export class ProjectCopilotHarness {
     });
 
     return `Tarea delegada exitosamente a '${role}' (Delegation ID: ${delegation.id}). El agente '${role}' ejecutará la tarea en segundo plano (Run ID: ${run.id}).`;
-  }
-
-  private async executeRequestHelp(
-    _runtime: ProjectCopilotHarnessRuntime,
-    payload: Record<string, unknown>
-  ): Promise<string> {
-    const agentId = typeof payload.agentId === "string" ? payload.agentId : "assistant";
-    const question = typeof payload.question === "string" ? payload.question : "";
-    return `Consulta enviada a '${agentId}': ${question}. Esperando respuesta del agente especializado.`;
   }
 
   // ── Approval helpers ──────────────────────────────────────────────────────
@@ -1256,7 +1360,7 @@ export class ProjectCopilotHarness {
     const riskScore = riskLevel === "high" ? 0.85 : riskLevel === "medium" ? 0.55 : 0.2;
     return {
       id: `apr_copilot_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
-      runId: `copilot_action_${runtime.projectId}_${Date.now()}`,
+      runId: runtime.parentRunId ?? `copilot_action_${runtime.projectId}_${Date.now()}`,
       correlationId: `copilot:${runtime.projectId}:${actionType}:${Date.now()}`,
       agentType: "orchestrator",
       title: `Copilot action ${actionType}`,
@@ -1321,15 +1425,23 @@ export class ProjectCopilotHarness {
         orgId: actor.orgId,
         userId: actor.userId,
       });
+      // H08: un run delegado pertenece a ESTE proyecto solo si la delegación de este proyecto lo tiene como run
+      // destino. Antes bastaba con que su input tuviera un `delegationId`, y se mezclaban runs de otros proyectos.
+      const delegations = await this.safeCall(() =>
+        this.agentDelegationService.listByProject({ tenantId: actor.tenantId, projectId }),
+      );
+      const delegatedRunIds = new Set(
+        (delegations ?? [])
+          .map((d: { targetRunId?: string | null }) => d.targetRunId)
+          .filter((id): id is string => typeof id === "string" && id.length > 0),
+      );
       return runs
         .filter((run: Record<string, unknown>) => {
-           // Si el run tiene context de operador y el workspace coincide con project:ID,
-           // o si en el input está el projectId, lo incluimos.
            const input = run.input as Record<string, unknown> | undefined;
            const opContext = input?.operatorContext as Record<string, unknown> | undefined;
            if (opContext && opContext.workspaceId === `project:${projectId}`) return true;
            if (input && input.projectId === projectId) return true;
-           if (input && input.delegationId) return true; // Include delegated sub-runs
+           if (delegatedRunIds.has(String(run.id ?? ""))) return true;
            return false;
         })
         .map((run: Record<string, unknown>) => ({
@@ -1417,6 +1529,23 @@ export class ProjectCopilotHarness {
     } catch (err) {
       this.logger.warn(`Audit failed for ${action}: ${String(err)}`);
     }
+  }
+
+  private async withParentRun(
+    runtime: ProjectCopilotHarnessRuntime,
+    actionType: string,
+  ): Promise<ProjectCopilotHarnessRuntime> {
+    const parentRunId = await this.safeCall(() =>
+      this.agentDelegationService.openParentRun({
+        tenantId: runtime.actor.tenantId,
+        orgId: runtime.actor.orgId,
+        userId: runtime.actor.userId,
+        requestId: runtime.requestId,
+        projectId: runtime.projectId,
+        actionType,
+      }),
+    );
+    return parentRunId ? { ...runtime, parentRunId } : runtime;
   }
 
   private async safeCall<T>(fn: () => Promise<T>): Promise<T | null> {

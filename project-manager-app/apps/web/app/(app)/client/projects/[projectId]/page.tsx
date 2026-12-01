@@ -8,6 +8,8 @@ import { BuildOpsProjectHealthPanel } from "@/components/buildops/BuildOpsProjec
 import { ProjectActivityFeed } from "@/components/buildops/ProjectActivityFeed";
 import { ProjectLifecycleProjectionPanel } from "@/components/projects/ProjectLifecycleProjectionPanel";
 import { fetchBuildOpsProject, type BuildOpsProject } from "../../../../lib/buildops-api";
+import { fetchJob } from "../../../../semse-api";
+import { buildCanonicalProjectView } from "../../../../../lib/canonical-project-view";
 import { useCapabilityState, useDeclareActiveProjectOrg } from "../../../../../lib/capability-context";
 import { deriveActiveCapability } from "../../../../../lib/capability";
 import { CapabilityBadge, type CapabilityRole } from "../../../../../components/semse/CapabilityBadge";
@@ -23,7 +25,7 @@ type MilestoneRow = {
 const STATUS_COLOR: Record<string, string> = {
   completed: "var(--ok)",
   approved:  "var(--ok)",
-  in_review: "#f59e0b",
+  in_review: "var(--warn)",
   blocked:   "var(--error)",
   pending:   "#94a3b8",
 };
@@ -67,6 +69,24 @@ async function fetchMilestonesForProject(projectId: string): Promise<MilestoneRo
   }
 }
 
+// `/client/projects` lista proyectos canónicos (`/v1/projects`), pero el detalle de
+// BuildOps solo conoce `BuildOpsProject.id`. Si el id es canónico (p. ej. el proyecto
+// creado al aceptar una oferta), se arma una vista reducida desde el proyecto canónico.
+async function fetchCanonicalProjectView(projectId: string): Promise<BuildOpsProject | null> {
+  try {
+    const r = await fetch(`/api/semse/projects/${encodeURIComponent(projectId)}`, { cache: "no-store" });
+    if (!r.ok) return null;
+    const json = (await r.json()) as { data?: Record<string, unknown> } & Record<string, unknown>;
+    const record = (json.data ?? json) as Record<string, unknown>;
+    const job = typeof record.jobId === "string" ? await fetchJob(record.jobId).catch(() => null) : null;
+    const view = buildCanonicalProjectView(record, job as Record<string, unknown> | null);
+    if (!view) return null;
+    return { ...view, orgId: "", createdBy: "", projectType: "", clientName: "", professionalName: null, riskScore: 0, riskLevel: "low", completion: 0 } as unknown as BuildOpsProject;
+  } catch {
+    return null;
+  }
+}
+
 export default function ClientProjectDetailPage() {
   const params = useParams<{ projectId: string }>();
   const router = useRouter();
@@ -87,7 +107,7 @@ export default function ClientProjectDetailPage() {
         fetchBuildOpsProject(projectId).catch(() => null),
         fetchMilestonesForProject(projectId),
       ]);
-      setProject(proj);
+      setProject(proj ?? (await fetchCanonicalProjectView(projectId)));
       setMilestones(ms);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error al cargar el proyecto");
@@ -159,7 +179,7 @@ export default function ClientProjectDetailPage() {
         {[
           { label: "Avance", value: `${project.completion ?? 0}%`, color: "var(--ok)" },
           { label: "Hitos", value: `${completedMilestones}/${milestones.length}`, color: "#6366f1" },
-          { label: "Presupuesto", value: formatCurrency(project.budgetEstimate), color: "#f59e0b" },
+          { label: "Presupuesto", value: formatCurrency(project.budgetEstimate), color: "var(--warn)" },
           { label: "Riesgo", value: (project.riskLevel ?? "low").toUpperCase(), color: project.riskLevel === "critical" ? "var(--error)" : project.riskLevel === "high" ? "#fb7185" : project.riskLevel === "medium" ? "#fbbf24" : "#86efac" },
         ].map(stat => (
           <div key={stat.label} style={{ padding: "12px 14px", borderRadius: "12px", background: "var(--bg)", border: "1px solid var(--border)", textAlign: "center" }}>
@@ -200,7 +220,7 @@ export default function ClientProjectDetailPage() {
           <div style={{ gridColumn: "1 / -1" }}>
             <ProjectLifecycleProjectionPanel projectId={project.canonicalProjectId} />
           </div>
-          <BuildOpsProjectHealthPanel projectId={projectId} />
+          {project.orgId ? <BuildOpsProjectHealthPanel projectId={projectId} /> : null}
           <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
             <div style={{ padding: "16px", borderRadius: "14px", background: "var(--bg)", border: "1px solid var(--border)" }}>
               <h3 style={{ margin: "0 0 12px", fontSize: "13px", fontWeight: 700, color: "var(--ink)" }}>Acciones</h3>
@@ -217,7 +237,7 @@ export default function ClientProjectDetailPage() {
                   href={`/client/jobs?projectId=${projectId}`}
                   style={{ display: "flex", alignItems: "center", gap: "8px", padding: "10px 12px", borderRadius: "10px", border: "1px solid var(--border)", textDecoration: "none", color: "var(--ink)", fontSize: "13px" }}
                 >
-                  <FileText size={14} style={{ color: "#f59e0b" }} />
+                  <FileText size={14} style={{ color: "var(--warn)" }} />
                   <span style={{ flex: 1 }}>Ver trabajos del proyecto</span>
                   <ChevronRight size={12} style={{ color: "var(--muted)" }} />
                 </Link>

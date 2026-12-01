@@ -134,6 +134,7 @@ model Tenant {
   name                          String
   status                        String                            @default("active")
   orgs                          Org[]
+  agroFarms                     AgroFarm[]
   jobs                          Job[]
   projects                      Project[]
   lifecycleProjections          ProjectLifecycleProjection[]
@@ -192,8 +193,8 @@ model Tenant {
   // Contractor CRM
   contractorLeads               ContractorLead[]
   communicationChannelAccounts  CommunicationChannelAccount[]
-  communicationThreads           CommunicationThread[]
-  communications          Communication[]
+  communicationThreads          CommunicationThread[]
+  communications                Communication[]
   communicationMessageTemplates CommunicationMessageTemplate[]
   outboundDeliveries            OutboundDelivery[]
   contactIdentities             ContactIdentity[]
@@ -202,16 +203,31 @@ model Tenant {
   buildOpsTasks                 BuildOpsTask[]
   forgeRuns                     ForgeRun[]
   tenantSettings                TenantSettings?
+  liveSessions                  LiveSession[]
+  liveSessionParticipants       LiveSessionParticipant[]
+  // Knowledge Contributor Program
+  contributorProfiles           ContributorProfile[]
+  contributorConsents           ContributorConsent[]
+  knowledgeMissions             KnowledgeMission[]
+  knowledgeMissionAcceptances   KnowledgeMissionAcceptance[]
+  knowledgeSubmissions          KnowledgeSubmission[]
+  knowledgeAssets               KnowledgeAsset[]
+  knowledgeReviews              KnowledgeReview[]
+  knowledgeAppeals              KnowledgeAppeal[]
+  knowledgeExtractions          KnowledgeExtraction[]
+  transcriptSegments            TranscriptSegment[]
+  observations                  Observation[]
+  contributorRewards            ContributorReward[]
   createdAt                     DateTime                          @default(now())
   updatedAt                     DateTime                          @updatedAt
 }
 
 model TenantSettings {
-  id            String   @id @default(cuid())
-  tenantId      String   @unique
-  settingsJson  Json     @default("{}")
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id           String   @id @default(cuid())
+  tenantId     String   @unique
+  settingsJson Json     @default("{}")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 }
@@ -227,7 +243,7 @@ model Org {
   projects                      Project[]
   reservations                  JobReservation[]
   communicationChannelAccounts  CommunicationChannelAccount[]
-  communicationThreads           CommunicationThread[]
+  communicationThreads          CommunicationThread[]
   communicationMessageTemplates CommunicationMessageTemplate[]
   contactIdentities             ContactIdentity[]
   clientContracts               Contract[]                     @relation("ContractClientOrg")
@@ -235,11 +251,268 @@ model Org {
   tenant                        Tenant                         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   buildOpsProjects              BuildOpsProject[]
   buildOpsTasks                 BuildOpsTask[]
+  invitations                   OrgInvitation[]
+  businessOffers                BusinessOffer[]
+  worksites                     Worksite[]
+  crews                         Crew[]
+  businessEngagements           BusinessEngagement[]
   createdAt                     DateTime                       @default(now())
   updatedAt                     DateTime                       @updatedAt
 
   @@index([tenantId, type])
 }
+
+// BO-01 (docs/specs/core/org-invitations.spec.md): invitación personal pre-aceptación.
+// Solo se guarda el hash del token; la Membership se crea al aceptar.
+model OrgInvitation {
+  id               String    @id @default(cuid())
+  tenantId         String
+  orgId            String
+  inviterUserId    String
+  contactEmail     String
+  contactHash      String
+  roleKey          String
+  tokenHash        String    @unique
+  status           String    @default("PENDING") // PENDING | ACCEPTED | DECLINED | CANCELED | EXPIRED
+  expiresAt        DateTime
+  acceptedByUserId String?
+  acceptedAt       DateTime?
+  canceledAt       DateTime?
+  canceledByUserId String?
+  cancelReason     String?
+  lastSentAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  org              Org       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, orgId, status, createdAt])
+  @@index([orgId, contactHash, status])
+}
+
+model Worksite {
+  id                 String            @id @default(cuid())
+  tenantId           String
+  orgId              String
+  name               String
+  address            String?
+  status             String            @default("ACTIVE") // ACTIVE | ARCHIVED
+  createdBy          String
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  /// OPEN-18 (docs/specs/core/worksite-location-binding.spec.md): ubicación de la obra.
+  /// Solo `manual_pin`/`onsite_capture` con locationVerifiedAt cuentan como verificadas.
+  latitude           Decimal?          @db.Decimal(10, 7)
+  longitude          Decimal?          @db.Decimal(10, 7)
+  radiusMeters       Int?
+  locationSource     String? // manual_pin | onsite_capture | geocoded
+  locationVerifiedAt DateTime?
+  locationVerifiedBy String?
+  org                Org               @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  crews              Crew[]
+  bindings           WorksiteBinding[]
+
+  @@index([tenantId, orgId, status])
+}
+
+/// OPEN-18: vínculo de una obra con un Job o un FreeProject. Vive en el módulo dueño de
+/// las obras (no se escribe en Job/FreeProject). `activeTargetKey` = "<tenantId>:<kind>:<targetId>"
+/// mientras está ACTIVE y NULL al terminar: el índice único garantiza un solo vínculo
+/// ACTIVE por objetivo (Postgres admite varios NULL). Un CHECK en la migración exige que
+/// kind y objetivo coincidan.
+model WorksiteBinding {
+  id              String       @id @default(cuid())
+  tenantId        String
+  orgId           String
+  worksiteId      String
+  kind            String // JOB | FREE_PROJECT
+  jobId           String?
+  freeProjectId   String?
+  status          String       @default("ACTIVE") // ACTIVE | ENDED
+  activeTargetKey String?      @unique
+  createdBy       String
+  createdAt       DateTime     @default(now())
+  endedAt         DateTime?
+  endedBy         String?
+  worksite        Worksite     @relation(fields: [worksiteId], references: [id], onDelete: Cascade)
+  job             Job?         @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  freeProject     FreeProject? @relation(fields: [freeProjectId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, worksiteId, status])
+  @@index([tenantId, jobId])
+  @@index([tenantId, freeProjectId])
+}
+
+/// BO-11: reporte diario de una cuadrilla. El snapshot y su hash quedan congelados al revisarse.
+model DailyReport {
+  id                String    @id @default(cuid())
+  tenantId          String
+  orgId             String
+  crewId            String
+  worksiteId        String?
+  reportDate        String // YYYY-MM-DD en la zona indicada por tzOffsetMinutes
+  tzOffsetMinutes   Int       @default(0)
+  status            String    @default("DRAFT") // DRAFT | REVIEWED | PUBLISHED
+  snapshot          Json
+  contentHash       String
+  notes             String?
+  generatedByUserId String
+  generatedAt       DateTime
+  reviewedByUserId  String?
+  reviewedAt        DateTime?
+  reviewNote        String?
+  publishedByUserId String?
+  publishedAt       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@unique([crewId, reportDate])
+  @@index([tenantId, orgId, status, reportDate])
+}
+
+model Crew {
+  id               String       @id @default(cuid())
+  tenantId         String
+  orgId            String
+  worksiteId       String?
+  name             String
+  supervisorUserId String
+  status           String       @default("ACTIVE") // ACTIVE | ARCHIVED
+  createdBy        String
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  org              Org          @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  worksite         Worksite?    @relation(fields: [worksiteId], references: [id], onDelete: SetNull)
+  members          CrewMember[]
+
+  @@index([tenantId, orgId, status])
+  @@index([supervisorUserId, status])
+}
+
+model CrewMember {
+  id        String    @id @default(cuid())
+  crewId    String
+  userId    String
+  status    String    @default("ACTIVE") // ACTIVE | REMOVED
+  addedBy   String
+  addedAt   DateTime  @default(now())
+  removedAt DateTime?
+  removedBy String?
+  crew      Crew      @relation(fields: [crewId], references: [id], onDelete: Cascade)
+
+  @@index([crewId, status])
+  @@index([userId, status])
+}
+
+/// BO-10: asignación de una tarea canónica (JobTask) a una persona dentro de una cuadrilla.
+/// Una tarea compartida = una JobTask + varias asignaciones; nunca tareas duplicadas.
+model TaskAllocation {
+  id               String    @id @default(cuid())
+  tenantId         String
+  orgId            String
+  taskId           String
+  crewId           String
+  userId           String
+  status           String    @default("ASSIGNED") // ASSIGNED | ACKNOWLEDGED | IN_PROGRESS | BLOCKED | SUBMITTED | RELEASED
+  assignedByUserId String
+  assignReason     String?
+  statusNote       String?
+  assignedAt       DateTime  @default(now())
+  acknowledgedAt   DateTime?
+  releasedAt       DateTime?
+  releasedByUserId String?
+  releaseReason    String?
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([taskId, userId])
+  @@index([tenantId, orgId, crewId, status])
+  @@index([userId, status])
+}
+
+/// BO-12: experiencia confirmada por un responsable a partir de una asignación terminada (OPEN-12).
+/// Hechos, no insignias: no hay umbrales ni niveles. Una decisión por asignación.
+model SkillExperience {
+  id               String   @id @default(cuid())
+  tenantId         String
+  orgId            String
+  userId           String
+  trade            String
+  sourceType       String   @default("TASK_ALLOCATION")
+  sourceId         String
+  status           String // CONFIRMED | REJECTED
+  evidenceLevel    String   @default("supervisor_reviewed")
+  reviewedByUserId String
+  reviewNote       String?
+  decidedAt        DateTime
+  createdAt        DateTime @default(now())
+
+  @@unique([sourceType, sourceId])
+  @@index([userId, status, trade])
+  @@index([tenantId, orgId])
+}
+
+/// BO-12: resumen portable y redactado de la experiencia, emitido solo con consentimiento (OPEN-13).
+/// Se comparte con un token de un solo uso visible una vez; solo se guarda su hash.
+model SkillAttestation {
+  id          String    @id @default(cuid())
+  userId      String
+  summary     Json
+  contentHash String
+  tokenHash   String    @unique
+  status      String    @default("ACTIVE") // ACTIVE | REVOKED
+  consentedAt DateTime
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, status])
+}
+
+model BusinessOffer {
+  id                     String              @id @default(cuid())
+  tenantId               String
+  orgId                  String
+  issuedByUserId         String
+  recipientUserId        String
+  positionTitle          String
+  classificationDeclared String // W2 | 1099 | OTHER (declarada por el patrón; no es contrato legal)
+  startsAt               DateTime?
+  compensationNote       String?
+  status                 String              @default("SENT") // SENT | ACCEPTED | DECLINED | EXPIRED | REVOKED
+  expiresAt              DateTime
+  respondedAt            DateTime?
+  revokedAt              DateTime?
+  revokedByUserId        String?
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+  org                    Org                 @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  engagement             BusinessEngagement?
+
+  @@index([tenantId, orgId, status, createdAt])
+  @@index([recipientUserId, status])
+}
+
+model BusinessEngagement {
+  id                String        @id @default(cuid())
+  tenantId          String
+  orgId             String
+  userId            String
+  offerId           String        @unique
+  status            String        @default("PENDING_CONFIRMATION") // PENDING_CONFIRMATION | ACTIVE | ENDED
+  activatedByUserId String?
+  activatedAt       DateTime?
+  legalConfirmedAt  DateTime?
+  endedAt           DateTime?
+  endedByUserId     String?
+  endedReason       String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  org               Org           @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  offer             BusinessOffer @relation(fields: [offerId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, orgId, status])
+  @@index([userId, status])
+}
+
 
 model User {
   id                                  String                        @id @default(cuid())
@@ -268,9 +541,9 @@ model User {
   auditEvents                         AuditLog[]
   notifications                       Notification[]
   createdCommunicationChannelAccounts CommunicationChannelAccount[] @relation("CommunicationChannelAccountCreatedBy")
-  contactCommunicationThreads          CommunicationThread[]          @relation("CommunicationThreadContactUser")
-  assignedCommunicationThreads         CommunicationThread[]          @relation("CommunicationThreadAssignedUser")
-  sentCommunications            Communication[]         @relation("CommunicationSender")
+  contactCommunicationThreads         CommunicationThread[]         @relation("CommunicationThreadContactUser")
+  assignedCommunicationThreads        CommunicationThread[]         @relation("CommunicationThreadAssignedUser")
+  sentCommunications                  Communication[]               @relation("CommunicationSender")
   requestedOutboundDeliveries         OutboundDelivery[]            @relation("OutboundDeliveryRequestedBy")
   contactIdentities                   ContactIdentity[]
   passwordResetTokens                 PasswordResetToken[]
@@ -278,6 +551,22 @@ model User {
   contractorRate                      ContractorRateOverride?
   stripeConnect                       StripeConnectAccount?
   identityAttestations                IdentityAttestation[]
+  createdLiveSessions                 LiveSession[]
+  liveSessionParticipations           LiveSessionParticipant[]
+  // Knowledge Contributor Program
+  contributorProfile                  ContributorProfile?
+  contributorConsents                 ContributorConsent[]
+  createdKnowledgeMissions            KnowledgeMission[]
+  knowledgeMissionAcceptances         KnowledgeMissionAcceptance[]
+  knowledgeSubmissions                KnowledgeSubmission[]
+  uploadedKnowledgeAssets             KnowledgeAsset[]
+  knowledgeReviewsAuthored            KnowledgeReview[]
+  knowledgeAppealsRaised              KnowledgeAppeal[]             @relation("KnowledgeAppealUser")
+  knowledgeAppealsResolved            KnowledgeAppeal[]             @relation("KnowledgeAppealResolver")
+  contributorRewards                  ContributorReward[]
+  // Sense Vision — Mi Diccionario + correcciones
+  visionDictionaryItems               UserDictionaryItem[]
+  visionCorrections                   VisionCorrection[]
   createdAt                           DateTime                      @default(now())
   updatedAt                           DateTime                      @updatedAt
 
@@ -309,24 +598,24 @@ model IdentityAttestation {
 }
 
 model UserProfile {
-  id                 String   @id @default(cuid())
-  userId             String   @unique
-  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  displayName        String?
-  bio                String?
-  location           String?
-  trades             String[] @default([])
-  availability       Boolean  @default(true)
+  id                   String   @id @default(cuid())
+  userId               String   @unique
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName          String?
+  bio                  String?
+  location             String?
+  trades               String[] @default([])
+  availability         Boolean  @default(true)
   // Assistant AI preferences
-  assistantTone      String? // friendly | formal | technical | executive
-  assistantLanguage  String? // es | en
-  assistantVerbosity String? // short | balanced | detailed
-  unifiedMode        Boolean  @default(false)
-  expertMode         Boolean  @default(false)
+  assistantTone        String? // friendly | formal | technical | executive
+  assistantLanguage    String? // es | en
+  assistantVerbosity   String? // short | balanced | detailed
+  unifiedMode          Boolean  @default(false)
+  expertMode           Boolean  @default(false)
   // Time Tracker proximity check-in preference: "ask" | "auto" | "off"
-  proximityCheckInMode String? @default("ask")
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  proximityCheckInMode String?  @default("ask")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 }
 
 /// Expo push token per user+device, registered by apps/mobile
@@ -334,15 +623,15 @@ model UserProfile {
 /// A user can hold multiple rows (multiple devices); dispatch.service.ts
 /// sends to every non-revoked token for a user.
 model PushDeviceToken {
-  id              String    @id @default(cuid())
-  tenantId        String
-  userId          String
-  deviceId        String
-  expoPushToken   String
-  platform        String // ios | android
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-  revokedAt       DateTime?
+  id            String    @id @default(cuid())
+  tenantId      String
+  userId        String
+  deviceId      String
+  expoPushToken String
+  platform      String // ios | android
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  revokedAt     DateTime?
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
@@ -454,6 +743,48 @@ model AuthSession {
   @@index([tenantId, orgId, status])
 }
 
+// S1/D7 — consentimiento OAuth delegado de un cliente MCP sobre UNA org.
+// Spec: docs/specs/platform/semse-mcp-delegated-consent.spec.md; FSM en
+// docs/foundation/STATE_MACHINES.md §McpDelegatedConsent
+// (PENDING | ACTIVE | REVOKED | EXPIRED). Sin FK a AuthSession/User/Org (Q3,
+// Q6-X1): la coherencia se verifica al leer. userId/sessionId/grantBindingDigest
+// solo son nulos en filas anonimizadas (anonymizedAt != null); la verificación
+// deniega cualquier grant sin userId. No hay ruta que lo use todavía (fase B).
+model McpDelegatedConsent {
+  id                   String    @id @default(uuid())
+  tenantId             String
+  orgId                String
+  userId               String?
+  sessionId            String?
+  oauthIssuer          String
+  oauthClientId        String
+  resourceUri          String
+  scopeSet             String[]
+  grantBindingDigest   String?
+  status               String    @default("PENDING")
+  authorizedAt         DateTime?
+  expiresAt            DateTime
+  revokedAt            DateTime?
+  revokedByUserId      String?
+  revocationReasonCode String?
+  policyVersion        String
+  consentVersion       String
+  idempotencyKeyDigest String?
+  // Huella del payload aceptado: un reintento con la misma idempotencyKey solo
+  // devuelve el grant si la huella coincide (plazo y versiones incluidos).
+  requestFingerprint   String?
+  anonymizedAt         DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@unique([tenantId, grantBindingDigest])
+  @@unique([tenantId, idempotencyKeyDigest])
+  @@index([tenantId, orgId, userId, status, expiresAt])
+  @@index([tenantId, sessionId, status])
+  @@index([tenantId, oauthClientId, status])
+  @@index([anonymizedAt, expiresAt])
+}
+
 model PasswordResetToken {
   id         String    @id @default(cuid())
   userId     String
@@ -469,16 +800,16 @@ model PasswordResetToken {
 }
 
 model SatelliteToken {
-  id         String    @id @default(cuid())
-  name       String    @unique
-  tokenHash  String    @unique
+  id         String             @id @default(cuid())
+  name       String             @unique
+  tokenHash  String             @unique
   scopes     String[]
-  status     String    @default("ACTIVE")
+  status     String             @default("ACTIVE")
   expiresAt  DateTime?
   revokedAt  DateTime?
   lastUsedAt DateTime?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
   webhooks   SatelliteWebhook[]
 
   @@index([status])
@@ -489,19 +820,19 @@ model SatelliteToken {
 /// the clear to sign each delivery's HMAC. secretKeyVersion allows rotating
 /// SATELLITE_WEBHOOK_SECRET_KEY without invalidating existing webhooks.
 model SatelliteWebhook {
-  id                  String    @id @default(cuid())
+  id                  String         @id @default(cuid())
   satelliteTokenId    String
   url                 String
   events              String[]
   secretCiphertext    String
   secretIv            String
   secretTag           String
-  secretKeyVersion    Int       @default(1)
-  status              String    @default("ACTIVE") // ACTIVE | SUSPENDED
-  consecutiveFailures Int       @default(0)
+  secretKeyVersion    Int            @default(1)
+  status              String         @default("ACTIVE") // ACTIVE | SUSPENDED
+  consecutiveFailures Int            @default(0)
   lastDeliveryAt      DateTime?
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
   satelliteToken      SatelliteToken @relation(fields: [satelliteTokenId], references: [id], onDelete: Cascade)
 
   @@unique([satelliteTokenId, url])
@@ -537,6 +868,11 @@ model Membership {
   userId    String
   orgId     String
   roleId    String
+  // INVITED | ACTIVE | SUSPENDED | REVOKED — WS-01C org-context slice 1
+  // (docs/architecture/ADR-040). Only ACTIVE memberships authorize login/org
+  // selection or count toward @semse/users:me/capabilities; additive column,
+  // backfilled ACTIVE for every pre-existing row.
+  status    String   @default("ACTIVE")
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   org       Org      @relation(fields: [orgId], references: [id], onDelete: Cascade)
   role      Role     @relation(fields: [roleId], references: [id], onDelete: Restrict)
@@ -546,44 +882,45 @@ model Membership {
 }
 
 model Job {
-  id                  String               @id @default(cuid())
-  tenantId            String
-  clientOrgId         String
-  title               String
-  category            String?
-  scope               String
-  status              JobStatus            @default(PUBLISHED)
-  budgetType          String?
-  budgetMin           Decimal?             @db.Decimal(12, 2)
-  budgetMax           Decimal?             @db.Decimal(12, 2)
-  location            String?
-  latitude            Decimal?             @db.Decimal(10, 7)
-  longitude           Decimal?             @db.Decimal(10, 7)
-  locationSource      String? // "geocoded" | "manual"
+  id                   String                @id @default(cuid())
+  tenantId             String
+  clientOrgId          String
+  title                String
+  category             String?
+  scope                String
+  status               JobStatus             @default(PUBLISHED)
+  budgetType           String?
+  budgetMin            Decimal?              @db.Decimal(12, 2)
+  budgetMax            Decimal?              @db.Decimal(12, 2)
+  location             String?
+  latitude             Decimal?              @db.Decimal(10, 7)
+  longitude            Decimal?              @db.Decimal(10, 7)
+  locationSource       String? // "geocoded" | "manual"
   // ── Active-model fields ──────────────────────────────────────────────────
-  urgency             String? // low | medium | high | urgent
-  deadline            DateTime?
-  policyProfileId     String? // references PolicyRule group
-  scopeSnapshot       Json? // immutable snapshot at ACCEPTED
-  isOutOfTown         Boolean              @default(false) // travel assignment required
-  destinationCity     String? // filled when isOutOfTown = true
+  urgency              String? // low | medium | high | urgent
+  deadline             DateTime?
+  policyProfileId      String? // references PolicyRule group
+  scopeSnapshot        Json? // immutable snapshot at ACCEPTED
+  isOutOfTown          Boolean               @default(false) // travel assignment required
+  destinationCity      String? // filled when isOutOfTown = true
   // ─────────────────────────────────────────────────────────────────────────
-  bids                Bid[]
-  reservations        JobReservation[]
-  contract            Contract?
-  escrow              PaymentEscrow?
-  ratings             Rating[]
+  bids                 Bid[]
+  reservations         JobReservation[]
+  contract             Contract?
+  escrow               PaymentEscrow?
+  ratings              Rating[]
   communicationThreads CommunicationThread[]
-  timeEntries         TimeEntry[]
-  travelAssignments   TravelAssignment[]
-  buildOpsProject     BuildOpsProject?
-  bidsProjection      JobsBidsProjection?
-  tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  clientOrg           Org                  @relation(fields: [clientOrgId], references: [id], onDelete: Restrict)
-  project             Project?
-  createdAt           DateTime             @default(now())
-  updatedAt           DateTime             @updatedAt
-  deletedAt           DateTime?
+  timeEntries          TimeEntry[]
+  travelAssignments    TravelAssignment[]
+  buildOpsProject      BuildOpsProject?
+  bidsProjection       JobsBidsProjection?
+  tenant               Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  clientOrg            Org                   @relation(fields: [clientOrgId], references: [id], onDelete: Restrict)
+  project              Project?
+  worksiteBindings     WorksiteBinding[]
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  deletedAt            DateTime?
 
   @@index([tenantId, status])
   @@index([tenantId, clientOrgId])
@@ -623,6 +960,10 @@ model Contract {
   signedProAt        DateTime?
   pdfUrl             String?
   documentHash       String?
+  // Server-owned digest of immutable ORIGINAL PDF; legacy self-attested hashes do not qualify.
+  canonicalPdfSha256 String?
+  // Private immutable original generated from server-approved terms; never a public PDF URL.
+  canonicalPdfRef    String?
   // HelloSign / Dropbox Sign integration (1.4.A)
   helloSignRequestId String? // signature_request_id from HelloSign
   signingUrlClient   String? // embedded signing URL for client (expires)
@@ -663,14 +1004,14 @@ model Bid {
 }
 
 model Project {
-  id                            String               @id @default(cuid())
+  id                            String                      @id @default(cuid())
   tenantId                      String
-  jobId                         String               @unique
+  jobId                         String                      @unique
   assignedProOrgId              String
-  promotedFromBuildOpsProjectId String?              @unique
+  promotedFromBuildOpsProjectId String?                     @unique
   promotedAt                    DateTime?
   promotedByUserId              String?
-  status                        ProjectStatus        @default(OPEN)
+  status                        ProjectStatus               @default(OPEN)
   startAt                       DateTime?
   dueAt                         DateTime?
   milestones                    Milestone[]
@@ -678,18 +1019,18 @@ model Project {
   disputes                      Dispute[]
   lifecycleProjection           ProjectLifecycleProjection?
   escrow                        PaymentEscrow?
-  communicationThreads           CommunicationThread[]
-  tenant                        Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  job                           Job                  @relation(fields: [jobId], references: [id], onDelete: Restrict)
-  assignedProOrg                Org                  @relation(fields: [assignedProOrgId], references: [id], onDelete: Restrict)
+  communicationThreads          CommunicationThread[]
+  tenant                        Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  job                           Job                         @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  assignedProOrg                Org                         @relation(fields: [assignedProOrgId], references: [id], onDelete: Restrict)
   // Field Ops
   fieldUnits                    FieldUnit[]
   // Lien management
   lienCalendars                 LienCalendar[]
   // Weather alerts
   weatherAlerts                 WeatherAlert[]
-  createdAt                     DateTime             @default(now())
-  updatedAt                     DateTime             @updatedAt
+  createdAt                     DateTime                    @default(now())
+  updatedAt                     DateTime                    @updatedAt
 
   @@index([tenantId, status])
   @@index([tenantId, promotedFromBuildOpsProjectId])
@@ -844,7 +1185,7 @@ model Evidence {
   // Agro-specific fields to be fully utilized when AgroEvidenceItem migrates (Fase 2)
   mediaType                     String? // NOTE | PHOTO | VIDEO | DOCUMENT | EXTERNAL_URL | OTHER
   title                         String?
-  notes                         String?   @db.Text
+  notes                         String?      @db.Text
   fileUrl                       String?
   capturedById                  String?
   promotedFromBuildOpsProjectId String?
@@ -928,6 +1269,10 @@ model Rating {
 model AuditLog {
   id          String   @id @default(cuid())
   tenantId    String
+  /// Explicit verified organization of NEW audit records. Legacy NULL stays unclassified.
+  /// Agent-run finalization history may still be written without orgId and must
+  /// stay reachable only through already-authorized AgentRun IDs, not this column.
+  orgId       String?
   actorUserId String?
   entityType  String
   entityId    String
@@ -941,6 +1286,7 @@ model AuditLog {
   actor       User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, occurredAt])
+  @@index([tenantId, orgId, occurredAt])
   @@index([entityType, entityId])
 }
 
@@ -1010,6 +1356,8 @@ model DomainEventConsumption {
 model AgentRun {
   id                  String         @id @default(cuid())
   tenantId            String
+  // Nullable only for legacy runs; never infer a historical owner from client input.
+  orgId               String?
   agentType           String
   triggerType         String
   inputJson           Json
@@ -1039,6 +1387,7 @@ model AgentRun {
   updatedAt           DateTime       @updatedAt
 
   @@index([tenantId, status])
+  @@index([tenantId, orgId, createdAt])
   @@index([tenantId, agentType, status, createdAt])
   @@index([tenantId, correlationId])
   @@index([correlationId])
@@ -1095,11 +1444,21 @@ model AgentApproval {
   requestedAt       DateTime            @default(now())
   createdAt         DateTime            @default(now())
   updatedAt         DateTime            @updatedAt
+
+  // H05 (spec prometeo.tool-call-audit-lineage §3.3): estado de ejecución de la aprobación. Nulable, sin backfill.
+  // NOT_STARTED | EXECUTING | SUCCEEDED | FAILED. Las aprobaciones anteriores quedan en NULL (= sin dato).
+  executionStatus     String?
+  executionStartedAt  DateTime?
+  executionFinishedAt DateTime?
+  executionError      String?   @db.VarChar(500)
+  executionId         String?
+
   tenant            Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, status, requestedAt])
   @@index([tenantId, runId])
   @@index([tenantId, correlationId])
+  @@index([tenantId, status, executionStatus])
 }
 
 model DeveloperRuntimeSessionStore {
@@ -1339,9 +1698,9 @@ model CommunicationChannelAccount {
   createdAt         DateTime              @default(now())
   updatedAt         DateTime              @updatedAt
 
-  tenant    Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  org       Org?                 @relation(fields: [orgId], references: [id], onDelete: SetNull)
-  createdBy User?                @relation("CommunicationChannelAccountCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  tenant    Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  org       Org?                  @relation(fields: [orgId], references: [id], onDelete: SetNull)
+  createdBy User?                 @relation("CommunicationChannelAccountCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
   threads   CommunicationThread[]
 
   @@unique([tenantId, provider, phoneNumberId])
@@ -1407,12 +1766,19 @@ model Communication {
   deliveredAt       DateTime?
   readAt            DateTime?
   createdAt         DateTime                   @default(now())
+  // Conversation Intelligence (spec prometeo.conversation-intelligence, Ola 1): aditivos y nulables. `sequence` conserva el
+  // orden original del mensaje; `occurredAt` es null cuando la fuente no tiene tiempo por mensaje (nunca se inventa);
+  // `contentHash` es la huella del cuerpo original.
+  sequence          Int?
+  occurredAt        DateTime?
+  contentHash       String?
 
-  tenant Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   thread CommunicationThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
-  sender User?              @relation("CommunicationSender", fields: [senderUserId], references: [id], onDelete: SetNull)
+  sender User?               @relation("CommunicationSender", fields: [senderUserId], references: [id], onDelete: SetNull)
 
   @@unique([tenantId, provider, externalMessageId])
+  @@index([tenantId, threadId, sequence])
   @@index([tenantId, threadId, createdAt])
   @@index([tenantId, direction, createdAt])
   @@index([tenantId, status, createdAt])
@@ -1458,10 +1824,10 @@ model OutboundDelivery {
   createdAt         DateTime                   @default(now())
   updatedAt         DateTime                   @updatedAt
 
-  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   thread       CommunicationThread? @relation(fields: [threadId], references: [id], onDelete: SetNull)
-  notification Notification?       @relation(fields: [notificationId], references: [id], onDelete: SetNull)
-  requestedBy  User?               @relation("OutboundDeliveryRequestedBy", fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  notification Notification?        @relation(fields: [notificationId], references: [id], onDelete: SetNull)
+  requestedBy  User?                @relation("OutboundDeliveryRequestedBy", fields: [requestedByUserId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, channel, status, createdAt])
   @@index([tenantId, recipientPhone])
@@ -1586,8 +1952,9 @@ model FreeProject {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  timeEntries TimeEntry[]
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  timeEntries      TimeEntry[]
+  worksiteBindings WorksiteBinding[]
 
   @@index([tenantId, createdBy, status])
   @@index([tenantId, status])
@@ -1597,41 +1964,41 @@ model FreeProject {
 /// Supports realtime (timer) and manual (past entry) modes.
 /// Linked to a formal Job OR a FreeProject, never both.
 model TimeEntry {
-  id                 String    @id @default(cuid())
-  tenantId           String
-  orgId              String
-  createdBy          String
-  mode               String    @default("manual") // realtime | manual
-  purpose            String    @default("personal") // personal | payable | job_linked
-  jobId              String?
-  freeProjectId      String?
-  status             String    @default("completed") // running | paused | completed | pending_review | approved | deleted
-  startedAt          DateTime
-  endedAt            DateTime?
-  resumedAt          DateTime?
-  pausedAt           DateTime?
-  breakMinutes       Int       @default(0)
-  durationMinutes    Int?
-  accumulatedSeconds Int       @default(0)
-  hourlyRate         Decimal?  @db.Decimal(10, 2)
-  currency           String    @default("MXN")
-  location           String?
-  checkInLatitude       Decimal? @db.Decimal(10, 7)
-  checkInLongitude      Decimal? @db.Decimal(10, 7)
+  id                    String    @id @default(cuid())
+  tenantId              String
+  orgId                 String
+  createdBy             String
+  mode                  String    @default("manual") // realtime | manual
+  purpose               String    @default("personal") // personal | payable | job_linked
+  jobId                 String?
+  freeProjectId         String?
+  status                String    @default("completed") // running | paused | completed | pending_review | approved | deleted
+  startedAt             DateTime
+  endedAt               DateTime?
+  resumedAt             DateTime?
+  pausedAt              DateTime?
+  breakMinutes          Int       @default(0)
+  durationMinutes       Int?
+  accumulatedSeconds    Int       @default(0)
+  hourlyRate            Decimal?  @db.Decimal(10, 2)
+  currency              String    @default("MXN")
+  location              String?
+  checkInLatitude       Decimal?  @db.Decimal(10, 7)
+  checkInLongitude      Decimal?  @db.Decimal(10, 7)
   checkInDistanceMeters Int?
   checkInMethod         String? // "proximity_confirmed" | "proximity_auto" | "manual_tagged"
-  notes              String?
-  editedBy           String?
-  editReason         String?
-  contextEntityType  String? // e.g. FieldUnit, Job, Animal, CropLot
-  contextEntityId    String?
+  notes                 String?
+  editedBy              String?
+  editReason            String?
+  contextEntityType     String? // e.g. FieldUnit, Job, Animal, CropLot
+  contextEntityId       String?
   /// Idempotency key supplied by the client (Time Tracker local queue event id).
   /// Lets a retried "start timer" / "manual entry" sync resolve to the same
   /// row instead of inserting a duplicate payable time entry. Null for entries
   /// created through paths that don't originate from the offline-safe queue.
-  clientEventId      String?
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  clientEventId         String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   tenant      Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   job         Job?           @relation(fields: [jobId], references: [id], onDelete: SetNull)
@@ -1729,12 +2096,32 @@ model WorkspaceMemoryEntry {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  // ── C85 governance (see AgentMemory above for field semantics) ─────────────
+  sensitivity        String    @default("internal")
+  epistemicStatus    String    @default("remembered_context")
+  confidence         Float?
+  provenance         Json?
+  subjectType        String?
+  subjectId          String?
+  status             String    @default("active")
+  supersedesId       String?
+  supersededById     String?
+  correctedFromId    String?
+  conflictsWith      String[]  @default([])
+  invalidatedAt      DateTime?
+  invalidatedBy      String?
+  invalidationReason String?
+  retentionUntil     DateTime?
+
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, workspaceId, updatedAt])
   @@index([tenantId, workspaceId, kind, updatedAt])
   @@index([tenantId, workspaceId, runId])
   @@index([tenantId, workspaceId, taskId])
+  @@index([tenantId, workspaceId, status])
+  @@index([tenantId, subjectType, subjectId])
+  @@index([tenantId, retentionUntil])
 }
 
 /// Directional graph edge between two KnowledgeFacts.
@@ -1810,6 +2197,7 @@ model AgentWorkPlan {
   rejectedBy  String?
   cancelledAt DateTime?
   cancelledBy String?
+  version     Int       @default(1) // C46 — bumped on every revision of stepsJson
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -1846,6 +2234,12 @@ model AgentDelegation {
 
 /// Durable agent memory: session summaries, decisions, observations, action proposals.
 /// Scoped by (tenantId, projectId) — never cross-project. Importância 1-5.
+///
+/// C85 (Agent Memory governance): memory is context, never canonical truth or
+/// action authorization on its own (see `docs/specs/knowledge/agent-memory-governance.spec.md`).
+/// The governance fields below let callers distinguish remembered context from
+/// verified fact, track who/what produced a memory, and correct/invalidate/
+/// supersede entries without ever mutating history in place.
 model AgentMemory {
   id              String   @id @default(cuid())
   tenantId        String
@@ -1863,11 +2257,31 @@ model AgentMemory {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
+  // ── C85 governance ──────────────────────────────────────────────────────────
+  sensitivity        String    @default("internal") // public | internal | restricted | confidential
+  epistemicStatus    String    @default("remembered_context") // remembered_context | inference | verified_fact
+  confidence         Float? // 0..1 — only meaningful when epistemicStatus != verified_fact
+  provenance         Json? // { producedBy, method, model?, correlationId? } — how this memory came to exist
+  subjectType        String? // generic entity association, e.g. "project" | "job" | "milestone" | "vendor"
+  subjectId          String?
+  status             String    @default("active") // active | superseded | corrected | invalidated
+  supersedesId       String? // id of the memory this one replaces
+  supersededById     String? // id of the memory that replaced this one
+  correctedFromId    String? // id of the pre-correction version, when status = corrected's successor
+  conflictsWith      String[]  @default([]) // ids of other memories flagged as contradicting this one
+  invalidatedAt      DateTime?
+  invalidatedBy      String?
+  invalidationReason String?
+  retentionUntil     DateTime? // hard deletion boundary driven by sensitivity/retention policy
+
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, projectId, type, updatedAt])
   @@index([tenantId, agentId, sessionId])
   @@index([tenantId, projectId, importanceScore])
+  @@index([tenantId, projectId, status])
+  @@index([tenantId, subjectType, subjectId])
+  @@index([tenantId, retentionUntil])
 }
 
 /// Procedural memory for agents — inspired by Hermes skill_manager_tool.py.
@@ -1986,6 +2400,9 @@ model JobTask {
   deletedAt DateTime?
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  // Origen Agro durante la convergencia (T-051): AgroFarmTask.jobTaskId.
+  agroFarmTask AgroFarmTask?
 
   @@unique([jobId, promotedFromBuildOpsTaskId])
   @@index([tenantId, jobId, status])
@@ -2218,9 +2635,31 @@ model PrometeoDocument {
 
   tenant Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   chunks DocumentChunk[]
+  grants PrometeoDocumentGrant[]
 
+  // Composite identity: a grant can never refer to a different tenant/project.
+  @@unique([id, tenantId, projectId])
   @@index([tenantId, projectId, status])
   @@index([tenantId, sourceType])
+}
+
+model PrometeoDocumentGrant {
+  id              String    @id @default(cuid())
+  tenantId        String
+  documentId      String
+  projectId       String
+  recipientOrgId  String
+  grantedByUserId String
+  createdAt       DateTime  @default(now())
+  revokedAt       DateTime?
+  revokedByUserId String?
+
+  // Updates to a shared document's project/tenant require explicit grant cleanup.
+  // NEVER cascade a project change into an existing approval.
+  document PrometeoDocument @relation(fields: [documentId, tenantId, projectId], references: [id, tenantId, projectId], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([documentId, recipientOrgId])
+  @@index([tenantId, recipientOrgId, projectId, revokedAt])
 }
 
 /// A text chunk of a PrometeoDocument with its embedding vector (stored as JSON float array).
@@ -2314,7 +2753,7 @@ model WorkOrder {
 
 /// Persistent log of every AI model call — enables cost tracking, routing analytics and future training data.
 model AiInteractionLog {
-  id                  String   @id @default(cuid())
+  id                  String        @id @default(cuid())
   tenantId            String?
   agentId             String?
   projectId           String?
@@ -2323,24 +2762,64 @@ model AiInteractionLog {
   provider            String
   modelSlug           String
   modelName           String?
-  inputLength         Int      @default(0)
-  outputLength        Int      @default(0)
+  inputLength         Int           @default(0)
+  outputLength        Int           @default(0)
   inputTokens         Int?
   outputTokens        Int?
-  estimatedCostUsd    Decimal? @db.Decimal(10, 6)
+  estimatedCostUsd    Decimal?      @db.Decimal(10, 6)
   latencyMs           Int?
   routeReason         String?
-  fallbackUsed        Boolean  @default(false)
-  success             Boolean  @default(true)
+  fallbackUsed        Boolean       @default(false)
+  success             Boolean       @default(true)
   errorMessage        String?
   threadId            String?
-  eligibleForTraining Boolean  @default(false)
-  createdAt           DateTime @default(now())
+  eligibleForTraining Boolean       @default(false)
+  // C39 — who/under which policy this route was taken (all additive, nullable).
+  orgId               String?
+  actorRoles          String? // comma-separated roles of the authenticated actor
+  privacyLevel        String? // requested privacy level (local_only | sensitive | ...)
+  policyDecision      String? // private_enforced | standard | denied
+  // C39 — catálogo de precios (aditivo, nullable): qué entrada del catálogo justificó el costo y su base.
+  // `modelName` (arriba) es la identidad real del modelo reportada por el proveedor.
+  priceId             String?
+  costBasis           String? // catalog | unknown (null = cálculo legado o sin intentar)
+  price               AiModelPrice? @relation(fields: [priceId], references: [id], onDelete: Restrict)
+  createdAt           DateTime      @default(now())
 
   @@index([tenantId, taskType, createdAt])
   @@index([provider, modelSlug, createdAt])
   @@index([agentId, projectId, createdAt])
   @@index([threadId])
+  @@index([priceId])
+}
+
+/// C39 — Catálogo GLOBAL de plataforma de precios de modelos de IA (lo que Semse paga al proveedor).
+/// EXCEPCIÓN autorizada por el dueño a la regla de tenantId (solo este modelo). Entradas inmutables:
+/// un cambio de precio cierra la vigencia anterior y abre otra. La exclusión de intervalos solapados,
+/// los CHECK y los triggers de inmutabilidad viven en la migración SQL (Prisma no los modela).
+/// Spec: docs/specs/prometeo/ai-pricing-catalog.spec.md
+model AiModelPrice {
+  id                   String             @id @default(cuid())
+  provider             String
+  modelSlug            String
+  providerModelName    String
+  inputPer1K           Decimal            @db.Decimal(14, 8)
+  outputPer1K          Decimal            @db.Decimal(14, 8)
+  currency             String             @default("USD")
+  /// Vigencia semicerrada [effectiveFrom, effectiveTo); effectiveTo nulo = abierta.
+  effectiveFrom        DateTime
+  effectiveTo          DateTime?
+  pricingSchemaVersion Int                @default(1)
+  metadataJson         Json               @default("{}")
+  /// Fuente oficial del proveedor (D2): url, fecha de publicación (si consta) y de comprobación.
+  sourceUrl            String
+  sourcePublishedAt    DateTime?
+  sourceCheckedAt      DateTime
+  createdBy            String
+  createdAt            DateTime           @default(now())
+  logs                 AiInteractionLog[]
+
+  @@index([provider, modelSlug, providerModelName, effectiveFrom])
 }
 
 // ── Contractor CRM ────────────────────────────────────────────────────────────
@@ -2384,9 +2863,9 @@ model ContractorLead {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant               Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   communicationThreads CommunicationThread[]
-  contactIdentities   ContactIdentity[]
+  contactIdentities    ContactIdentity[]
 
   @@index([tenantId, orgId, status, createdAt])
   @@index([tenantId, status])
@@ -2437,7 +2916,7 @@ model WorkerApplication {
 
 /// Persistent log of AI system posture incidents detected by Mission Control.
 model MissionControlIncident {
-  id              String   @id @default(cuid())
+  id              String    @id @default(cuid())
   tenantId        String?
   source          String
   posture         String
@@ -2445,9 +2924,9 @@ model MissionControlIncident {
   title           String
   detail          String
   alertIds        String[]
-  kind            String   @default("ai")
+  kind            String    @default("ai")
   orgId           String?
-  status          String   @default("OPEN")
+  status          String    @default("OPEN")
   actorUserId     String?
   targetType      String?
   targetId        String?
@@ -2455,8 +2934,8 @@ model MissionControlIncident {
   runbookId       String?
   actionReceiptId String?
   resolvedAt      DateTime?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   @@index([tenantId, createdAt])
   @@index([tenantId, status, createdAt])
@@ -3263,6 +3742,10 @@ model WeatherAlert {
 model AgroFarm {
   id            String   @id @default(cuid())
   ownerId       String?
+  // Tenant de la finca (T-051). Opcional: las fincas sin tenant siguen solo con
+  // AgroFarmTask; con tenant, sus tareas se reflejan en JobTask(domain="agro").
+  tenantId      String?
+  tenant        Tenant?  @relation(fields: [tenantId], references: [id], onDelete: SetNull)
   name          String
   operationType String   @default("LIVESTOCK") // LIVESTOCK | MIXED | CROP
   locationLabel String?
@@ -3270,26 +3753,30 @@ model AgroFarm {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  units             AgroFarmUnit[]
-  animals           AgroAnimal[]
-  animalGroups      AgroAnimalGroup[]
-  tasks             AgroFarmTask[]
-  inventoryItems    AgroInventoryItem[]
-  movements         AgroInventoryMovement[]
-  costEntries       AgroCostEntry[]
-  evidence          AgroEvidenceItem[]
-  auditEvents       AgroAuditEvent[]
-  productionCycles  AgroProductionCycle[]
-  cropCycles        AgroCropCycle[]
-  inputApplications AgroInputApplication[]
-  harvestRecords    AgroHarvestRecord[]
-  traceability      AgroTraceabilityEvent[]
-  complianceChecks  AgroComplianceCheck[]
-  productionRecords AgroProductionRecord[]
-  saleRecords       AgroSaleRecord[]
-  evidenceRecords   Evidence[]            @relation("EvidenceToFarm")
+  units                   AgroFarmUnit[]
+  animals                 AgroAnimal[]
+  animalGroups            AgroAnimalGroup[]
+  tasks                   AgroFarmTask[]
+  inventoryItems          AgroInventoryItem[]
+  movements               AgroInventoryMovement[]
+  costEntries             AgroCostEntry[]
+  evidence                AgroEvidenceItem[]
+  auditEvents             AgroAuditEvent[]
+  productionCycles        AgroProductionCycle[]
+  cropCycles              AgroCropCycle[]
+  inputApplications       AgroInputApplication[]
+  harvestRecords          AgroHarvestRecord[]
+  traceability            AgroTraceabilityEvent[]
+  complianceChecks        AgroComplianceCheck[]
+  productionRecords       AgroProductionRecord[]
+  saleRecords             AgroSaleRecord[]
+  evidenceRecords         Evidence[]                   @relation("EvidenceToFarm")
+  members                 AgroFarmMember[]
+  incidents               AgroIncident[]
+  capabilityVerifications AgroCapabilityVerification[]
 
   @@index([ownerId])
+  @@index([tenantId])
 }
 
 model AgroFarmUnit {
@@ -3307,6 +3794,7 @@ model AgroFarmUnit {
   animals      AgroAnimal[]
   animalGroups AgroAnimalGroup[]
   cropCycles   AgroCropCycle[]
+  incidents    AgroIncident[]
 
   @@index([farmId])
 }
@@ -3336,6 +3824,8 @@ model AgroAnimal {
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt
 
+  incidents AgroIncident[]
+
   @@index([farmId])
   @@index([currentUnitId])
   @@index([status])
@@ -3362,6 +3852,8 @@ model AgroAnimalGroup {
   notes             String?       @db.Text
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
+
+  incidents AgroIncident[]
 
   @@index([farmId])
   @@index([currentUnitId])
@@ -3434,6 +3926,9 @@ model AgroFarmTask {
   blockReason  String?
   cancelReason String?
   notes        String?   @db.Text
+  // Espejo en JobTask(domain="agro") mientras dura la convergencia (T-051).
+  jobTaskId    String?   @unique
+  jobTask      JobTask?  @relation(fields: [jobTaskId], references: [id], onDelete: SetNull)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
@@ -3456,6 +3951,7 @@ model AgroInventoryItem {
   updatedAt    DateTime @updatedAt
 
   movements AgroInventoryMovement[]
+  incidents AgroIncident[]
 
   @@index([farmId])
   @@index([category])
@@ -3526,17 +4022,17 @@ model AgroEvidenceItem {
 }
 
 model AgroAuditEvent {
-  id         String   @id @default(cuid())
-  farmId     String
-  farm       AgroFarm @relation(fields: [farmId], references: [id], onDelete: Cascade)
-  actorId    String?
-  entityType String
-  entityId   String
-  action     String
-  before     Json?
-  after      Json?
-  source     String   @default("SYSTEM") // WEB | MOBILE | SYNC | SYSTEM | IMPORT
-  createdAt  DateTime @default(now())
+  id            String   @id @default(cuid())
+  farmId        String
+  farm          AgroFarm @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  actorId       String?
+  entityType    String
+  entityId      String
+  action        String
+  before        Json?
+  after         Json?
+  source        String   @default("SYSTEM") // WEB | MOBILE | SYNC | SYSTEM | IMPORT
+  createdAt     DateTime @default(now())
   // Clave de idempotencia de la cola offline: solo la llevan los marcadores de
   // sync. NULL en el resto de eventos de auditoria, y Postgres no considera
   // iguales dos NULL, asi que el unique no los afecta.
@@ -3593,6 +4089,7 @@ model AgroCropCycle {
 
   inputApplications AgroInputApplication[]
   harvestRecords    AgroHarvestRecord[]
+  incidents         AgroIncident[]
 
   @@index([farmId, status])
 }
@@ -3676,6 +4173,237 @@ model AgroComplianceCheck {
 
   @@index([farmId, status])
   @@index([farmId, checkType])
+}
+
+// ── Agro Workforce & IncidentOps (docs/specs/agro/AGRO_AS_IS_AUDIT_2026-09-25.md) ──
+// Aislamiento: la finca es la frontera (AgroFarm.ownerId), igual que el resto
+// de Agro. Sin tenantId porque ningún modelo Agro lo tiene todavía. Auditoría
+// y timeline: AgroAuditEvent. Evidencia: AgroEvidenceItem. Tareas: referencia
+// polimórfica AgroTaskRef (AGRO_FARM_TASK | JOB_TASK), sin FK a AgroFarmTask.
+
+/// Membresía de recurso de una finca. El propietario es implícito (AgroFarm.ownerId).
+model AgroFarmMember {
+  id          String   @id @default(cuid())
+  farmId      String
+  farm        AgroFarm @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  userId      String
+  role        String // MANAGER | SUPERVISOR | WORKER | TECHNICIAN | SPECIALIST | VETERINARIAN | AGRONOMIST
+  // INVITED | ACTIVE | SUSPENDED | REVOKED — mismo vocabulario que Membership.status.
+  status      String   @default("ACTIVE")
+  displayName String?
+  invitedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([farmId, userId])
+  @@index([userId, status])
+}
+
+/// Oficio agrícola (Porcicultor, Tractorista, Veterinario…). Catálogo global extensible.
+model AgroRole {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  name        String
+  sector      String // ANIMAL_PRODUCTION | CROP_PRODUCTION | MACHINERY | PROFESSIONAL | GENERAL
+  species     String? // PIG | CATTLE | CHICKEN | BEE | … cuando el oficio es específico de especie
+  description String?
+  isSystem    Boolean  @default(false)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  specialties AgroRoleSpecialty[]
+  workers     AgroWorkerRole[]
+
+  @@index([sector])
+}
+
+/// Especialidad (Maternidad porcina, Ganado lechero, Fertirrigación…).
+model AgroSpecialty {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  name        String
+  sector      String
+  species     String?
+  description String?
+  isSystem    Boolean  @default(false)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  roles        AgroRoleSpecialty[]
+  capabilities AgroCapability[]
+
+  @@index([sector])
+}
+
+/// Una especialidad puede pertenecer a uno o varios oficios.
+model AgroRoleSpecialty {
+  roleId      String
+  specialtyId String
+  role        AgroRole      @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  specialty   AgroSpecialty @relation(fields: [specialtyId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, specialtyId])
+  @@index([specialtyId])
+}
+
+/// Algo concreto que una persona puede ejecutar. Jerárquico vía parentId.
+model AgroCapability {
+  id                   String           @id @default(cuid())
+  key                  String           @unique
+  name                 String
+  description          String?
+  category             String // FEEDING | ANIMAL_HANDLING | HEALTH_WELFARE | CLEANING_BIOSECURITY | MACHINERY | LAND_PREPARATION | IRRIGATION | HARVEST | PROCEDURE | OTHER
+  specialtyId          String?
+  specialty            AgroSpecialty?   @relation(fields: [specialtyId], references: [id], onDelete: SetNull)
+  parentId             String?
+  parent               AgroCapability?  @relation("AgroCapabilityHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children             AgroCapability[] @relation("AgroCapabilityHierarchy")
+  // Solo roles profesionales de finca (VETERINARIAN | AGRONOMIST | TECHNICIAN | SPECIALIST) pueden verificarla.
+  requiresProfessional Boolean          @default(false)
+  // La verificación exige al menos una evidencia (AgroEvidenceItem).
+  evidenceRequired     Boolean          @default(true)
+  // Vigencia por defecto de una verificación, en días (null = no expira).
+  validityDays         Int?
+  isSystem             Boolean          @default(false)
+  active               Boolean          @default(true)
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  workers       AgroWorkerCapability[]
+  verifications AgroCapabilityVerification[]
+
+  @@index([specialtyId])
+  @@index([parentId])
+  @@index([category])
+}
+
+/// Oficio asignado o declarado por una persona (User.id). Portable entre fincas.
+model AgroWorkerRole {
+  id           String   @id @default(cuid())
+  userId       String
+  roleId       String
+  role         AgroRole @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  isPrimary    Boolean  @default(false)
+  source       String   @default("SELF_REPORTED") // SELF_REPORTED | ASSIGNED | IMPORT
+  farmId       String? // finca en cuyo contexto se asignó
+  assignedById String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([userId, roleId])
+  @@index([userId])
+}
+
+/// Capacidad de una persona. Única por persona + capacidad; el historial vive
+/// en AgroCapabilityVerification y AgroAuditEvent.
+model AgroWorkerCapability {
+  id                 String         @id @default(cuid())
+  userId             String
+  capabilityId       String
+  capability         AgroCapability @relation(fields: [capabilityId], references: [id], onDelete: Restrict)
+  level              String         @default("BASIC") // BASIC | INTERMEDIATE | ADVANCED | EXPERT
+  // SELF_REPORTED | IN_REVIEW | VERIFIED | REJECTED | EXPIRED | REVOKED
+  status             String         @default("SELF_REPORTED")
+  source             String         @default("SELF_REPORTED") // SELF_REPORTED | ASSIGNED | VERIFICATION | IMPORT
+  farmId             String? // finca del último cambio (contexto de auditoría)
+  acquiredAt         DateTime?
+  expiresAt          DateTime?
+  verifiedAt         DateTime?
+  lastVerificationId String?
+  metadata           Json?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  verifications AgroCapabilityVerification[]
+
+  @@unique([userId, capabilityId])
+  @@index([userId, status])
+  @@index([capabilityId, status])
+}
+
+/// Registro append-only de cada verificación, rechazo o revocación.
+model AgroCapabilityVerification {
+  id                 String               @id @default(cuid())
+  workerCapabilityId String
+  workerCapability   AgroWorkerCapability @relation(fields: [workerCapabilityId], references: [id], onDelete: Cascade)
+  capabilityId       String
+  capability         AgroCapability       @relation(fields: [capabilityId], references: [id], onDelete: Restrict)
+  userId             String // trabajador verificado
+  verifierId         String
+  verifierFarmRole   String // rol de finca con el que actuó el verificador
+  farmId             String
+  farm               AgroFarm             @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  method             String // DIRECT_OBSERVATION | PRACTICAL_TEST | DOCUMENT_REVIEW | CERTIFICATE | INTERVIEW | OTHER
+  result             String // APPROVED | REJECTED | REVOKED
+  levelAssessed      String?
+  evidenceIds        String[]             @default([]) // AgroEvidenceItem.id de la misma finca
+  notes              String?              @db.Text
+  verifiedAt         DateTime             @default(now())
+  expiresAt          DateTime?
+  createdAt          DateTime             @default(now())
+
+  @@index([workerCapabilityId, verifiedAt])
+  @@index([userId])
+  @@index([farmId, verifiedAt])
+}
+
+/// Incidencia operacional de finca (salud/bienestar, agua, bioseguridad, infraestructura…).
+model AgroIncident {
+  id                String             @id @default(cuid())
+  farmId            String
+  farm              AgroFarm           @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  farmUnitId        String?
+  farmUnit          AgroFarmUnit?      @relation(fields: [farmUnitId], references: [id], onDelete: SetNull)
+  animalId          String?
+  animal            AgroAnimal?        @relation(fields: [animalId], references: [id], onDelete: SetNull)
+  animalGroupId     String?
+  animalGroup       AgroAnimalGroup?   @relation(fields: [animalGroupId], references: [id], onDelete: SetNull)
+  cropCycleId       String?
+  cropCycle         AgroCropCycle?     @relation(fields: [cropCycleId], references: [id], onDelete: SetNull)
+  // Maquinaria/equipo o insumo afectado (AgroInventoryItem, categoría EQUIPMENT/FEED/…)
+  inventoryItemId   String?
+  inventoryItem     AgroInventoryItem? @relation(fields: [inventoryItemId], references: [id], onDelete: SetNull)
+  reportedById      String
+  assignedToId      String?
+  // AgroTaskRef: tarea canónica relacionada, sin FK para no acoplar a AgroFarmTask.
+  relatedTaskSource String? // AGRO_FARM_TASK | JOB_TASK
+  relatedTaskId     String?
+  // ANIMAL_INJURY | ANIMAL_ILLNESS_OBSERVED | ANIMAL_MORTALITY | ANIMAL_ESCAPE | WATER_SHORTAGE | FEED_SHORTAGE
+  // BIOSECURITY_RISK | INFRASTRUCTURE_DAMAGE | EQUIPMENT_FAILURE | CROP_DAMAGE | PEST_OBSERVED | IRRIGATION_FAILURE
+  // SAFETY_HAZARD | OTHER
+  type              String
+  severity          String             @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  // false mientras la severidad sea sugerida (reporte de campo o Prometeo) y nadie con autoridad la confirme.
+  severityConfirmed Boolean            @default(false)
+  // OPEN | TRIAGED | IN_PROGRESS | RESOLVED | CLOSED | CANCELLED | DUPLICATE
+  status            String             @default("OPEN")
+  title             String
+  description       String?            @db.Text
+  occurredAt        DateTime?
+  detectedAt        DateTime           @default(now())
+  triagedAt         DateTime?
+  resolvedAt        DateTime?
+  closedAt          DateTime?
+  resolution        String?            @db.Text
+  duplicateOfId     String?
+  cancelReason      String?
+  source            String             @default("WEB") // WEB | MOBILE | SYNC | PROMETEO | API
+  clientEventId     String? // idempotencia de reportes offline/reintentos
+  metadata          Json?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  @@unique([farmId, clientEventId])
+  @@index([farmId, status])
+  @@index([farmId, severity])
+  @@index([farmId, type])
+  @@index([assignedToId, status])
+  @@index([reportedById])
+  @@index([animalId])
+  @@index([animalGroupId])
+  @@index([farmUnitId])
 }
 
 // ── SPEC-AUT-001 — Permanent Loops v1 (ADR-021 §4.4) ─────────────────────────
@@ -3992,16 +4720,16 @@ enum PrometeoProposedActionStatus {
 }
 
 model PrometeoProposedAction {
-  id                String                        @id @default(cuid())
+  id                String                       @id @default(cuid())
   tenantId          String
   orgId             String
   actorId           String
   namespace         String
   name              String
   approvalPolicy    String
-  status            PrometeoProposedActionStatus  @default(PROPOSED)
+  status            PrometeoProposedActionStatus @default(PROPOSED)
   inputJson         Json
-  requiredApprovals String[]                      @default([])
+  requiredApprovals String[]                     @default([])
   approvedBy        String?
   approvedAt        DateTime?
   rejectedBy        String?
@@ -4009,8 +4737,8 @@ model PrometeoProposedAction {
   rejectionReason   String?
   executedAt        DateTime?
   resultJson        Json?
-  createdAt         DateTime                      @default(now())
-  updatedAt         DateTime                      @updatedAt
+  createdAt         DateTime                     @default(now())
+  updatedAt         DateTime                     @updatedAt
 
   @@index([tenantId, status, createdAt])
   @@map("prometeo_proposed_action")
@@ -4028,7 +4756,1121 @@ model PrometeoToolInvocationAudit {
   requestId     String
   occurredAt    DateTime @default(now())
 
+  // H05 (spec prometeo.tool-call-audit-lineage): ciclo de vida y lineage por ejecución. Todo nulable y SIN backfill:
+  // las filas históricas quedan intactas y el código anterior ignora estas columnas.
+  executionId      String?   @unique
+  source           String?
+  runId            String?
+  sessionId        String?
+  threadId         String?
+  projectId        String?
+  agentId          String?
+  approvalId       String?
+  proposedActionId String?
+  policyVersion    String?
+  startedAt        DateTime?
+  completedAt      DateTime?
+  durationMs       Int?
+  inputDigest      String?
+  outputDigest     String?
+  inputSummary     String?   @db.VarChar(500)
+  outputSummary    String?   @db.VarChar(500)
+  errorCode        String?
+  redactionVersion String?
+  expiresAt        DateTime?
+
   @@index([tenantId, occurredAt])
   @@index([tenantId, status, occurredAt])
+  @@index([tenantId, projectId, startedAt])
+  @@index([tenantId, runId])
+  @@index([status, startedAt])
+  @@index([expiresAt])
   @@map("prometeo_tool_invocation_audit")
+}
+
+// ── LiveSession (spec: docs/specs/prometeo/live-sessions.spec.md, ADR-026) ──
+// Sesión de vídeo/audio en vivo (inspection|assist) atada a un Job/Project.
+// FSM: docs/foundation/STATE_MACHINES.md §LiveSession. NO muta la FSM de esos
+// recursos. Aditivo; sin backfill.
+
+enum LiveSessionStatus {
+  REQUESTED
+  PERMISSION_PENDING
+  CONNECTING
+  ACTIVE
+  PAUSED
+  ENDING
+  ENDED
+  CANCELLED
+  FAILED
+}
+
+enum LiveSessionScopeType {
+  job
+  project
+}
+
+enum LiveSessionPurpose {
+  inspection
+  assist
+}
+
+enum LiveSessionParticipantRole {
+  owner
+  inspector
+  assistant
+  observer
+}
+
+model LiveSession {
+  id             String               @id @default(cuid())
+  tenantId       String
+  scopeType      LiveSessionScopeType
+  scopeId        String
+  purpose        LiveSessionPurpose
+  status         LiveSessionStatus    @default(REQUESTED)
+  version        Int                  @default(0)
+  createdById    String
+  idempotencyKey String
+  expiresAt      DateTime?
+  endedAt        DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  tenant       Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy    User                     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  participants LiveSessionParticipant[]
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, scopeType, scopeId, status])
+  @@index([tenantId, createdById, createdAt])
+  @@index([status, expiresAt])
+  @@map("live_session")
+}
+
+model LiveSessionParticipant {
+  id          String                     @id @default(cuid())
+  tenantId    String
+  sessionId   String
+  userId      String
+  role        LiveSessionParticipantRole
+  invitedById String
+  joinedAt    DateTime?
+  leftAt      DateTime?
+  createdAt   DateTime                   @default(now())
+
+  session LiveSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, userId])
+  @@index([tenantId, userId])
+  @@index([sessionId])
+  @@map("live_session_participant")
+}
+
+// ─── Capability Reality Registry (Phase 1 — Reliability substrate) ───────
+//
+// General-purpose reality-tracking for product/engineering capabilities.
+// Not the same as the Phase 2 Agent Capability Protocol (risk ceilings,
+// tool bindings, offline modes) — this is the simpler "is X actually done
+// and healthy, with what evidence" registry that supersedes manual
+// spreadsheet-style audits (see SEMSE_EXECUTION_LEDGER.md).
+//
+// Maturity ladder (reconciled from 08_EXECUTION_LEDGER_TEMPLATE.md and
+// 03_PROTOCOLS_AND_CONTRACTS.md §3.2, which used DEPLOYED vs BETA at the
+// same rung — DEPLOYED chosen as the more concrete, checkable state):
+//   DESIGNED -> IMPLEMENTED -> TESTED -> INTEGRATED -> DEPLOYED -> VERIFIED -> PRODUCTION
+
+enum CapabilityMaturity {
+  DESIGNED
+  IMPLEMENTED
+  TESTED
+  INTEGRATED
+  DEPLOYED
+  VERIFIED
+  PRODUCTION
+}
+
+enum CapabilityHealth {
+  HEALTHY
+  DEGRADED
+  BROKEN
+  UNKNOWN
+}
+
+enum CapabilityEvidenceKind {
+  TEST
+  DEPLOYMENT
+  PRODUCTION_OBSERVATION
+  ADR
+}
+
+enum GoldenRegressionStatus {
+  PASSING
+  FAILING
+  NOT_WIRED
+}
+
+// Lifecycle/reachability is a DIFFERENT axis from maturity (ADR-037, AG-03):
+// maturity answers "how much evidence backs this," reachability answers
+// "does anything real invoke it, and should it." A role can be maturity
+// INTEGRATED (a real, tested production-entrypoint chain exists) while its
+// reachability is DEPRECATED (the ADR decided this specific path should
+// stop receiving investment) — the two must never be collapsed into one
+// field, or a DEPRECATE-the-path decision silently reads as
+// DEPRECATE-the-capability for a role whose real feature lives elsewhere
+// (see the `agent-role:project-copilot` seed row and its regression test).
+enum CapabilityReachability {
+  PRODUCTION_REACHABLE
+  INTEGRATION_ONLY
+  DESIGNED_BUT_UNWIRED
+  DEPRECATED
+}
+
+model Capability {
+  id           String                  @id @default(cuid())
+  key          String                  @unique
+  domain       String
+  description  String
+  maturity     CapabilityMaturity
+  health       CapabilityHealth        @default(UNKNOWN)
+  reachability CapabilityReachability?
+  ownerModule  String
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
+
+  evidence CapabilityEvidence[]
+
+  @@index([domain])
+  @@index([maturity])
+  @@index([health])
+  @@index([reachability])
+  @@map("capability")
+}
+
+model CapabilityEvidence {
+  id           String                 @id @default(cuid())
+  capabilityId String
+  kind         CapabilityEvidenceKind
+  reference    String
+  note         String?
+  recordedAt   DateTime               @default(now())
+
+  capability Capability @relation(fields: [capabilityId], references: [id], onDelete: Cascade)
+
+  @@index([capabilityId])
+  @@map("capability_evidence")
+}
+
+model GoldenRegression {
+  id             String                 @id @default(cuid())
+  key            String                 @unique
+  description    String
+  expectedResult String
+  testReference  String
+  status         GoldenRegressionStatus @default(NOT_WIRED)
+  lastCheckedAt  DateTime?
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+
+  @@index([status])
+  @@map("golden_regression")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// SEMSE Knowledge Contributor Program (docs/specs/core/knowledge-contributor-program).
+// Trade-agnostic; the first seeded mission targets electricians. Public
+// pages: /contributors, /contributors/terms, /contributors/dashboard.
+// Provenance chain: KnowledgeAsset -> KnowledgeExtraction -> RAG ingestion
+// (external, not modeled here) always keeps submissionId/assetId/model/
+// version so derived knowledge can be traced back to source evidence.
+// ─────────────────────────────────────────────────────────────────────────
+
+enum KnowledgeMissionStatus {
+  DRAFT
+  PUBLISHED
+  PAUSED
+  CLOSED
+  ARCHIVED
+}
+
+enum KnowledgeMissionAcceptanceStatus {
+  ACCEPTED
+  IN_PROGRESS
+  SUBMITTED
+  CANCELLED
+  EXPIRED
+}
+
+// Mirrors the contract states in the program's public terms (docs/specs) —
+// never collapse REJECTED into a delete; appeal/correction flow needs it.
+enum KnowledgeSubmissionStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  CHANGES_REQUESTED
+  APPROVED
+  REJECTED
+  PAYMENT_PENDING
+  PAID
+  DISPUTED
+  CANCELLED
+}
+
+enum KnowledgeAssetKind {
+  VIDEO
+  IMAGE
+  AUDIO
+  TEXT
+}
+
+enum KnowledgeAssetClipRole {
+  BEFORE
+  PLANNING
+  EXECUTION
+  PROBLEM_CORRECTION
+  RESULT
+  OTHER
+}
+
+enum KnowledgeAssetProcessingStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+enum KnowledgeReviewDecision {
+  APPROVED
+  REJECTED
+  CHANGES_REQUESTED
+}
+
+enum KnowledgeAppealStatus {
+  OPEN
+  UNDER_REVIEW
+  UPHELD
+  OVERTURNED
+}
+
+// Pipeline stages from AGENTS.md's Prometeo intake — each row is one stage
+// output for one asset (or the whole submission), never original evidence.
+enum KnowledgeExtractionKind {
+  TRANSCRIPTION
+  SEGMENTATION
+  ENTITY
+  TASK_STEP
+  MEASUREMENT
+  TOOL_MATERIAL
+  PROBLEM_SOLUTION
+  QUALITY_FLAG
+}
+
+enum KnowledgeExtractionStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+// PR-6 (docs/specs/core/knowledge-contributor-evidence-promotion.spec.md):
+// an editorial decision, not a fact — unlike Observation's correction
+// fields, this has no "already decided" conflict guard. PENDING is the only
+// non-terminal value; PROMOTED and REJECTED are both freely reachable from
+// each other (a reviewer can change their mind), just never back to
+// PENDING.
+enum ObservationPromotionStatus {
+  PENDING
+  PROMOTED
+  REJECTED
+}
+
+enum ContributorRewardStatus {
+  PENDING_REVIEW
+  APPROVED
+  PAYMENT_PENDING
+  PAID
+  BLOCKED_NO_PAYOUT_ACCOUNT
+  FAILED
+  REVERSED
+}
+
+model ContributorProfile {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String   @unique
+  trade     String   @default("electrician")
+  status    String   @default("active") // active | suspended
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status])
+}
+
+// Not tenant-scoped: one global, versioned policy document for the whole
+// program (spec §4 "Actualizaciones" — v1.0 acceptance must remain on
+// record even once v1.1 exists). contentHash lets ContributorConsent pin
+// the exact text a user accepted without duplicating it per consent row.
+model ContributorTermsVersion {
+  id          String   @id @default(cuid())
+  version     String   @unique // "1.0"
+  effectiveAt DateTime
+  contentEs   String   @db.Text
+  contentEn   String   @db.Text
+  contentHash String
+  isActive    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  consents ContributorConsent[]
+
+  @@index([isActive])
+}
+
+// Immutable by design: no update/delete path is exposed by the service —
+// spec §5 requires an auditable, unrevisable acceptance record per version.
+model ContributorConsent {
+  id               String   @id @default(cuid())
+  tenantId         String
+  userId           String
+  termsVersionId   String
+  termsContentHash String
+  locale           String
+  source           String   @default("CONTRIBUTOR_PROGRAM")
+  checkboxesJson   Json
+  acceptedAt       DateTime @default(now())
+
+  tenant       Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user         User                    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  termsVersion ContributorTermsVersion @relation(fields: [termsVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, termsVersionId])
+  @@index([tenantId, userId])
+}
+
+model KnowledgeMission {
+  id                     String                 @id @default(cuid())
+  tenantId               String
+  title                  String
+  trade                  String
+  category               String
+  description            String                 @db.Text
+  difficulty             String // beginner | intermediate | advanced
+  requirementsJson       Json
+  evidenceRequestedJson  Json
+  acceptanceCriteriaJson Json
+  baseCompensationCents  Int
+  currency               String                 @default("USD")
+  bonusJson              Json?
+  deadlineAt             DateTime?
+  maxParticipants        Int?
+  status                 KnowledgeMissionStatus @default(DRAFT)
+  version                Int                    @default(1)
+  isDemo                 Boolean                @default(false)
+  createdByUserId        String
+  createdAt              DateTime               @default(now())
+  updatedAt              DateTime               @updatedAt
+
+  tenant      Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy   User                         @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
+  acceptances KnowledgeMissionAcceptance[]
+  submissions KnowledgeSubmission[]
+
+  @@index([tenantId, status])
+  @@index([tenantId, trade, status])
+}
+
+// Pins compensation/currency/deadline at acceptance time (spec §4 "No
+// modificar retroactivamente el pago de una misión ya aceptada") — later
+// edits to KnowledgeMission (a new .version) never change these snapshots.
+model KnowledgeMissionAcceptance {
+  id                        String                           @id @default(cuid())
+  tenantId                  String
+  missionId                 String
+  missionVersionSnapshot    Int
+  userId                    String
+  compensationCentsSnapshot Int
+  currencySnapshot          String
+  deadlineAtSnapshot        DateTime?
+  status                    KnowledgeMissionAcceptanceStatus @default(ACCEPTED)
+  acceptedAt                DateTime                         @default(now())
+  updatedAt                 DateTime                         @updatedAt
+
+  tenant      Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  mission     KnowledgeMission      @relation(fields: [missionId], references: [id], onDelete: Cascade)
+  user        User                  @relation(fields: [userId], references: [id], onDelete: Restrict)
+  submissions KnowledgeSubmission[]
+
+  @@unique([missionId, userId])
+  @@index([tenantId, userId, status])
+}
+
+model KnowledgeSubmission {
+  id           String                    @id @default(cuid())
+  tenantId     String
+  acceptanceId String
+  missionId    String
+  userId       String
+  status       KnowledgeSubmissionStatus @default(DRAFT)
+  notes        String?                   @db.Text
+  version      Int                       @default(1)
+  submittedAt  DateTime?
+  createdAt    DateTime                  @default(now())
+  updatedAt    DateTime                  @updatedAt
+
+  tenant             Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  acceptance         KnowledgeMissionAcceptance @relation(fields: [acceptanceId], references: [id], onDelete: Cascade)
+  mission            KnowledgeMission           @relation(fields: [missionId], references: [id], onDelete: Cascade)
+  user               User                       @relation(fields: [userId], references: [id], onDelete: Restrict)
+  assets             KnowledgeAsset[]
+  reviews            KnowledgeReview[]
+  appeals            KnowledgeAppeal[]
+  extractions        KnowledgeExtraction[]
+  transcriptSegments TranscriptSegment[]
+  observations       Observation[]
+  reward             ContributorReward?
+
+  @@index([tenantId, userId, status])
+  @@index([tenantId, missionId, status])
+}
+
+// storageKey/mimeType are nullable only for kind=TEXT (inline notes have no
+// uploaded file); every other kind requires them at the service layer.
+model KnowledgeAsset {
+  id               String                         @id @default(cuid())
+  tenantId         String
+  submissionId     String
+  uploadedByUserId String
+  kind             KnowledgeAssetKind
+  clipRole         KnowledgeAssetClipRole         @default(OTHER)
+  storageKey       String?
+  textContent      String?                        @db.Text
+  checksum         String?
+  mimeType         String?
+  sizeBytes        Int?
+  processingStatus KnowledgeAssetProcessingStatus @default(PENDING)
+  createdAt        DateTime                       @default(now())
+  updatedAt        DateTime                       @updatedAt
+
+  tenant             Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  submission         KnowledgeSubmission   @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  uploadedBy         User                  @relation(fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  extractions        KnowledgeExtraction[]
+  transcriptSegments TranscriptSegment[]
+
+  @@unique([submissionId, storageKey])
+  @@index([tenantId, submissionId])
+}
+
+model KnowledgeReview {
+  id               String                  @id @default(cuid())
+  tenantId         String
+  submissionId     String
+  reviewerUserId   String
+  decision         KnowledgeReviewDecision
+  reason           String                  @db.Text
+  qualityFlagsJson Json?
+  createdAt        DateTime                @default(now())
+
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  submission KnowledgeSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  reviewer   User                @relation(fields: [reviewerUserId], references: [id], onDelete: Restrict)
+  appeals    KnowledgeAppeal[]
+
+  @@index([tenantId, submissionId])
+}
+
+model KnowledgeAppeal {
+  id               String                @id @default(cuid())
+  tenantId         String
+  submissionId     String
+  userId           String
+  originalReviewId String
+  reason           String                @db.Text
+  status           KnowledgeAppealStatus @default(OPEN)
+  resolverUserId   String?
+  resolutionReason String?               @db.Text
+  resolvedAt       DateTime?
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+
+  tenant         Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  submission     KnowledgeSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  user           User                @relation("KnowledgeAppealUser", fields: [userId], references: [id], onDelete: Restrict)
+  originalReview KnowledgeReview     @relation(fields: [originalReviewId], references: [id], onDelete: Restrict)
+  resolver       User?               @relation("KnowledgeAppealResolver", fields: [resolverUserId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, submissionId])
+  @@index([tenantId, status])
+}
+
+// Provenance record for one pipeline stage on one asset (or the whole
+// submission when assetId is null) — dataJson never overwrites the
+// original KnowledgeAsset; it only ever adds a new row.
+model KnowledgeExtraction {
+  id             String                    @id @default(cuid())
+  tenantId       String
+  submissionId   String
+  assetId        String?
+  kind           KnowledgeExtractionKind
+  status         KnowledgeExtractionStatus @default(PENDING)
+  modelOrProcess String
+  version        Int                       @default(1)
+  timeRangeJson  Json?
+  dataJson       Json?
+  extractedAt    DateTime?
+  createdAt      DateTime                  @default(now())
+
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  submission         KnowledgeSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  asset              KnowledgeAsset?     @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  transcriptSegments TranscriptSegment[]
+  observations       Observation[]
+
+  @@index([tenantId, submissionId])
+}
+
+// PR-5 (docs/specs/core/knowledge-contributor-transcript-observation.spec.md):
+// one row per timestamped transcript span produced by a TRANSCRIPTION
+// extraction. Never edited in place — a re-run creates a new KnowledgeExtraction
+// (and thus new segments), same append-only provenance principle as
+// KnowledgeExtraction itself.
+model TranscriptSegment {
+  id           String   @id @default(cuid())
+  tenantId     String
+  submissionId String
+  assetId      String
+  extractionId String
+  startMs      Int
+  endMs        Int
+  text         String   @db.Text
+  confidence   Float?
+  createdAt    DateTime @default(now())
+
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  submission KnowledgeSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  asset      KnowledgeAsset      @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  extraction KnowledgeExtraction @relation(fields: [extractionId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, submissionId])
+  @@index([extractionId])
+  @@index([assetId, startMs])
+}
+
+// OBJECTIVE->CONDITION->DECISION->REASON->METHOD->ACTION->RESULT, each field
+// optional (spec §2 — not every clip yields all seven). sourceSegmentIdsJson
+// (never empty) is what makes an Observation citable instead of invented —
+// same array-of-ids-in-Json convention as requirementsJson/qualityFlagsJson
+// elsewhere in this file, not a join table. correctedBy*/correctedAt are
+// null until a human reviewer corrects a field (spec §3: only a human
+// correction is a write here; the worker only ever creates the original,
+// uncorrected row) — a corrected Observation is never overwritten again by
+// the pipeline (spec §5, 409 on double-correct, enforced at service layer).
+model Observation {
+  id                   String                     @id @default(cuid())
+  tenantId             String
+  submissionId         String
+  extractionId         String
+  objective            String?                    @db.Text
+  condition            String?                    @db.Text
+  decision             String?                    @db.Text
+  reason               String?                    @db.Text
+  method               String?                    @db.Text
+  action               String?                    @db.Text
+  result               String?                    @db.Text
+  sourceSegmentIdsJson Json
+  generatedBy          String
+  correctedFieldsJson  Json?
+  correctedByUserId    String?
+  correctedReason      String?                    @db.Text
+  correctedAt          DateTime?
+  promotionStatus      ObservationPromotionStatus @default(PENDING)
+  promotedByUserId     String?
+  promotedAt           DateTime?
+  promotionReason      String?                    @db.Text
+  // PR-9 (docs/specs/core/knowledge-contributor-rag-ingestion.spec.md):
+  // the PrometeoDocument this Observation was indexed into, null while
+  // not promoted (or after a promotion was rejected and de-indexed).
+  ragDocumentId        String?
+  createdAt            DateTime                   @default(now())
+  updatedAt            DateTime                   @updatedAt
+
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  submission KnowledgeSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  extraction KnowledgeExtraction @relation(fields: [extractionId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, submissionId])
+  @@index([extractionId])
+}
+
+// One reward per submission (submissionId unique) is the idempotency guard
+// on creation; idempotencyKey + the tenant-scoped unique constraint is the
+// same durable-receipt convention DomainOutboxEvent uses for payout calls.
+model ContributorReward {
+  id                 String                  @id @default(cuid())
+  tenantId           String
+  submissionId       String                  @unique
+  userId             String
+  amountCents        Int
+  currency           String
+  status             ContributorRewardStatus @default(PENDING_REVIEW)
+  idempotencyKey     String
+  authorizedByUserId String?
+  authorizedAt       DateTime?
+  paidAt             DateTime?
+  failureReason      String?
+  // PR-10 (docs/specs/core/knowledge-contributor-reward-hardening.spec.md):
+  // set when a payout succeeds — lets a later transfer.reversed webhook
+  // find this exact reward and move it to REVERSED instead of leaving it
+  // incorrectly PAID forever.
+  transferId         String?                 @unique
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  submission KnowledgeSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  user       User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, status])
+}
+
+// ── Sense Vision (spec: docs/specs/vision/sense-vision-field-library.spec.md)
+
+// Global platform catalog — "¿qué cosas conoce SEMSE?". Not tenant-scoped:
+// it is construction knowledge, not customer data. Rows are only written by
+// versioned migrations generated from packages/schemas/src/construction-library.seed.ts.
+// searchText is a denormalized, lowercased, accent-stripped concatenation of
+// names/aliases/searchTerms so manual search can use a single `contains`.
+model ConstructionLibraryItem {
+  id                String   @id @default(cuid())
+  slug              String   @unique
+  canonicalName     String
+  nameEn            String
+  nameEs            String
+  aliasesEn         String[] @default([])
+  aliasesEs         String[] @default([])
+  category          String
+  subcategory       String
+  trades            String[] @default([])
+  descriptionEn     String
+  descriptionEs     String
+  usageEn           String
+  usageEs           String
+  exampleSentenceEn String
+  exampleSentenceEs String
+  searchTerms       String[] @default([])
+  searchText        String
+  imageReferences   String[] @default([])
+  active            Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  dictionaryEntries    UserDictionaryItem[]
+  predictedCorrections VisionCorrection[]   @relation("VisionCorrectionPredicted")
+  selectedCorrections  VisionCorrection[]   @relation("VisionCorrectionSelected")
+
+  @@index([category, active])
+}
+
+// Mi Diccionario — what each professional is learning. References the
+// library row instead of copying its content; removing an entry never
+// touches the global library.
+model UserDictionaryItem {
+  id            String   @id @default(cuid())
+  tenantId      String
+  userId        String
+  libraryItemId String
+  firstSeenAt   DateTime @default(now())
+  lastSeenAt    DateTime @default(now())
+  timesViewed   Int      @default(0)
+  timesScanned  Int      @default(0)
+  favorite      Boolean  @default(false)
+  learned       Boolean  @default(false)
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user        User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  libraryItem ConstructionLibraryItem @relation(fields: [libraryItemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, libraryItemId])
+  @@index([tenantId, userId, lastSeenAt])
+}
+
+// "No es esto / Not this?" — recorded for evaluation and future model
+// improvement only; never applied automatically to the library or model.
+// selectedLibraryItemId null = "not in the list".
+model VisionCorrection {
+  id                     String   @id @default(cuid())
+  tenantId               String
+  userId                 String
+  predictedLibraryItemId String?
+  selectedLibraryItemId  String?
+  predictedConfidence    Float?
+  source                 String
+  createdAt              DateTime @default(now())
+
+  user          User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  predictedItem ConstructionLibraryItem? @relation("VisionCorrectionPredicted", fields: [predictedLibraryItemId], references: [id], onDelete: SetNull)
+  selectedItem  ConstructionLibraryItem? @relation("VisionCorrectionSelected", fields: [selectedLibraryItemId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt])
+  @@index([predictedLibraryItemId])
+}
+
+// ── Jev Decision Layer (spec: docs/specs/prometeo/jev-decision-layer.spec.md)
+
+// One row per decision taken while a Jev pilot flag is on, so "Jev decision
+// vs. final system action vs. outcome" can be compared. Not AiInteractionLog
+// (model-call log, no decision/final-action fields) and not AgentDecision
+// (autonomy-loop findings/proposals). Stores decision metadata only — never
+// the input context (messages, frames).
+model JevDecisionEvent {
+  id                    String   @id @default(cuid())
+  tenantId              String
+  userId                String?
+  feature               String // agent_router | vision_gate
+  decision              String // what Jev (or the fallback) decided
+  confidence            Float
+  reasonCode            String
+  source                String // jev | deterministic
+  fallbackUsed          Boolean  @default(false)
+  fallbackReason        String?
+  latencyMs             Int
+  model                 String?
+  finalSystemAction     String
+  outcome               String? // user_corrected | user_saved | ...
+  // Wave 0 closure (handoff §52, §55): baseline vs. Jev vs. final, per mode/canary.
+  provider              String   @default("jev")
+  mode                  String   @default("shadow") // shadow | live
+  canary                String? // all | tenant | user | role | percent
+  deterministicDecision String?
+  jevDecision           String?
+  jevConfidence         Float?
+  jevReasonCode         String?
+  agreement             Boolean?
+  invariantsViolated    String[] @default([])
+  inputClass            String?
+  correlationId         String?
+  costUsd               Float?
+  createdAt             DateTime @default(now())
+
+  @@index([tenantId, feature, createdAt])
+  @@index([feature, source, createdAt])
+  @@index([feature, mode, agreement])
+  @@index([correlationId])
+}
+
+// ── C11: verificación de trabajadores POR TENANT ──────────────────────────────
+// Sustituye al estado GLOBAL de User.verificationStatus (que se mantiene solo
+// como compatibilidad temporal de lectura). Spec: docs/specs/trust/worker-verification-tenant.spec.md
+// Sin FK a Tenant/User a propósito: migración puramente aditiva y de bajo riesgo.
+
+/// Estado de verificación de un trabajador DENTRO de un tenant. Transiciones monotónicas:
+/// unverified -> pending -> verified; `suspended` solo por decisión explícita de OPS.
+model WorkerVerification {
+  id         String    @id @default(cuid())
+  tenantId   String
+  userId     String
+  status     String    @default("unverified") // unverified | pending | verified | suspended
+  verifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([tenantId, userId])
+  @@index([tenantId, status])
+}
+
+/// Desafío de atestación: nonce aleatorio de UN SOLO USO con caducidad. Solo se guarda el hash.
+model WorkerVerificationChallenge {
+  id         String    @id @default(cuid())
+  tenantId   String
+  userId     String
+  nonceHash  String    @unique // sha256(nonce) en hex; el nonce en claro nunca se persiste
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([tenantId, userId, createdAt])
+}
+
+/// Historial auditable (append-only) de la verificación de un trabajador en un tenant.
+model WorkerVerificationEvent {
+  id           String   @id @default(cuid())
+  tenantId     String
+  userId       String
+  type         String // challenge_issued | signature_rejected | verified | status_changed
+  fromStatus   String?
+  toStatus     String?
+  actorUserId  String?
+  metadataJson Json?
+  occurredAt   DateTime @default(now())
+
+  @@index([tenantId, userId, occurredAt])
+}
+
+ 
+/// Evidence-preserving, provider-neutral signature dispatch journal.
+/// External side effects MUST be checkpointed and never auto-retried on ambiguous failures.
+/// No FK cascade: contract/tenant deletion must not silently erase signature dispatch audit.
+model SignatureDispatchOutbox {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  connectionId       String
+  contractId         String
+  providerId         String
+  idempotencyKey     String
+  requestFingerprint String
+  externalRequestId  String?
+  status             String   @default("RESERVED") // RESERVED | CREATED | SENT | RECONCILIATION_REQUIRED
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([tenantId, connectionId, providerId, contractId, idempotencyKey], map: "SignatureDispatchOutbox_idempotency_uniq")
+  @@unique([connectionId, providerId, externalRequestId], map: "SignatureDispatchOutbox_external_uniq")
+  @@index([tenantId, connectionId, status, updatedAt], map: "SignatureDispatchOutbox_reconcile_idx")
+  @@index([tenantId, contractId], map: "SignatureDispatchOutbox_contract_idx")
+}
+
+/// Evidence candidates are untrusted until an independent authenticated
+/// provider/PDF/certificate verification + policy workflow promotes them.
+/// This table has NO status capable of independently authorizing escrow.
+model ContractSignatureEvidenceCandidate {
+  id                      String   @id @default(cuid())
+  tenantId                String
+  connectionId            String
+  contractId              String
+  providerId              String
+  externalRequestId       String
+  documentVersionSha256   String
+  signedPdfSha256         String
+  certificateSha256       String
+  auditLogSha256          String
+  signedPdfRef            String
+  certificateRef          String
+  auditLogRef             String
+  signerProofsJson        Json
+  status                  String   @default("PENDING_VERIFICATION")
+  createdAt               DateTime @default(now())
+
+  // Do not silently replace an existing candidate for the same envelope.
+  // Retain raw signed artifacts in scoped private immutable storage.
+  @@unique([tenantId, connectionId, providerId, externalRequestId, contractId, documentVersionSha256], map: "SignatureEvidenceCandidate_scope_uniq")
+  @@index([tenantId, contractId, createdAt], map: "SignatureEvidenceCandidate_contract_idx")
+}
+
+
+/// Authoritative execution proof is separate from unverified legacy timestamps.
+/// There is intentionally NO HTTP create endpoint and NO automatic promotion
+/// from ContractSignatureEvidenceCandidate; trusted verifier + policy must be
+/// implemented and certified before any rows are written.
+model VerifiedContractExecution {
+  id                         String   @id @default(cuid())
+  tenantId                   String
+  contractId                 String
+  connectionId               String
+  documentVersionSha256      String
+  clientUserId               String
+  professionalUserId         String
+  providerId                 String
+  externalRequestId          String
+  signedPdfSha256            String
+  certificateSha256          String
+  auditLogSha256             String
+  signedPdfRef               String
+  certificateRef             String
+  auditLogRef                String
+  authorizedPolicyDecisionId String
+  consentVerifiedAt          DateTime
+  cryptographicVerifiedAt    DateTime
+  verifiedAt                 DateTime
+  status                     String
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+
+  @@unique([tenantId, contractId, documentVersionSha256], map: "VerifiedContractExecution_scope_uniq")
+  @@unique([tenantId, connectionId, providerId, externalRequestId], map: "VerifiedContractExecution_external_uniq")
+  @@index([tenantId, contractId, status], map: "VerifiedContractExecution_gate_idx")
+}
+
+/// Read-only to verification preflight; issued only by a separately authorized
+/// identity/step-up service after human action, NEVER from Documenso webhooks.
+/// Preserve the EXACT ISO8601 timestamp strings bound into the MAC; converting
+/// from/to DateTime would change their canonical signing serialization.
+model ContractSignerStepUpReceipt {
+  id                    String    @id @default(cuid())
+  tenantId              String
+  contractId            String
+  connectionId          String
+  providerId            String
+  externalRequestId     String
+  documentVersionSha256 String
+  userId                String
+  role                  String
+  email                 String
+  providerRecipientId   String
+  authChallengeId       String
+  stepUpMethod          String
+  identityVerifiedAt    String
+  consentedAt           String
+  challengeExpiresAt    String
+  mac                   String
+  issuerServiceId       String
+  createdAt             DateTime  @default(now())
+  revokedAt             DateTime?
+
+  @@unique([tenantId, contractId, connectionId, providerId, externalRequestId, role], map: "ContractSignerStepUpReceipt_party_uniq")
+  @@unique([tenantId, authChallengeId], map: "ContractSignerStepUpReceipt_challenge_uniq")
+  @@index([tenantId, contractId, revokedAt], map: "ContractSignerStepUpReceipt_contract_idx")
+}
+
+ 
+/// T-008: globally scoped durable control for storage write admission.
+/// This schema alone does not enable runtime enforcement or FROZEN transitions.
+model StorageWriteGate {
+  scope                String                  @id
+  phase                String                  @default("OPEN")
+  epoch                BigInt                  @default(1)
+  coverageDigest       String?
+  recoveryWindowDigest String?
+  /// Deadline only. A past timestamp does not reopen writes; thaw is explicit.
+  freezeExpiresAt      DateTime?
+  operatorTicket       String?
+  updatedAt            DateTime                @default(now()) @updatedAt
+  operations           StorageWriteOperation[]
+  audits               StorageWriteGateAudit[]
+}
+
+/// Persistent active writer ticket. An interrupted writer remains ACTIVE until
+/// a human-authorized recovery proves it cannot still publish.
+model StorageWriteOperation {
+  id               String           @id @db.Uuid
+  scope            String
+  epoch            BigInt
+  kind             String
+  writerInstanceId String
+  state            String           @default("ACTIVE")
+  admittedAt       DateTime         @default(now())
+  finishedAt       DateTime?
+  gate             StorageWriteGate @relation(fields: [scope], references: [scope], onDelete: Restrict)
+
+  @@index([scope, state], map: "StorageWriteOperation_scope_state_idx")
+  @@index([scope, epoch], map: "StorageWriteOperation_scope_epoch_idx")
+}
+
+ 
+/// T-008: append-only journal for audited phase changes; no public route.
+model StorageWriteGateAudit {
+  id                String           @id @db.Uuid
+  scope             String
+  epochBefore       BigInt
+  epochAfter        BigInt
+  phaseBefore       String
+  phaseAfter        String
+  action            String
+  actorUserId       String
+  ticket            String
+  reason            String?
+  idempotencyKey    String?
+  requestDigest     String?
+  targetOperationId String?          @db.Uuid
+  detailDigest      String?
+  occurredAt        DateTime         @default(now())
+  gate              StorageWriteGate @relation(fields: [scope], references: [scope], onDelete: Restrict)
+
+  @@unique([scope, idempotencyKey], map: "StorageWriteGateAudit_scope_idempotency_uniq")
+  @@index([scope, occurredAt], map: "StorageWriteGateAudit_scope_occurredAt_idx")
+}
+
+/// BO-08: política de horario versionada por Org u obra. Dato, no regla fija (OPEN-09).
+model LaborSchedulePolicy {
+  id                         String    @id @default(cuid())
+  tenantId                   String
+  orgId                      String
+  scopeKey                   String // worksiteId o "ORG"
+  worksiteId                 String?
+  name                       String
+  version                    Int
+  status                     String    @default("ACTIVE") // ACTIVE | SUPERSEDED
+  weekdays                   Int[] // 0=domingo..6=sábado
+  scheduledStartMinute       Int // minutos desde medianoche local
+  scheduledEndMinute         Int
+  expectedBreakMinutes       Int       @default(0)
+  overtimeAfterMinutesPerDay Int?
+  createdByUserId            String
+  createdAt                  DateTime  @default(now())
+  supersededAt               DateTime?
+
+  @@unique([tenantId, orgId, scopeKey, version])
+  @@index([tenantId, orgId, scopeKey, status])
+}
+
+/// BO-08: corrección auditada de una hora. Guarda el original; nunca se edita en silencio.
+model LaborTimeCorrection {
+  id                   String    @id @default(cuid())
+  tenantId             String
+  orgId                String
+  timeEntryId          String
+  requestedByUserId    String
+  originalStartedAt    DateTime
+  originalEndedAt      DateTime?
+  originalBreakMinutes Int
+  proposedStartedAt    DateTime
+  proposedEndedAt      DateTime?
+  proposedBreakMinutes Int
+  reason               String
+  status               String    @default("PENDING") // PENDING | APPROVED | REJECTED | CANCELED
+  reviewedByUserId     String?
+  reviewNote           String?
+  reviewedAt           DateTime?
+  createdAt            DateTime  @default(now())
+
+  @@index([tenantId, orgId, status, createdAt])
+  @@index([timeEntryId, status])
+  @@index([requestedByUserId])
+}
+
+/// BO-09: preferencia de ubicación de la persona. ASK por defecto (OPEN-07); AUTO exige un consentimiento aparte.
+model LocationPreference {
+  id                   String    @id @default(cuid())
+  tenantId             String
+  userId               String
+  mode                 String    @default("ASK") // ASK | AUTO | OFF
+  autoStartConsentedAt DateTime?
+  autoStartRevokedAt   DateTime?
+  policyVersion        Int       @default(1)
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@unique([tenantId, userId])
+}
+
+/// BO-09: decisión del servidor ante un evento de geocerca. NO guarda coordenadas (OPEN-10): solo el resultado y un rango de precisión.
+model GeofenceEvent {
+  id                    String   @id @default(cuid())
+  tenantId              String
+  orgId                 String
+  userId                String
+  eventId               String // clave de idempotencia que manda la app
+  type                  String // ARRIVAL | LEAVE | OFF_SITE_AT_SHIFT
+  worksiteId            String?
+  decision              String // PROMPT | AUTO_START_ALLOWED | MANUAL_ONLY | LEAVE_PROMPT | EXCEPTION | IGNORE
+  reason                String
+  mode                  String
+  policyVersion         Int
+  accuracyBucket        String // GOOD | POOR | UNKNOWN
+  occurredAt            DateTime
+  createdAt             DateTime @default(now())
+  /// OPEN-18: vínculo resuelto por el servidor (site = JOB/FREE_PROJECT).
+  bindingId             String?
+  /// OPEN-18 AC-08: TimeEntry que consumió esta decisión AUTO_START_ALLOWED (una sola vez).
+  consumedByTimeEntryId String?  @unique
+
+  @@unique([tenantId, userId, eventId])
+  @@index([tenantId, userId, createdAt])
 }

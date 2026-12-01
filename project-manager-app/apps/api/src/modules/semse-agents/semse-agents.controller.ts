@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Req } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, Req } from "@nestjs/common";
 import { ok } from "../../common/api-response.js";
 import { RequirePermissions } from "../../common/permissions.decorator.js";
 import { resolveRequestContext } from "../../common/request-context.js";
@@ -38,6 +38,26 @@ export class SemseAgentsController {
     });
   }
 
+  /** Pausar un agente — deja de procesar mensajes del bus hasta que se reanude. */
+  @Post(":agent/pause")
+  @RequirePermissions("ops:dashboard:write")
+  async pauseAgent(@Req() req: { headers?: Record<string, unknown> }, @Param("agent") agent: string) {
+    const rid = resolveRequestId(req.headers ?? {});
+    const status = this.bus.pause(agent as SemseAgentName);
+    if (!status) return ok(rid, { error: `Agente desconocido: ${agent}` });
+    return ok(rid, { agent, status });
+  }
+
+  /** Reanudar un agente pausado. */
+  @Post(":agent/resume")
+  @RequirePermissions("ops:dashboard:write")
+  async resumeAgent(@Req() req: { headers?: Record<string, unknown> }, @Param("agent") agent: string) {
+    const rid = resolveRequestId(req.headers ?? {});
+    const status = this.bus.resume(agent as SemseAgentName);
+    if (!status) return ok(rid, { error: `Agente desconocido: ${agent}` });
+    return ok(rid, { agent, status });
+  }
+
   /** ProTools Agent — estimado técnico por trade */
   @Post("protools/estimate")
   @RequirePermissions("projects:read")
@@ -57,6 +77,7 @@ export class SemseAgentsController {
       description: body.description,
       area:        body.area,
       rooms:       body.rooms,
+      locale:      body.locale === "en" ? "en" : "es",
       projectId:   (body.projectId as string) ?? undefined,
       zipCode:     (body.zipCode as string) ?? undefined,
       userId:      ctx.userId,
@@ -116,7 +137,7 @@ export class SemseAgentsController {
     const rid = resolveRequestId(req.headers ?? {});
     const trade = String(body.trade ?? "general");
     const hours = parsePositiveInt(body.estimatedHours, 8);
-    const plan = this.buildopsAgent.createPlan(trade, hours);
+    const plan = this.buildopsAgent.createPlan(trade, hours, body.locale === "en" ? "en" : "es");
     return ok(rid, { agentName: "buildops", trade, ...plan });
   }
 
@@ -127,7 +148,7 @@ export class SemseAgentsController {
     const rid = resolveRequestId(req.headers ?? {});
     const milestoneTitle = String(body.milestoneTitle ?? "Milestone");
     const trade          = String(body.trade ?? "general");
-    const checklist = this.evidenceAgent.generateChecklist(milestoneTitle, trade);
+    const checklist = this.evidenceAgent.generateChecklist(milestoneTitle, trade, body.locale === "en" ? "en" : "es");
     return ok(rid, { agentName: "evidence", ...checklist });
   }
 
@@ -143,5 +164,57 @@ export class SemseAgentsController {
       milestoneStatus:     String(body.milestoneStatus ?? "draft"),
     });
     return ok(rid, { agentName: "crowd", ...decision });
+  }
+
+  // ── Human review queue (Jev Decision Layer, Wave: Marketplace) ───────────
+  // docs/specs/prometeo/jev-human-review-queue.spec.md
+
+  /** Listar clasificaciones de Marketplace pendientes de revisión humana. */
+  @Get("review")
+  @RequirePermissions("ops:dashboard:read")
+  async listReview(@Req() req: { headers?: Record<string, unknown> }) {
+    const rid = resolveRequestId(req.headers ?? {});
+    const ctx = resolveRequestContext(req);
+    const items = await this.marketplaceAgent.listPendingReviews({ tenantId: ctx.tenantId });
+    return ok(rid, { items });
+  }
+
+  /** Aprobar (con override opcional) una clasificación pendiente — reanuda el dispatch. */
+  @Post("review/:eventId/approve")
+  @RequirePermissions("ops:dashboard:write")
+  async approveReview(
+    @Req() req: { headers?: Record<string, unknown> },
+    @Param("eventId") eventId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const rid = resolveRequestId(req.headers ?? {});
+    const ctx = resolveRequestContext(req);
+    const override = (body.override ?? undefined) as Record<string, unknown> | undefined;
+    const result = await this.marketplaceAgent.approveReview({ tenantId: ctx.tenantId, eventId, override });
+
+    if (result.status === "not_found") return ok(rid, { error: "Evento no encontrado", eventId });
+    if (result.status === "malformed") return ok(rid, { error: "Evento sin payload de revisión válido", eventId });
+    if (result.status === "already_resolved") return ok(rid, { eventId, duplicate: true, outcome: result.outcome });
+    if (result.status === "approved") return ok(rid, { eventId, outcome: result.outcome, dispatched: true });
+    return ok(rid, { error: "Estado de revisión inesperado", eventId });
+  }
+
+  /** Rechazar una clasificación pendiente — el job NO avanza a Protools/BuildOps. */
+  @Post("review/:eventId/reject")
+  @RequirePermissions("ops:dashboard:write")
+  async rejectReview(
+    @Req() req: { headers?: Record<string, unknown> },
+    @Param("eventId") eventId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    const rid = resolveRequestId(req.headers ?? {});
+    const ctx = resolveRequestContext(req);
+    const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : undefined;
+    if (!reason) return ok(rid, { error: "reason es requerido" });
+
+    const result = await this.marketplaceAgent.rejectReview({ tenantId: ctx.tenantId, eventId, reason });
+    if (result.status === "not_found") return ok(rid, { error: "Evento no encontrado", eventId });
+    if (result.status === "already_resolved") return ok(rid, { eventId, duplicate: true, outcome: result.outcome });
+    return ok(rid, { eventId, outcome: "rejected" });
   }
 }

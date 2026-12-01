@@ -3,7 +3,12 @@ export const RBAC_DEFAULT_POLICY = "deny_by_default" as const;
 export const rolePermissions: Record<string, string[]> = {
   CLIENT: [
     "jobs:read",
+    // "Mis tareas" (GET /v1/tasks) es más angosto que jobs:read (ver TasksController).
+    "tasks:read:self",
     "jobs:create",
+    // POST /v1/jobs/:jobId/transition. The service decides who may take each step
+    // (assertTransitionAuthorized: client-only, pro-only, owner or assigned pro).
+    "jobs:transition",
     "travel:manage",
     "jobs:archive",
     "jobs:restore",
@@ -16,6 +21,7 @@ export const rolePermissions: Record<string, string[]> = {
     "evidence:write",
     "disputes:read",
     "disputes:create",
+    "disputes:resolve",
     "disputes:archive",
     "disputes:restore",
     "projects:read",
@@ -36,6 +42,12 @@ export const rolePermissions: Record<string, string[]> = {
     "ratings:create",
     "org:read",
     "org:members:read",
+    "org:members:invite",
+    "org:invitations:read",
+    "org:invitations:cancel",
+    "org:offers:manage",
+    "org:crews:manage",
+    "org:labor:manage",
     "users:read",
     "users:memberships:read",
     "notifications:read",
@@ -47,6 +59,8 @@ export const rolePermissions: Record<string, string[]> = {
     "governance:propose",
     "knowledge:read",
     "knowledge:write",
+    // Document sharing requires additional document-owner policy verification.
+    "knowledge:share",
     "tools:read",
     "tools:run",
     "vision:read",
@@ -55,11 +69,24 @@ export const rolePermissions: Record<string, string[]> = {
     "weather:write",
     "agro:read",
     "agro:write",
+    // Reporte de campo (incidencias, capacidades autodeclaradas) y verificación
+    // de capacidades Agro. La autoridad real la decide el rol de finca
+    // (apps/api/src/modules/agro/agro-farm-policy.ts), no este permiso solo.
+    "agro:report",
+    "agro:workforce:verify",
+    "live_sessions:read",
+    "live_sessions:write",
     "payments:connect:self",
     "project:originate"
   ],
   PRO: [
+    "contributor-program:participate",
     "jobs:read",
+    // "Mis tareas" (GET /v1/tasks) es más angosto que jobs:read (ver TasksController).
+    "tasks:read:self",
+    // POST /v1/jobs/:jobId/transition. The service decides who may take each step
+    // (assertTransitionAuthorized: client-only, pro-only, owner or assigned pro).
+    "jobs:transition",
     "travel:manage",
     "bids:read",
     "bids:create",
@@ -81,6 +108,10 @@ export const rolePermissions: Record<string, string[]> = {
     "ratings:create",
     "org:read",
     "org:members:read",
+    "org:members:invite",
+    "org:invitations:read",
+    "org:invitations:cancel",
+    "org:crews:manage",
     "users:read",
     "users:memberships:read",
     "users:verify:request",
@@ -92,12 +123,14 @@ export const rolePermissions: Record<string, string[]> = {
     "projects:financials:read",
     "agents:run:worker",
     "agents:run:manage",
+    "agents:run:execute",
     "agents:run:create",
     "matching:read",
     "governance:read",
     "governance:vote",
     "governance:propose",
     "knowledge:read",
+    "knowledge:share",
     "tools:read",
     "tools:run",
     "vision:read",
@@ -106,17 +139,30 @@ export const rolePermissions: Record<string, string[]> = {
     "weather:write",
     "agro:read",
     "agro:write",
+    // Reporte de campo (incidencias, capacidades autodeclaradas) y verificación
+    // de capacidades Agro. La autoridad real la decide el rol de finca
+    // (apps/api/src/modules/agro/agro-farm-policy.ts), no este permiso solo.
+    "agro:report",
+    "agro:workforce:verify",
+    "live_sessions:read",
+    "live_sessions:write",
     "payments:connect:self",
     "project:originate"
   ],
   WORKER: [
+    "contributor-program:participate",
     "agents:run:worker",
     "agents:run:manage",
+    "agents:run:execute",
     "agents:run:create",
     "travel:manage",
     "bids:read",
     "field-ops:read",
     "field-ops:write",
+    // Needed to upload contributor-program evidence (video/photo/audio) via
+    // the shared /v1/uploads/* pipeline — reused rather than duplicated.
+    "evidence:read",
+    "evidence:write",
     "knowledge:read",
     "tools:read",
     "tools:run",
@@ -124,15 +170,38 @@ export const rolePermissions: Record<string, string[]> = {
     "vision:run",
     "weather:read",
     "users:verify:request",
+    "live_sessions:read",
+    "live_sessions:write",
     "payments:connect:self",
-    "project:originate"
+    "project:originate",
+    // Trabajador de finca: ve y reporta en fincas donde es miembro activo
+    // (AgroFarmMember). Sin agro:write: no gestiona fincas ajenas.
+    "agro:read",
+    "agro:report",
+    // T-058b: sus tareas Agro (espejadas en JobTask, T-051) aparecen junto con
+    // las de otros dominios en GET /v1/tasks — no jobs:read completo.
+    "tasks:read:self"
   ],
   EVENT_CONSUMER: [
     "domain-events:consume"
   ],
+  // Separate machine-authority grant. Human WORKER and OPS_ADMIN roles must
+  // never obtain an AgentRun claim capability from general management rights.
+  AGENT_RUNNER: [
+    "agents:run:claim",
+    // Only the fenced AgentRun lifecycle endpoints, not global worker/management privileges.
+    "agents:run:execute"
+  ],
   OPS_ADMIN: [
+    "contributor-program:participate",
+    "contributor-program:manage",
     "jobs:read",
+    // "Mis tareas" (GET /v1/tasks) es más angosto que jobs:read (ver TasksController).
+    "tasks:read:self",
     "jobs:create",
+    // POST /v1/jobs/:jobId/transition. The service decides who may take each step
+    // (assertTransitionAuthorized: client-only, pro-only, owner or assigned pro).
+    "jobs:transition",
     "travel:manage",
     "jobs:archive",
     "jobs:restore",
@@ -175,6 +244,12 @@ export const rolePermissions: Record<string, string[]> = {
     "ratings:create",
     "org:read",
     "org:members:read",
+    "org:members:invite",
+    "org:invitations:read",
+    "org:invitations:cancel",
+    "org:offers:manage",
+    "org:crews:manage",
+    "org:labor:manage",
     "users:read",
     "users:memberships:read",
     "users:verify",
@@ -192,6 +267,8 @@ export const rolePermissions: Record<string, string[]> = {
     "internal:architecture:read",
     "ops:alerts:ack",
     "ops:runbooks:execute",
+    "ops:storage-write-gate:manage",
+    "ops:storage-write-gate:production-mutate",
     "ops:incidents:create",
     "domain-events:read",
     "domain-events:emit",
@@ -202,12 +279,18 @@ export const rolePermissions: Record<string, string[]> = {
     "agents:run:create",
     "agents:run:retry",
     "agents:run:manage",
+    "agents:run:execute",
     "agents:run:worker",
     "notifications:read",
     "finance:read",
     "finance:write",
+    "governance:read",
+    "governance:vote",
+    "governance:propose",
+    "governance:close",
     "knowledge:read",
     "knowledge:write",
+    "knowledge:share",
     "knowledge:manage",
     "ops:coordinator:read",
     "tools:read",
@@ -218,13 +301,27 @@ export const rolePermissions: Record<string, string[]> = {
     "weather:write",
     "agro:read",
     "agro:write",
-    "satellites:admin"
+    // Reporte de campo (incidencias, capacidades autodeclaradas) y verificación
+    // de capacidades Agro. La autoridad real la decide el rol de finca
+    // (apps/api/src/modules/agro/agro-farm-policy.ts), no este permiso solo.
+    "agro:report",
+    "agro:workforce:verify",
+    "agro:workforce:admin",
+    "live_sessions:read",
+    "live_sessions:write",
+    "satellites:admin",
+    // S1/D7 v1: revocar consentimientos MCP de su tenant uno a uno, con motivo
+    // obligatorio (docs/specs/platform/semse-mcp-delegated-consent.spec.md §3).
+    "mcp:consents:revoke:tenant"
   ],
   // Sesión demo pública (ui.demo-sandbox): SOLO agro, nada más — el aislamiento
   // del sandbox depende de que este set nunca crezca hacia jobs/payments/matching.
   DEMO_AGRO: [
     "agro:read",
-    "agro:write"
+    "agro:write",
+    // Los endpoints operativos Agro (tareas, movimientos, evidencia, sync) piden
+    // agro:report desde T-050. Sigue siendo solo Agro: no amplía el sandbox.
+    "agro:report"
   ]
 };
 

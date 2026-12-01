@@ -153,6 +153,8 @@ export type PaymentTxnRecord = {
 export type AgentRunRecord = {
   id: string;
   tenantId: string;
+  /** Persisted owning org. Absent for unclassified legacy runs. */
+  orgId?: string;
   agentType: WorkerAgentRole;
   status: "queued" | "running" | "completed" | "failed";
   triggerType: "manual" | "event" | "schedule";
@@ -184,6 +186,8 @@ export type ChatThread = {
   tenantId: string;
   userId: string;
   agentId: string;
+  /** Project-scoped Copilot histories cannot be resumed in another project. */
+  projectId?: string;
   messages: ChatMessage[];
   createdAt: string;
   updatedAt: string;

@@ -1,8 +1,20 @@
-import { BadRequestException, ForbiddenException, Injectable } from "@nestjs/common";
-import { LaborEngineRepository } from "./labor-engine.repository.js";
+import {
+  BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException,
+} from "@nestjs/common";
+import {
+  LaborEngineRepository, type FreeProjectMutationActor, type FreeProjectRecord,
+} from "./labor-engine.repository.js";
 import { geocodeAddressSafe } from "../../integrations/google-maps.js";
 import { distanceMeters, isValidCoordinate } from "../../integrations/geo-distance.js";
 import { AdminService } from "../admin/admin.service.js";
+import { AUTO_START_VALIDITY_MS } from "../geofence/geofence.policy.js";
+import {
+  hasLiveAutoConsent,
+  isWorksiteBindingEnabled,
+  resolveSiteForWorker,
+  type ResolvedSite,
+  type SitePrisma,
+} from "../geofence/site-binding.js";
 
 // Calendario lunes-domingo / día 1-fin de mes. Usado a propósito por los KPIs
 // que se etiquetan como "Esta semana"/"Este mes"/"Semana actual" y por la
@@ -44,8 +56,12 @@ function rollingWindowBounds(days: number): { from: Date; to: Date } {
   return { from, to };
 }
 
+type FreeProjectOperation = "update" | "archive" | "convert";
+
 @Injectable()
 export class LaborEngineService {
+  private readonly logger = new Logger(LaborEngineService.name);
+
   constructor(
     private readonly repo: LaborEngineRepository,
     private readonly adminService: AdminService,
@@ -87,35 +103,28 @@ export class LaborEngineService {
     return this.repo.listFreeProjects(tenantId, createdBy);
   }
 
-  async updateFreeProject(id: string, tenantId: string, data: {
+  /** Sólo campos descriptivos: `status` lo rechaza el controller (D2). */
+  async updateFreeProject(id: string, actor: FreeProjectMutationActor, data: {
     name?: string;
     color?: string;
     location?: string;
     latitude?: number;
     longitude?: number;
     description?: string;
-    status?: string;
   }) {
-    // "converted" solo puede llegar por el flujo dedicado POST /free-projects/:id/convert
-    // (que exige jobId y setea convertedJobId de forma atómica). Este PATCH genérico no
-    // acepta convertedJobId como input, así que aceptar status:"converted" aquí dejaría
-    // el proyecto marcado "convertido" sin ningún job real de destino — la UI lo seguiría
-    // renderizando como "Convertido a job" sin referencia real.
-    // Ver docs/AUDIT_REMEDIATION_PLAN.md 2.16.
-    if (data.status === "converted") {
-      throw new BadRequestException(
-        "status \"converted\" cannot be set directly. Use POST /free-projects/:id/convert instead.",
-      );
-    }
+    // Ownership antes de geocodificar: un id ajeno no debe gastar una llamada
+    // a Google ni distinguirse de uno inexistente.
+    await this.requireOwnedFreeProject(id, actor, "update");
     const coords = await this.resolveLocationCoordinates(data.location, data.latitude, data.longitude);
-    return this.repo.updateFreeProject(id, tenantId, {
+    const updated = await this.repo.updateOwnedFreeProject(actor, id, {
       ...(data.name !== undefined && { name: data.name }),
       ...(data.color !== undefined && { color: data.color }),
       ...(data.location !== undefined && { location: data.location }),
       ...(data.description !== undefined && { description: data.description }),
-      ...(data.status !== undefined && { status: data.status }),
       ...coords,
     });
+    if (!updated) throw this.rejectFreeProjectMutation(new NotFoundException("FreeProject not found"), "update", id, actor, "not_found_or_not_owner");
+    return updated;
   }
 
   /** Best-effort: manual lat/lng override wins if valid, else geocode `location`. Never throws. */
@@ -136,12 +145,97 @@ export class LaborEngineService {
     return {};
   }
 
-  async archiveFreeProject(id: string, tenantId: string) {
-    return this.repo.archiveFreeProject(id, tenantId);
+  /** Idempotente: archivar un archivado devuelve el registro sin reescribir ni
+   * auditar. Las horas (`TimeEntry`) y el `convertedJobId` histórico se conservan. */
+  async archiveFreeProject(id: string, actor: FreeProjectMutationActor) {
+    const project = await this.requireOwnedFreeProject(id, actor, "archive");
+    if (project.status === "archived") return project;
+    const archived = await this.repo.archiveOwnedFreeProject(actor, id, project.status);
+    if (archived) return archived;
+    // El mismo dueño cambió el estado entre la lectura y la escritura.
+    const current = await this.requireOwnedFreeProject(id, actor, "archive");
+    if (current.status === "archived") return current;
+    throw this.rejectFreeProjectMutation(
+      new ConflictException("FreeProject changed concurrently; retry."), "archive", id, actor, "concurrent_change",
+    );
   }
 
-  async convertToJob(id: string, tenantId: string, jobId: string) {
-    return this.repo.updateFreeProject(id, tenantId, { status: "converted", convertedJobId: jobId });
+  /**
+   * Vincula un FreeProject propio y activo a un Job que el actor tiene asignado
+   * según la misma regla que el selector y `startTimer` (`jobAssignmentWhere`,
+   * incluida la asignación a nivel org — D8; la individual llega en S3). No
+   * transfiere propiedad ni toca el Job, sus horas ni pagos. `convertedJobId`
+   * queda como referencia histórica y nunca concede permisos: quien lea el Job
+   * después debe volver a verificar el acceso vigente.
+   */
+  async convertToJob(id: string, actor: FreeProjectMutationActor, jobId: string) {
+    const project = await this.requireOwnedFreeProject(id, actor, "convert");
+    const settled = this.settledConversion(project, actor, jobId);
+    if (settled) return settled;
+
+    // Mismo 403 para Job inexistente, eliminado, de otro tenant o no asignado.
+    const assigned = await this.repo.isJobAssignedToWorker(actor.tenantId, actor.orgId, jobId, actor.userId);
+    if (!assigned) {
+      throw this.rejectFreeProjectMutation(
+        new ForbiddenException("This job is not assigned to you."), "convert", id, actor, "job_not_available",
+      );
+    }
+
+    const converted = await this.repo.convertOwnedFreeProject(actor, id, jobId);
+    if (converted) return converted;
+    // Otra petición del mismo dueño ganó la carrera: idempotente si fue al mismo Job, 409 si no.
+    const current = await this.requireOwnedFreeProject(id, actor, "convert");
+    const after = this.settledConversion(current, actor, jobId);
+    if (after) return after;
+    throw this.rejectFreeProjectMutation(
+      new ConflictException("FreeProject changed concurrently; retry."), "convert", id, actor, "concurrent_change",
+    );
+  }
+
+  /** El proyecto si ya está convertido a este mismo Job (reintento, D3); 409
+   * si está convertido a otro, archivado o fuera de dominio; `null` si activo. */
+  private settledConversion(project: FreeProjectRecord, actor: FreeProjectMutationActor, jobId: string): FreeProjectRecord | null {
+    if (project.status === "active") return null;
+    if (project.status === "converted" && project.convertedJobId === jobId) return project;
+    const alreadyConverted = project.status === "converted";
+    throw this.rejectFreeProjectMutation(
+      new ConflictException(alreadyConverted
+        ? "FreeProject is already converted to another job."
+        : "Only an active FreeProject can be converted."),
+      "convert",
+      project.id,
+      actor,
+      alreadyConverted ? "already_converted" : "not_active",
+    );
+  }
+
+  /** 404 igual para ajeno o inexistente: no revela que el proyecto existe (D1). */
+  private async requireOwnedFreeProject(
+    id: string,
+    actor: FreeProjectMutationActor,
+    operation: FreeProjectOperation,
+  ): Promise<FreeProjectRecord> {
+    const project = await this.repo.findOwnedFreeProject(actor, id);
+    if (!project) {
+      throw this.rejectFreeProjectMutation(new NotFoundException("FreeProject not found"), operation, id, actor, "not_found_or_not_owner");
+    }
+    return project;
+  }
+
+  /** Log estructurado del rechazo: sólo ids y código de razón, nunca nombre,
+   * ubicación ni descripción del proyecto. */
+  private rejectFreeProjectMutation<E extends Error>(
+    error: E,
+    operation: FreeProjectOperation,
+    id: string,
+    actor: FreeProjectMutationActor,
+    reason: string,
+  ): E {
+    this.logger.warn(
+      `free_project.${operation} rejected reason=${reason} tenantId=${actor.tenantId} `
+      + `actorUserId=${actor.userId} freeProjectId=${JSON.stringify(id.slice(0, 64))} requestId=${actor.requestId}`,
+    );
+    return error;
   }
 
   // ── TimeEntry — realtime ──────────────────────────────────────────────────
@@ -158,6 +252,8 @@ export class LaborEngineService {
     contextEntityType?: string;
     contextEntityId?: string;
     clientEventId?: string;
+    /** OPEN-18 AC-08: decisión AUTO_START_ALLOWED del servidor que autoriza un inicio `proximity_auto`. */
+    geofenceEventId?: string;
   }) {
     // Idempotent replay: if this exact client event already produced a TimeEntry
     // (e.g. the tracker's offline sync retried a "start" whose response was lost,
@@ -174,7 +270,7 @@ export class LaborEngineService {
     }
     await this.assertOwnership(params);
     const checkInFields = await this.resolveCheckIn(params.tenantId, params.jobId, params.freeProjectId, params.checkIn);
-    return this.repo.startRealtimeEntry({
+    const entry = {
       tenantId: params.tenantId,
       orgId: params.orgId,
       createdBy: params.createdBy,
@@ -186,7 +282,88 @@ export class LaborEngineService {
       contextEntityId: params.contextEntityId,
       clientEventId: params.clientEventId,
       ...checkInFields,
+    };
+    // OPEN-18 AC-08: con el flag encendido, un inicio etiquetado `proximity_auto` solo vale si
+    // el servidor lo autorizó (decisión vigente, no consumida, del mismo sitio) y se consume
+    // una sola vez en la misma transacción. Sin la decisión → 409: el cliente debe pedir
+    // confirmación (`proximity_confirmed`). Los inicios manuales o confirmados no cambian (AC-09).
+    if (isWorksiteBindingEnabled() && params.checkIn?.method === "proximity_auto") {
+      const authorized = await this.assertAutoStartDecision(params);
+      // La distancia del fichaje se mide contra la OBRA autorizada, no contra las coordenadas
+      // (quizá geocodificadas y distintas) del Job o proyecto: evita alertas de ausencia falsas.
+      const ws = authorized.site.worksite;
+      const checkIn = params.checkIn;
+      if (ws.latitude != null && ws.longitude != null && isValidCoordinate(checkIn.latitude, checkIn.longitude)) {
+        entry.checkInDistanceMeters = Math.round(
+          distanceMeters(checkIn, { latitude: Number(ws.latitude), longitude: Number(ws.longitude) }),
+        );
+      }
+      const target = authorized.target;
+      return this.repo.startRealtimeEntryConsumingDecision(entry, {
+        geofenceEventId: authorized.decisionId,
+        notBefore: new Date(Date.now() - AUTO_START_VALIDITY_MS),
+        // AC-10 dentro de la transacción: si entre la validación previa y la reclamación se
+        // revoca la membresía, se termina el vínculo, se reasigna el job o se retira el
+        // consentimiento, el inicio no pasa.
+        revalidate: async (tx) => {
+          const client = tx as unknown as SitePrisma;
+          const user = { tenantId: params.tenantId, userId: params.createdBy, orgId: params.orgId };
+          const again = await resolveSiteForWorker(client, user, target);
+          if (!again || again.binding.id !== authorized.site.binding.id || !(await hasLiveAutoConsent(client, user))) {
+            throw new ConflictException({
+              code: "auto_start_not_authorized",
+              message: "El auto-inicio ya no está autorizado; confirma el inicio.",
+            });
+          }
+        },
+      });
+    }
+    return this.repo.startRealtimeEntry(entry);
+  }
+
+  private async assertAutoStartDecision(params: {
+    tenantId: string;
+    orgId: string;
+    createdBy: string;
+    jobId?: string;
+    freeProjectId?: string;
+    geofenceEventId?: string;
+  }): Promise<{ decisionId: string; target: { kind: "JOB" | "FREE_PROJECT"; id: string }; site: ResolvedSite }> {
+    const denied = () => new ConflictException({
+      code: "auto_start_not_authorized",
+      message: "El auto-inicio no está autorizado; confirma el inicio.",
     });
+    if (!params.geofenceEventId) throw denied();
+    const decision = await this.repo.findGeofenceDecision(params.tenantId, params.createdBy, params.geofenceEventId);
+    if (
+      !decision ||
+      decision.decision !== "AUTO_START_ALLOWED" ||
+      decision.consumedByTimeEntryId ||
+      !decision.bindingId ||
+      Date.now() - decision.createdAt.getTime() > AUTO_START_VALIDITY_MS
+    ) {
+      throw denied();
+    }
+    const binding = await this.repo.findActiveBinding(params.tenantId, decision.bindingId);
+    if (!binding) throw denied();
+    const target = binding.kind === "JOB"
+      ? { kind: "JOB" as const, id: binding.jobId }
+      : { kind: "FREE_PROJECT" as const, id: binding.freeProjectId };
+    const sameTarget = target.kind === "JOB"
+      ? params.jobId === target.id && !params.freeProjectId
+      : params.freeProjectId === target.id && !params.jobId;
+    if (!target.id || !sameTarget) throw denied();
+    // AC-10: membresía revocada, obra archivada o trabajo reasignado invalidan la decisión pendiente.
+    const site = await resolveSiteForWorker(this.repo.sitePrisma, { tenantId: params.tenantId, userId: params.createdBy, orgId: params.orgId }, {
+      kind: target.kind,
+      id: target.id,
+    });
+    if (!site || site.binding.id !== binding.id) throw denied();
+    // El consentimiento de AUTO debe seguir vigente: salir de AUTO invalida decisiones pendientes.
+    if (!(await hasLiveAutoConsent(this.repo.sitePrisma, { tenantId: params.tenantId, userId: params.createdBy }))) {
+      throw denied();
+    }
+    return { decisionId: decision.id, target: { kind: target.kind, id: target.id }, site };
   }
 
   /** Never blocks the timer/entry on distance — GPS is unreliable indoors. Only records
@@ -293,8 +470,6 @@ export class LaborEngineService {
     startTime: string;
     endTime: string;
     breakMinutes?: number;
-    hourlyRate?: number;
-    currency?: string;
     location?: string;
     checkIn?: { latitude: number; longitude: number };
     notes?: string;
@@ -327,7 +502,6 @@ export class LaborEngineService {
         throw new BadRequestException("endTime must be after startTime");
       }
     }
-    this.assertValidRate(params.hourlyRate, params.currency);
     await this.assertOwnership(params);
     const checkInFields = await this.resolveCheckIn(
       params.tenantId,
@@ -346,8 +520,8 @@ export class LaborEngineService {
       startedAt,
       endedAt,
       breakMinutes: params.breakMinutes ?? 0,
-      hourlyRate: params.hourlyRate,
-      currency: params.currency,
+      hourlyRate: undefined,
+      currency: "USD",
       location: params.location,
       notes: params.notes,
       clientEventId: params.clientEventId,

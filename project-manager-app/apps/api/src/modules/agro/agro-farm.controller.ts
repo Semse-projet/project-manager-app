@@ -7,7 +7,8 @@ import { ok } from "../../common/api-response.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { RequirePermissions } from "../../common/permissions.decorator.js";
 import { resolveRequestContext } from "../../common/request-context.js";
-import { AgroFarmService } from "./agro-farm.service.js";
+import { parseWithSchema } from "../../common/zod-validation.js";
+import { AGRO_UNIT_TYPES, AgroFarmService } from "./agro-farm.service.js";
 import { parsePositiveInt } from "../../common/parse-query.js";
 
 const createFarmSchema = z.object({
@@ -26,7 +27,7 @@ const updateFarmSchema = z.object({
 
 const createUnitSchema = z.object({
   name:      z.string().min(1),
-  type:      z.enum(["PASTURE", "CORRAL", "BARN", "STORAGE", "WATER_SOURCE", "WORK_AREA", "FIELD", "GREENHOUSE", "OTHER"]).optional(),
+  type:      z.enum(AGRO_UNIT_TYPES).optional(),
   areaValue: z.number().positive().optional(),
   areaUnit:  z.enum(["SQFT", "ACRE", "HECTARE", "MANZANA", "OTHER"]).optional(),
   notes:     z.string().optional(),
@@ -52,8 +53,8 @@ export class AgroFarmController {
   @RequirePermissions("agro:write")
   async createFarm(@Body() body: unknown, @Req() req: any) {
     const ctx = resolveRequestContext(req);
-    const input = createFarmSchema.parse(body);
-    const farm = await this.service.createFarm({ ownerId: ctx.userId, ...input });
+    const input = parseWithSchema(createFarmSchema, body);
+    const farm = await this.service.createFarm({ ownerId: ctx.userId, tenantId: ctx.tenantId, ...input });
     return ok(resolveRequestId(req.headers ?? {}), { farm });
   }
 
@@ -73,8 +74,16 @@ export class AgroFarmController {
     @Req() req: any,
   ) {
     const ctx = resolveRequestContext(req);
-    const input = updateFarmSchema.parse(body);
+    const input = parseWithSchema(updateFarmSchema, body);
     const farm = await this.service.updateFarm(farmId, ctx.userId, input);
+    return ok(resolveRequestId(req.headers ?? {}), { farm });
+  }
+
+  @Post("farms/:farmId/tenant")
+  @RequirePermissions("agro:write")
+  async assignTenant(@Param("farmId") farmId: string, @Req() req: any) {
+    const ctx = resolveRequestContext(req);
+    const farm = await this.service.assignTenant(farmId, ctx.userId, ctx.tenantId);
     return ok(resolveRequestId(req.headers ?? {}), { farm });
   }
 
@@ -96,7 +105,7 @@ export class AgroFarmController {
     @Req() req: any,
   ) {
     const ctx = resolveRequestContext(req);
-    const input = createUnitSchema.parse(body);
+    const input = parseWithSchema(createUnitSchema, body);
     const unit = await this.service.createUnit(farmId, ctx.userId, input);
     return ok(resolveRequestId(req.headers ?? {}), { unit });
   }
@@ -104,7 +113,8 @@ export class AgroFarmController {
   @Get("farm-units/:unitId")
   @RequirePermissions("agro:read")
   async getUnit(@Param("unitId") unitId: string, @Req() req: any) {
-    const unit = await this.service.getUnit(unitId);
+    const ctx = resolveRequestContext(req);
+    const unit = await this.service.getUnit(unitId, ctx.userId);
     return ok(resolveRequestId(req.headers ?? {}), { unit });
   }
 
@@ -116,7 +126,7 @@ export class AgroFarmController {
     @Req() req: any,
   ) {
     const ctx = resolveRequestContext(req);
-    const input = updateUnitSchema.parse(body);
+    const input = parseWithSchema(updateUnitSchema, body);
     const unit = await this.service.updateUnit(unitId, ctx.userId, input);
     return ok(resolveRequestId(req.headers ?? {}), { unit });
   }

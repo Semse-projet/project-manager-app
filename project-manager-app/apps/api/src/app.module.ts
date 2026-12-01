@@ -3,11 +3,13 @@ import { fileURLToPath } from "node:url";
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { APP_GUARD } from "@nestjs/core";
-import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import { ThrottlerModule } from "@nestjs/throttler";
 import { HealthController } from "./modules/health/health.controller.js";
 import { ForgeModule } from "./modules/forge/forge.module.js";
 import { AuthGuard } from "./common/auth.guard.js";
 import { RbacGuard } from "./common/rbac.guard.js";
+import { SemseThrottlerGuard } from "./common/semse-throttler.guard.js";
+import { createThrottlerStorage } from "./common/redis-throttler.storage.js";
 import { validateApiEnv } from "./config/env.schema.js";
 import { ReadinessService } from "./modules/health/readiness.service.js";
 import { AuthModule } from "./modules/auth/auth.module.js";
@@ -15,14 +17,18 @@ import { AgentsModule } from "./modules/agents/agents.module.js";
 import { PrismaModule } from "./infrastructure/prisma/prisma.module.js";
 import { BidsModule } from "./modules/bids/bids.module.js";
 import { ContractsModule } from "./modules/contracts/contracts.module.js";
+import { CapabilityRegistryModule } from "./modules/capability-registry/capability-registry.module.js";
 import { DisputesModule } from "./modules/disputes/disputes.module.js";
 import { EvidenceModule } from "./modules/evidence/evidence.module.js";
 import { JobsModule } from "./modules/jobs/jobs.module.js";
+import { DailyReportsModule } from "./modules/daily-reports/daily-reports.module.js";
+import { GeofenceModule } from "./modules/geofence/geofence.module.js";
 import { MilestonesModule } from "./modules/milestones/milestones.module.js";
 import { OpsModule } from "./modules/ops/ops.module.js";
 import { PaymentsModule } from "./modules/payments/payments.module.js";
 import { ProjectsModule } from "./modules/projects/projects.module.js";
 import { ReservationsModule } from "./modules/reservations/reservations.module.js";
+import { ProfessionalSkillsModule } from "./modules/professional-skills/professional-skills.module.js";
 import { TrustModule } from "./modules/trust/trust.module.js";
 import { FieldOpsModule } from "./modules/field-ops/field-ops.module.js";
 import { LaborEngineModule } from "./modules/labor-engine/labor-engine.module.js";
@@ -63,6 +69,7 @@ import { AssistantModule } from "./modules/assistant/assistant.module.js";
 import { ToolsModule } from "./modules/tools/tools.module.js";
 import { BuildOpsModule } from "./modules/buildops/buildops.module.js";
 import { OriginatorModule } from "./modules/originator/originator.module.js";
+import { ContributorProgramModule } from "./modules/contributor-program/contributor-program.module.js";
 import { SmartIntakeModule } from "./modules/smart-intake/smart-intake.module.js";
 import { IntakeOperationsBridgeModule } from "./modules/intake-operations-bridge/intake-operations-bridge.module.js";
 import { ChangeOrdersModule } from "./modules/change-orders/change-orders.module.js";
@@ -81,6 +88,7 @@ import { SatellitesModule } from "./modules/satellites/satellites.module.js";
 import { AdminModule } from "./modules/admin/admin.module.js";
 import { LiensModule } from "./modules/liens/liens.module.js";
 import { WeatherModule } from "./modules/weather/weather.module.js";
+import { LiveSessionsModule } from "./modules/live-sessions/live-sessions.module.js";
 
 const appDir = path.dirname(fileURLToPath(import.meta.url));
 const apiDir = path.resolve(appDir, "..");
@@ -96,12 +104,16 @@ const repoRoot = path.resolve(apiDir, "..", "..");
       ],
       validate: validateApiEnv
     }),
-    ThrottlerModule.forRoot([
-      {
-        ttl: Number(process.env.RATE_LIMIT_TTL_SECONDS ?? 60) * 1000,
-        limit: Number(process.env.RATE_LIMIT_LIMIT ?? 20)
-      }
-    ]),
+    ThrottlerModule.forRoot({
+      throttlers: [
+        {
+          ttl: Number(process.env.RATE_LIMIT_TTL_SECONDS ?? 60) * 1000,
+          limit: Number(process.env.RATE_LIMIT_LIMIT ?? 20)
+        }
+      ],
+      // Audit M5: counters shared across replicas via Redis when REDIS_URL is set.
+      storage: createThrottlerStorage()
+    }),
     PrismaModule,
     PdfModule,
     SseInfraModule,
@@ -112,13 +124,17 @@ const repoRoot = path.resolve(apiDir, "..", "..");
     JobsModule,
     ContractsModule,
     BidsModule,
+    CapabilityRegistryModule,
     DisputesModule,
     EvidenceModule,
+    DailyReportsModule,
+    GeofenceModule,
     MilestonesModule,
     OpsModule,
     ProjectsModule,
     PaymentsModule,
     ReservationsModule,
+    ProfessionalSkillsModule,
     TrustModule,
     FieldOpsModule,
     LaborEngineModule,
@@ -156,6 +172,7 @@ const repoRoot = path.resolve(apiDir, "..", "..");
     ToolsModule,
     BuildOpsModule,
     OriginatorModule,
+    ContributorProgramModule,
     SmartIntakeModule,
     IntakeOperationsBridgeModule,
     ChangeOrdersModule,
@@ -174,10 +191,11 @@ const repoRoot = path.resolve(apiDir, "..", "..");
     AdminModule,
     LiensModule,
     WeatherModule,
+    LiveSessionsModule,
   ],
   controllers: [HealthController],
   providers: [
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: SemseThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: RbacGuard },
     ReadinessService

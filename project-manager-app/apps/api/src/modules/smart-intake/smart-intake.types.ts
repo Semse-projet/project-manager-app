@@ -35,7 +35,19 @@ export type SmartIntakeCategory =
   | "bathroom_remodel"
   | "kitchen_remodel"
   | "cleaning"
-  | "general_carpentry";
+  | "general_carpentry"
+  | "plumbing_repair"
+  | "electrical_work"
+  | "flooring_installation"
+  | "landscaping"
+  | "roofing"
+  | "hvac"
+  | "fencing_decks"
+  | "handyman"
+  | "masonry_concrete"
+  | "demolition"
+  | "moving"
+  | "pressure_washing";
 
 export type ConfidenceLevel = "exact" | "estimated" | "unknown";
 

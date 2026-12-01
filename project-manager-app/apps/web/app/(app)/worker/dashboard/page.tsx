@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import {
   AlertTriangle,
   ArrowRight,
@@ -17,15 +16,17 @@ import {
   Wallet,
   Wrench,
 } from "lucide-react";
-import { HtmlInCanvasPanel, JobCard, StatCard } from "@semse/ui";
+import { EmptyState, ErrorState, HtmlInCanvasPanel, JobCard, StatCard } from "@semse/ui";
 import { NotificationBanner } from "../../../components/notifications/NotificationBanner";
+import { RetryButton } from "../../../components/feedback/ActionErrorBanner";
 import { WorkerEvidenceSummary } from "../../../../components/semse/WorkerEvidenceSummary";
 import type { Job, JobRecordView } from "@semse/schemas";
-import { useLanguage } from "../../../../lib/language-context";
+import { useLanguage, type LanguagePreference } from "../../../../lib/language-context";
+import { messageKey, messageTextOr, renderMessage, type UiMessage } from "../../../../lib/ui-message";
 import { fetchRatings, fetchMyBids, normalizeErrorMessage, type RatingListItem, type MyBidView } from "../../../semse-api";
 
-function formatMoney(value: number) {
-  return new Intl.NumberFormat("es-US", {
+function formatMoney(value: number, language: LanguagePreference) {
+  return new Intl.NumberFormat(language === "en" ? "en-US" : "es-US", {
     style: "currency",
     currency: "USD",
     maximumFractionDigits: 0,
@@ -76,36 +77,10 @@ function bidToUiJob(bid: MyBidView): Job {
   };
 }
 
-function EmptyPanel({
-  title,
-  description,
-  image,
-}: {
-  title: string;
-  description: string;
-  image: string;
-}) {
-  return (
-    <div
-      style={{
-        padding: "40px 24px",
-        textAlign: "center",
-        background: "var(--surface)",
-        border: "1px solid var(--border)",
-        borderRadius: "14px",
-      }}
-    >
-      <Image src={image} alt="" width={56} height={56} style={{ margin: "0 auto 12px", display: "block" }} />
-      <p style={{ color: "var(--ink)", fontSize: "14px", fontWeight: 700, marginBottom: "6px" }}>{title}</p>
-      <p style={{ color: "var(--muted)", fontSize: "13px" }}>{description}</p>
-    </div>
-  );
-}
-
 const TRUST_TIER: Record<string, { label: string; color: string }> = {
-  emerging:    { label: "Emergente",    color: "#64748b" },
+  emerging:    { label: "Emergente",    color: "var(--muted)" },
   growing:     { label: "En crecimiento", color: "var(--brand)" },
-  established: { label: "Establecido", color: "#8b5cf6" },
+  established: { label: "Establecido", color: "var(--violet)" },
   trusted:     { label: "De confianza", color: "var(--ok)" },
 };
 
@@ -118,33 +93,43 @@ function reputationTier(totalRatings: number, avg: number): string {
 }
 
 export default function WorkerDashboardPage() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [jobs, setJobs] = useState<JobRecordView[]>([]);
   const [loading, setLoading] = useState(true);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<UiMessage | null>(null);
   const [receivedRatings, setReceivedRatings] = useState<RatingListItem[]>([]);
   const [myBids, setMyBids] = useState<MyBidView[]>([]);
+  // Las métricas salen de "mis propuestas": si esa carga falla, antes se veía
+  // "No tienes trabajos activos" y ceros, como si el trabajador no tuviera nada.
+  const [bidsError, setBidsError] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoading(true);
+    setApiError(null);
+    setBidsError(false);
     void Promise.all([
       fetch("/api/semse/jobs")
         .then((r) => r.json())
         .then((payload: { data?: JobRecordView[]; error?: unknown }) => {
           if (payload.error) {
-            setApiError(normalizeErrorMessage(payload.error) ?? "No se pudieron cargar los trabajos.");
+            setApiError(messageTextOr(normalizeErrorMessage(payload.error), "clientDash.jobsLoadError"));
             return;
           }
           setJobs(payload.data ?? []);
         })
-        .catch(() => setApiError("No se pudo conectar con el servidor")),
+        .catch(() => setApiError(messageKey("clientDash.connectionError"))),
       fetchRatings()
         .then(({ actorUserId, items }) => {
           setReceivedRatings(items.filter((r) => r.toUser.id === actorUserId));
         })
         .catch(() => undefined),
-      fetchMyBids().then(setMyBids).catch(() => undefined),
+      fetchMyBids().then(setMyBids).catch(() => setBidsError(true)),
     ]).finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const statValue = (value: number | string) => (loading || bidsError ? "—" : value);
 
   const metrics = useMemo(() => {
     const acceptedBids = myBids.filter((b) => b.status === "accepted");
@@ -184,10 +169,8 @@ export default function WorkerDashboardPage() {
         minHeight={96}
       >
         <div>
-          <h1 style={{ fontSize: "24px", fontWeight: 800, color: "var(--ink)", marginBottom: "4px" }}>Mi Panel</h1>
-          <p style={{ color: "var(--muted)", fontSize: "14px" }}>
-            Resumen operativo de tus trabajos, revisiones y oportunidades activas.
-          </p>
+          <h1 style={{ fontSize: "24px", fontWeight: 800, color: "var(--ink)", marginBottom: "4px" }}>{t("workerDash.title")} </h1>
+          <p style={{ color: "var(--muted)", fontSize: "14px" }}>{t("workerDash.subtitle")} </p>
         </div>
 
         <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
@@ -208,9 +191,7 @@ export default function WorkerDashboardPage() {
               fontWeight: 700,
             }}
           >
-            <Briefcase size={15} />
-            Ver mis trabajos
-          </Link>
+            <Briefcase size={15} />{t("workerDash.myJobs")} </Link>
           <Link
             href="/worker/evidence"
             style={{
@@ -221,14 +202,12 @@ export default function WorkerDashboardPage() {
               borderRadius: "10px",
               color: "#fff",
               textDecoration: "none",
-              background: "linear-gradient(135deg, var(--brand), #2563eb)",
+              background: "linear-gradient(135deg, var(--brand), var(--brand-dark))",
               fontSize: "13px",
               fontWeight: 700,
             }}
           >
-            <Camera size={15} />
-            Subir evidencia
-          </Link>
+            <Camera size={15} />{t("workerDash.uploadEvidence")} </Link>
           <Link
             href="/worker/travel"
             style={{
@@ -237,17 +216,15 @@ export default function WorkerDashboardPage() {
               gap: "7px",
               padding: "10px 16px",
               borderRadius: "10px",
-              border: "1px solid rgba(124,58,237,.22)",
-              color: "#c4b5fd",
+              border: "1px solid color-mix(in srgb, var(--violet) 25%, transparent)",
+              color: "var(--violet)",
               textDecoration: "none",
               background: "rgba(124,58,237,.1)",
               fontSize: "13px",
               fontWeight: 700,
             }}
           >
-            <Wallet size={15} />
-            Movilidad y estancia
-          </Link>
+            <Wallet size={15} />{t("workerDash.travelLodging")} </Link>
           <Link
             href="/worker/disputes?status=open"
             style={{
@@ -264,33 +241,39 @@ export default function WorkerDashboardPage() {
               fontWeight: 700,
             }}
           >
-            <AlertTriangle size={15} />
-            Ver disputas
-          </Link>
+            <AlertTriangle size={15} />{t("workerDash.disputes")} </Link>
         </div>
       </HtmlInCanvasPanel>
+
+      {bidsError && !loading && (
+        <div role="alert" data-testid="worker-dashboard-bids-error" style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", borderRadius: 12, fontSize: 13, fontWeight: 600, color: "var(--error)", background: "color-mix(in srgb, var(--error) 8%, transparent)", border: "1px solid color-mix(in srgb, var(--error) 30%, transparent)" }}>
+          <AlertTriangle size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+          <span style={{ flex: 1 }}>{t("workerDash.bidsLoadError")}</span>
+          <RetryButton onRetry={load} label={t("workerDash.retry")} />
+        </div>
+      )}
 
       {/* Evidence pending summary */}
       <WorkerEvidenceSummary />
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: "12px" }}>
-        <Link href="/worker/jobs?tab=Activos" style={{ textDecoration: "none", display: "block", borderRadius: "16px", transition: "transform .12s, box-shadow .12s" }} onMouseOver={e => { e.currentTarget.style.transform = "translateY(-2px)"; e.currentTarget.style.boxShadow = "0 6px 20px rgba(59,130,246,.18)"; }} onMouseOut={e => { e.currentTarget.style.transform = ""; e.currentTarget.style.boxShadow = ""; }}>
-          <StatCard label="Trabajos activos" value={loading ? "—" : metrics.active.length} icon={Briefcase} color="blue" loading={loading} />
+        <Link href="/worker/jobs?tab=Activos" className="card-lift" style={{ textDecoration: "none", display: "block", borderRadius: "16px" }}>
+          <StatCard label={t("workerDash.activeJobs")} value={statValue(metrics.active.length)} icon={Briefcase} color="blue" loading={loading} />
         </Link>
-        <Link href="/worker/jobs?tab=Completados" style={{ textDecoration: "none", display: "block", borderRadius: "16px", transition: "transform .12s, box-shadow .12s" }} onMouseOver={e => { e.currentTarget.style.transform = "translateY(-2px)"; e.currentTarget.style.boxShadow = "0 6px 20px rgba(16,185,129,.18)"; }} onMouseOut={e => { e.currentTarget.style.transform = ""; e.currentTarget.style.boxShadow = ""; }}>
-          <StatCard label="Completados" value={loading ? "—" : metrics.completed.length} icon={CheckSquare} color="green" loading={loading} />
+        <Link href="/worker/jobs?tab=Completados" className="card-lift" style={{ textDecoration: "none", display: "block", borderRadius: "16px" }}>
+          <StatCard label={t("workerDash.completed")} value={statValue(metrics.completed.length)} icon={CheckSquare} color="green" loading={loading} />
         </Link>
-        <Link href="/worker/jobs?tab=Activos" style={{ textDecoration: "none", display: "block", borderRadius: "16px", transition: "transform .12s, box-shadow .12s" }} onMouseOver={e => { e.currentTarget.style.transform = "translateY(-2px)"; e.currentTarget.style.boxShadow = "0 6px 20px rgba(245,158,11,.18)"; }} onMouseOut={e => { e.currentTarget.style.transform = ""; e.currentTarget.style.boxShadow = ""; }}>
-          <StatCard label="En revisión" value={loading ? "—" : metrics.review.length} icon={Star} color="amber" loading={loading} />
+        <Link href="/worker/jobs?tab=Activos" className="card-lift" style={{ textDecoration: "none", display: "block", borderRadius: "16px" }}>
+          <StatCard label={t("workerDash.inReview")} value={statValue(metrics.review.length)} icon={Star} color="amber" loading={loading} />
         </Link>
-        <Link href="/worker/disputes?status=open" style={{ textDecoration: "none", display: "block", borderRadius: "16px", transition: "transform .12s, box-shadow .12s" }} onMouseOver={e => { e.currentTarget.style.transform = "translateY(-2px)"; e.currentTarget.style.boxShadow = "0 6px 20px rgba(239,68,68,.18)"; }} onMouseOut={e => { e.currentTarget.style.transform = ""; e.currentTarget.style.boxShadow = ""; }}>
-          <StatCard label="Disputas abiertas" value={loading ? "—" : metrics.disputes.length} icon={AlertTriangle} color="red" loading={loading} />
+        <Link href="/worker/disputes?status=open" className="card-lift" style={{ textDecoration: "none", display: "block", borderRadius: "16px" }}>
+          <StatCard label={t("workerDash.openDisputes")} value={statValue(metrics.disputes.length)} icon={AlertTriangle} color="red" loading={loading} />
         </Link>
-        <Link href="/worker/payments" style={{ textDecoration: "none", display: "block", borderRadius: "16px", transition: "transform .12s, box-shadow .12s" }} onMouseOver={e => { e.currentTarget.style.transform = "translateY(-2px)"; e.currentTarget.style.boxShadow = "0 6px 20px rgba(255,106,0,.18)"; }} onMouseOut={e => { e.currentTarget.style.transform = ""; e.currentTarget.style.boxShadow = ""; }}>
-          <StatCard label="Presupuesto activo" value={loading ? "—" : metrics.activeBudget > 0 ? formatMoney(metrics.activeBudget) : "—"} icon={DollarSign} color="orange" loading={loading} />
+        <Link href="/worker/payments" className="card-lift" style={{ textDecoration: "none", display: "block", borderRadius: "16px" }}>
+          <StatCard label={t("workerDash.activeBudget")} value={statValue(metrics.activeBudget > 0 ? formatMoney(metrics.activeBudget, language) : "—")} icon={DollarSign} color="orange" loading={loading} />
         </Link>
-        <Link href="/worker/travel" style={{ textDecoration: "none", display: "block", borderRadius: "16px", transition: "transform .12s, box-shadow .12s" }} onMouseOver={e => { e.currentTarget.style.transform = "translateY(-2px)"; e.currentTarget.style.boxShadow = "0 6px 20px rgba(139,92,246,.18)"; }} onMouseOut={e => { e.currentTarget.style.transform = ""; e.currentTarget.style.boxShadow = ""; }}>
-          <StatCard label="Viajes y viáticos" value={loading ? "—" : "Abrir"} icon={Wallet} color="violet" loading={loading} />
+        <Link href="/worker/travel" className="card-lift" style={{ textDecoration: "none", display: "block", borderRadius: "16px" }}>
+          <StatCard label={t("workerDash.travelExpenses")} value={loading ? "—" : t("workerDash.open")} icon={Wallet} color="violet" loading={loading} />
         </Link>
       </div>
 
@@ -307,42 +290,40 @@ export default function WorkerDashboardPage() {
           minHeight={260}
         >
           <div style={{ marginBottom: "14px" }}>
-            <h2 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)" }}>Resumen operativo</h2>
-            <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "4px" }}>
-              Lectura rápida de tu cartera activa y del estado del pipeline.
-            </p>
+            <h2 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)" }}>{t("workerDash.summary")} </h2>
+            <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "4px" }}>{t("workerDash.summaryDescription")} </p>
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "10px" }}>
             {[
               {
-                label: "Oportunidades abiertas",
-                value: metrics.opportunities.length,
-                tone: "rgba(59,130,246,.12)",
-                color: "#60a5fa",
+                label: t("workerDash.openOpportunities"),
+                value: apiError ? "—" : metrics.opportunities.length,
+                tone: "color-mix(in srgb, var(--brand) 12%, transparent)",
+                color: "var(--brand)",
               },
               {
-                label: "Aceptados o reservados",
+                label: t("workerDash.acceptedReserved"),
                 // Was reading job.status (a bid, always "accepted" here since
                 // `active` is already pre-filtered to accepted bids) instead
                 // of job.jobStatus (the real job lifecycle status) — the KPI
                 // was structurally identical to "Trabajos activos" (2.29 in
                 // docs/AUDIT_REMEDIATION_PLAN.md).
-                value: metrics.active.filter((job) => ["accepted", "reserved"].includes(job.jobStatus)).length,
-                tone: "rgba(16,185,129,.12)",
-                color: "#34d399",
+                value: statValue(metrics.active.filter((job) => ["accepted", "reserved"].includes(job.jobStatus)).length),
+                tone: "color-mix(in srgb, var(--ok) 12%, transparent)",
+                color: "var(--ok)",
               },
               {
-                label: "Tasa de cierre",
-                value: `${metrics.completionRate}%`,
-                tone: "rgba(249,115,22,.12)",
-                color: "#fb923c",
+                label: t("workerDash.completionRate"),
+                value: statValue(`${metrics.completionRate}%`),
+                tone: "color-mix(in srgb, var(--accent) 12%, transparent)",
+                color: "var(--accent)",
               },
               {
-                label: "Carga en revisión",
-                value: `${metrics.reviewRate}%`,
-                tone: "rgba(245,158,11,.12)",
-                color: "#fbbf24",
+                label: t("workerDash.reviewLoad"),
+                value: statValue(`${metrics.reviewRate}%`),
+                tone: "color-mix(in srgb, var(--warn) 12%, transparent)",
+                color: "var(--warn)",
               },
             ].map((item) => (
               <div
@@ -375,22 +356,20 @@ export default function WorkerDashboardPage() {
           minHeight={260}
         >
           <div style={{ marginBottom: "14px" }}>
-            <h2 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)" }}>Acciones rápidas</h2>
-            <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "4px" }}>
-              Accesos directos para la ejecución diaria del profesional.
-            </p>
+            <h2 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)" }}>{t("workerDash.quickActions")} </h2>
+            <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "4px" }}>{t("workerDash.quickActionsDesc")} </p>
           </div>
 
           <div style={{ display: "grid", gap: "10px" }}>
             {[
-              { href: "/worker/tracker", label: "Registrar horas", description: "Abrir control de jornada", icon: Clock, color: "#06b6d4" },
-              { href: "/worker/evidence", label: "Subir evidencia", description: "Enviar fotos y documentos", icon: Camera, color: "var(--ok)" },
-              { href: "/worker/materials", label: "Materiales", description: "Solicitar o rastrear materiales", icon: Package, color: "#f59e0b" },
-              { href: "/worker/incidents", label: "Incidencias", description: "Reportar un problema en campo", icon: AlertTriangle, color: "var(--error)" },
-              { href: "/worker/payments", label: "Ver mis pagos", description: "Revisar escrow y liberaciones", icon: Wallet, color: "#ff6a00" },
-              { href: "/worker/field-ops", label: t("nav.fieldOps"), description: t("dash.fieldOpsDesc"), icon: Wrench, color: "#a78bfa" },
-              { href: "/worker/review", label: "Calificar clientes", description: "Enviar reseñas de trabajos completados", icon: Star, color: "#fbbf24" },
-              { href: "/worker/opportunities", label: "Ver oportunidades", description: "Trabajos disponibles — envía propuestas", icon: Briefcase, color: "#6366f1" },
+              { href: "/worker/tracker", label: t("workerDash.trackHours"), description: t("workerDash.trackHoursDesc"), icon: Clock, color: "var(--info)" },
+              { href: "/worker/evidence", label: t("workerDash.uploadEvidence"), description: t("workerDash.uploadEvidenceDesc"), icon: Camera, color: "var(--ok)" },
+              { href: "/worker/materials", label: t("workerDash.materials"), description: t("workerDash.materialsDesc"), icon: Package, color: "var(--warn)" },
+              { href: "/worker/incidents", label: t("workerDash.incidents"), description: t("workerDash.incidentsDesc"), icon: AlertTriangle, color: "var(--error)" },
+              { href: "/worker/payments", label: t("workerDash.myPayments"), description: t("workerDash.myPaymentsDesc"), icon: Wallet, color: "var(--accent)" },
+              { href: "/worker/field-ops", label: t("nav.fieldOps"), description: t("dash.fieldOpsDesc"), icon: Wrench, color: "var(--violet)" },
+              { href: "/worker/review", label: t("workerDash.rateClients"), description: t("workerDash.rateClientsDesc"), icon: Star, color: "var(--warn)" },
+              { href: "/worker/opportunities", label: t("workerDash.viewOpportunities"), description: t("workerDash.viewOpportunitiesDesc"), icon: Briefcase, color: "var(--brand)" },
             ].map((action) => {
               const Icon = action.icon;
               return (
@@ -404,7 +383,7 @@ export default function WorkerDashboardPage() {
                     padding: "14px",
                     borderRadius: "12px",
                     border: "1px solid var(--border)",
-                    background: "#0d1220",
+                    background: "var(--surface)",
                     textDecoration: "none",
                     color: "var(--ink)",
                   }}
@@ -417,7 +396,7 @@ export default function WorkerDashboardPage() {
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
-                      background: `${action.color}18`,
+                      background: `color-mix(in srgb, ${action.color} 12%, transparent)`,
                       color: action.color,
                       flexShrink: 0,
                     }}
@@ -447,34 +426,33 @@ export default function WorkerDashboardPage() {
           <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "16px", padding: "18px 20px" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", marginBottom: "14px", flexWrap: "wrap" }}>
               <div>
-                <h2 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)" }}>Mi reputación</h2>
-                <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "2px" }}>Basada en calificaciones recibidas de clientes.</p>
+                <h2 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)" }}>{t("workerDash.reputation")} </h2>
+                <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "2px" }}>{t("workerDash.reputationDesc")} </p>
               </div>
-              <Link href="/worker/review" style={{ fontSize: "12px", color: "var(--brand)", fontWeight: 700, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                Ver reseñas <ArrowRight size={13} />
+              <Link href="/worker/review" style={{ fontSize: "12px", color: "var(--brand)", fontWeight: 700, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px" }}>{t("workerDash.reviews")} <ArrowRight size={13} />
               </Link>
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))", gap: "10px" }}>
               <div style={{ background: "var(--raised)", borderRadius: "12px", padding: "14px 12px", textAlign: "center" }}>
                 <div style={{ display: "flex", gap: "2px", justifyContent: "center", marginBottom: "6px" }}>
                   {[1,2,3,4,5].map((n) => (
-                    <Star key={n} size={14} fill={n <= Math.round(avgScore) ? "#fbbf24" : "none"} color={n <= Math.round(avgScore) ? "#fbbf24" : "var(--border)"} />
+                    <Star key={n} size={14} fill={n <= Math.round(avgScore) ? "var(--warn)" : "none"} color={n <= Math.round(avgScore) ? "var(--warn)" : "var(--border)"} aria-hidden="true" />
                   ))}
                 </div>
                 <p style={{ fontSize: "20px", fontWeight: 800, color: "var(--ink)", margin: "0 0 2px" }}>
                   {receivedRatings.length === 0 ? "—" : avgScore.toFixed(1)}
                 </p>
-                <p style={{ fontSize: "11px", color: "var(--muted)" }}>Promedio</p>
+                <p style={{ fontSize: "11px", color: "var(--muted)" }}>{t("workerDash.average")} </p>
               </div>
               <div style={{ background: "var(--raised)", borderRadius: "12px", padding: "14px 12px", textAlign: "center" }}>
                 <p style={{ fontSize: "20px", fontWeight: 800, color: "var(--ink)", margin: "0 0 2px" }}>{receivedRatings.length}</p>
-                <p style={{ fontSize: "11px", color: "var(--muted)" }}>Reseñas recibidas</p>
+                <p style={{ fontSize: "11px", color: "var(--muted)" }}>{t("workerDash.receivedReviews")} </p>
               </div>
               <div style={{ background: "var(--raised)", borderRadius: "12px", padding: "14px 12px", textAlign: "center" }}>
                 <span style={{ display: "inline-block", padding: "3px 10px", borderRadius: 99, fontSize: "11px", fontWeight: 700, background: `${tierMeta.color}22`, color: tierMeta.color, border: `1px solid ${tierMeta.color}44`, marginBottom: "6px" }}>
-                  {tierMeta.label}
+                  {t(`workerDash.tier.${tier}`)}
                 </span>
-                <p style={{ fontSize: "11px", color: "var(--muted)" }}>Nivel de confianza</p>
+                <p style={{ fontSize: "11px", color: "var(--muted)" }}>{t("workerDash.trustLevel")} </p>
               </div>
             </div>
           </div>
@@ -486,11 +464,10 @@ export default function WorkerDashboardPage() {
         <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "16px", padding: "18px 20px" }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", marginBottom: "14px", flexWrap: "wrap" }}>
             <div>
-              <h2 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)" }}>Mis propuestas</h2>
-              <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "2px" }}>Últimas propuestas enviadas.</p>
+              <h2 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)" }}>{t("workerDash.myBids")} </h2>
+              <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "2px" }}>{t("workerDash.myBidsDesc")} </p>
             </div>
-            <Link href="/worker/bids" style={{ fontSize: "12px", color: "var(--brand)", fontWeight: 700, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px" }}>
-              Ver todas <ArrowRight size={13} />
+            <Link href="/worker/bids" style={{ fontSize: "12px", color: "var(--brand)", fontWeight: 700, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px" }}>{t("workerDash.viewAll")} <ArrowRight size={13} />
             </Link>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -501,14 +478,14 @@ export default function WorkerDashboardPage() {
                 rejected:  { label: "Rechazada", color: "var(--error)", bg: "rgba(239,68,68,.1)"  },
               };
               const s = BID_STATUS[bid.status] ?? BID_STATUS["submitted"]!;
-              const amt = new Intl.NumberFormat("es-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(bid.amount);
+              const amt = new Intl.NumberFormat(language === "en" ? "en-US" : "es-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(bid.amount);
               return (
                 <div key={bid.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 14px", background: "var(--raised)", borderRadius: 10 }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <p style={{ fontSize: 13, fontWeight: 700, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{bid.jobTitle}</p>
-                    <p style={{ fontSize: 11, color: "var(--muted)" }}>{amt} · {bid.etaDays} días</p>
+                    <p style={{ fontSize: 11, color: "var(--muted)" }}>{amt} · {bid.etaDays} {t("workerDash.days")}</p>
                   </div>
-                  <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: s.bg, color: s.color, whiteSpace: "nowrap" }}>{s.label}</span>
+                  <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: s.bg, color: s.color, whiteSpace: "nowrap" }}>{t(`workerDash.bid.${BID_STATUS[bid.status] ? bid.status : "submitted"}`)}</span>
                 </div>
               );
             })}
@@ -528,16 +505,13 @@ export default function WorkerDashboardPage() {
           }}
         >
           <div>
-            <h2 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)" }}>Trabajos en curso</h2>
-            <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "4px" }}>
-              Base activa de ejecución para el profesional.
-            </p>
+            <h2 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)" }}>{t("workerDash.activeWork")} </h2>
+            <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "4px" }}>{t("workerDash.activeWorkDesc")} </p>
           </div>
           <Link
             href="/worker/jobs"
             style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "12px", color: "var(--brand)", textDecoration: "none", fontWeight: 700 }}
-          >
-            Ver todos <ArrowRight size={13} />
+          >{t("workerDash.viewAllJobs")} <ArrowRight size={13} />
           </Link>
         </div>
 
@@ -547,24 +521,20 @@ export default function WorkerDashboardPage() {
               <div key={item} style={{ height: "190px", borderRadius: "16px", background: "var(--raised)", animation: "pulse 1.5s ease-in-out infinite" }} />
             ))}
           </div>
-        ) : apiError ? (
-          <div style={{ padding: "16px", background: "rgba(239,68,68,.06)", border: "1px solid rgba(239,68,68,.2)", borderRadius: "10px", color: "var(--error)", fontSize: "13px" }}>
-            {apiError}
-          </div>
+        ) : bidsError ? (
+          <ErrorState message={t("workerDash.bidsLoadError")} action={<RetryButton onRetry={load} label={t("workerDash.retry")} />} />
         ) : metrics.active.length === 0 ? (
-          <div style={{ textAlign: "center", padding: "32px 24px", borderRadius: "16px", border: "1px solid var(--border)", background: "var(--surface)" }}>
-            <Briefcase size={32} style={{ color: "var(--faint)", margin: "0 auto 14px", display: "block" }} />
-            <p style={{ fontSize: "14px", fontWeight: 700, color: "var(--ink)", marginBottom: 8 }}>No tienes trabajos activos</p>
-            <p style={{ fontSize: "13px", color: "var(--muted)", marginBottom: 20 }}>
-              Explora las oportunidades disponibles y envía propuestas para comenzar.
-            </p>
-            <Link
-              href="/worker/opportunities"
-              style={{ display: "inline-flex", alignItems: "center", gap: "8px", padding: "10px 22px", borderRadius: "9px", background: "var(--brand)", textDecoration: "none", color: "#fff", fontSize: "13px", fontWeight: 700 }}
-            >
-              Ver oportunidades →
-            </Link>
-          </div>
+          <EmptyState
+            title={t("workerDash.noActiveJobs")}
+            description={t("workerDash.noActiveJobsDesc")}
+            icon={Briefcase}
+            action={
+              <Link
+                href="/worker/opportunities"
+                style={{ display: "inline-flex", alignItems: "center", gap: "8px", padding: "10px 22px", borderRadius: "9px", background: "var(--brand)", textDecoration: "none", color: "#fff", fontSize: "13px", fontWeight: 700 }}
+              >{t("workerDash.viewOpportunitiesArrow")} </Link>
+            }
+          />
         ) : (
           <div style={{ display: "grid", gap: "12px", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
             {metrics.active.slice(0, 4).map((bid) => (
@@ -574,9 +544,8 @@ export default function WorkerDashboardPage() {
                   compact
                   footer={
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
-                      <span style={{ fontSize: "12px", color: "var(--muted)" }}>Abrir detalle operativo</span>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--brand)", fontSize: "12px", fontWeight: 700 }}>
-                        Ver trabajo <ArrowRight size={12} />
+                      <span style={{ fontSize: "12px", color: "var(--muted)" }}>{t("workerDash.openDetail")} </span>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--brand)", fontSize: "12px", fontWeight: 700 }}>{t("workerDash.viewJob")} <ArrowRight size={12} />
                       </span>
                     </div>
                   }
@@ -599,23 +568,22 @@ export default function WorkerDashboardPage() {
           }}
         >
           <div>
-            <h2 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)" }}>Oportunidades abiertas</h2>
-            <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "4px" }}>
-              Trabajos publicados que pueden alimentar tu siguiente ciclo.
-            </p>
+            <h2 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)" }}>{t("workerDash.openOpportunities")} </h2>
+            <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "4px" }}>{t("workerDash.opportunitiesDesc")} </p>
           </div>
           <Link
             href="/worker/jobs"
             style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "12px", color: "var(--brand)", textDecoration: "none", fontWeight: 700 }}
-          >
-            Explorar <Search size={13} />
+          >{t("workerDash.explore")} <Search size={13} />
           </Link>
         </div>
 
-        {loading ? null : metrics.opportunities.length === 0 ? (
-          <EmptyPanel
-            title="No hay oportunidades abiertas ahora"
-            description="Cuando entren trabajos publicados al pipeline, aparecerán aquí para evaluación."
+        {loading ? null : apiError ? (
+          <ErrorState message={renderMessage(apiError, t) ?? ""} action={<RetryButton onRetry={load} label={t("workerDash.retry")} />} />
+        ) : metrics.opportunities.length === 0 ? (
+          <EmptyState
+            title={t("workerDash.noOpportunities")}
+            description={t("workerDash.noOpportunitiesDesc")}
             image="/brand/empty-states/worker-opportunities.png"
           />
         ) : (

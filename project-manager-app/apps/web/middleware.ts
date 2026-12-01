@@ -7,7 +7,9 @@ export const runtime = "nodejs";
  * Next.js Middleware — route protection
  *
  * Protected routes: all paths under the (app) route group
- *   /worker/*, /client/*, /admin/*, /agents
+ *   /worker/*, /client/*, /admin/*, /agents, /workspace/*,\n *   the legacy /jobs/*, the exact
+ *   legacy aliases /dashboard and /field-ops, plus internal architecture pages
+ *   /anatomy, /knowledge, /repo-map and /runtime-map (OPS_ADMIN only)
  *
  * Public routes (no session required):
  *   /, /login, /logout, public SEMSE API allowlist, /_next/*, /favicon*
@@ -15,8 +17,19 @@ export const runtime = "nodejs";
 
 import { type NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, decodeSession, roleFromRoles, defaultDashboardForRole } from "@/lib/auth";
+import {
+  isLegacyOrphanRoute,
+  resolveLegacyRouteRedirect,
+} from "@/lib/legacy-route-redirect";
 import { resolveSafeRedirectPath } from "@/lib/safe-redirect";
-import { buildSemseApiUnauthorizedBody, isPublicSemseApiPath, isSemseApiPath } from "@/lib/semse-api-auth";
+import {
+  buildSemseApiUnauthorizedBody,
+  canAccessInternalArchitecturePage,
+  isInternalArchitecturePagePath,
+  isPublicSemseApiPath,
+  isSemseApiPath,
+  sanitizeSemseIdentityHeaders,
+} from "@/lib/semse-api-auth";
 
 // Paths that are always public
 const PUBLIC_PREFIXES = ["/login", "/register", "/forgot-password", "/reset-password", "/logout", "/_next/", "/favicon"];
@@ -34,30 +47,18 @@ function isAuthPage(pathname: string): boolean {
 }
 
 // Protected prefixes — routes that require a valid session
-const PROTECTED_PREFIXES = ["/worker", "/client", "/admin", "/agents"];
+const PROTECTED_PREFIXES = ["/worker", "/client", "/admin", "/agents", "/jobs", "/workspace"];
 
 function isProtected(pathname: string): boolean {
-  return PROTECTED_PREFIXES.some(prefix => pathname.startsWith(prefix));
+  return (
+    isLegacyOrphanRoute(pathname) ||
+    isInternalArchitecturePagePath(pathname) ||
+    PROTECTED_PREFIXES.some(prefix => pathname.startsWith(prefix))
+  );
 }
 
-const SEMSE_IDENTITY_HEADERS = ["x-semse-user-id", "x-semse-tenant-id", "x-semse-org-id", "x-semse-roles"];
-
 function withSessionHeaders(req: NextRequest, session: Awaited<ReturnType<typeof decodeSession>>) {
-  const requestHeaders = new Headers(req.headers);
-
-  // Always strip caller-supplied identity headers first — regardless of
-  // whether there's a valid session. Previously these were only overwritten
-  // in the `session` branch, so a request with no/invalid session forwarded
-  // whatever x-semse-* headers the caller sent, unexamined.
-  for (const name of SEMSE_IDENTITY_HEADERS) requestHeaders.delete(name);
-
-  if (session) {
-    requestHeaders.set("x-semse-user-id", session.userId);
-    requestHeaders.set("x-semse-tenant-id", session.tenantId);
-    requestHeaders.set("x-semse-org-id", session.orgId);
-    requestHeaders.set("x-semse-roles", session.roles.join(","));
-  }
-
+  const requestHeaders = sanitizeSemseIdentityHeaders(req.headers, session);
   return NextResponse.next({ request: { headers: requestHeaders } });
 }
 
@@ -121,6 +122,23 @@ export async function middleware(req: NextRequest): Promise<NextResponse> {
     return NextResponse.redirect(new URL(defaultDashboardForRole(role), req.url));
   }
 
+  // ── 0.5. Contributor Program dashboard ─────────────────────────────────────
+  // /contributors and /contributors/terms stay public (read-only, no session
+  // needed); only /contributors/dashboard requires login. Contributors aren't
+  // one fixed AppRole (worker/client/admin) — eligibility is a permission
+  // (contributor-program:participate) enforced by the API itself — so this
+  // only checks for a session, not the role-based ownedPrefixes below.
+  if (pathname === "/contributors/dashboard" || pathname.startsWith("/contributors/dashboard/")) {
+    const sessionCookie = req.cookies.get(SESSION_COOKIE)?.value;
+    const session = sessionCookie ? await decodeSession(sessionCookie) : null;
+    if (!session) {
+      const url = new URL("/login", req.url);
+      url.searchParams.set("from", `${pathname}${req.nextUrl.search}`);
+      return NextResponse.redirect(url);
+    }
+    return withSessionHeaders(req, session);
+  }
+
   // ── 1. Skip static + public routes ─────────────────────────────────────────
   if (isPublic(pathname)) {
     const sessionCookie = req.cookies.get(SESSION_COOKIE)?.value;
@@ -165,13 +183,23 @@ export async function middleware(req: NextRequest): Promise<NextResponse> {
   // ── 4. Role-based route enforcement ────────────────────────────────────────
   // Prevent a worker from accessing /admin/*, a client from /worker/*, etc.
   const role = roleFromRoles(session.roles);
+  const legacyRedirectTarget = resolveLegacyRouteRedirect(pathname, role);
+
+  if (legacyRedirectTarget) {
+    const url = req.nextUrl.clone();
+    url.pathname = legacyRedirectTarget;
+    return NextResponse.redirect(url);
+  }
+
   const ownedPrefixes: Record<typeof role, string[]> = {
-    worker: ["/worker", "/agents"],
-    client: ["/client", "/agents"],
-    admin:  ["/worker", "/client", "/admin", "/agents"], // admin sees all
+    worker: ["/worker", "/agents", "/jobs", "/workspace"], // worker tracker links to /jobs/:id
+    client: ["/client", "/agents", "/jobs", "/workspace"],
+    admin:  ["/worker", "/client", "/admin", "/agents", "/jobs", "/workspace"], // admin sees all
   };
 
-  const allowed = ownedPrefixes[role].some(p => pathname.startsWith(p));
+  const allowed = isInternalArchitecturePagePath(pathname)
+    ? canAccessInternalArchitecturePage(pathname, role)
+    : ownedPrefixes[role].some(p => pathname.startsWith(p));
 
   if (!allowed) {
     // Redirect to their correct dashboard instead of 403

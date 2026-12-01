@@ -1,14 +1,18 @@
-# Jobs/Bids Event Projection — Canary (DRAFT)
+# Jobs/Bids Event Projection — Canary (ACTIVADO 2026-10-11, NO VERIFICADO)
 
-**Estado:** DRAFT — nace de una auditoría de arquitectura (Buzz vs SEMSEproject),
-no de un spec aprobado. No ejecutar contra producción hasta cerrar la nota de
-gobernanza de abajo.
-**Corte:** 2026-08-06
-**Scope propuesto:** un tenant canario único, por definir (mismo patrón que F3
-usó `tenant_default`).
-**Spec:** pendiente — ver "Nota de gobernanza".
+**Estado:** canary **activado** en producción el 2026-10-11 para `tenant_default`
+(proyección + persistencia ON, read-through OFF). **Aún no verificado**: faltan un
+evento real de job/bid en el tenant canario, el estado por consumer vía
+`/deliveries` y la ventana de observación. Spec: `jobs-bids-event-projection.spec.md`.
+**Corte original:** 2026-08-06
+**Scope:** un tenant canario único: `tenant_default` (mismo patrón que F3).
 
-## Nota de gobernanza (leer antes que nada)
+## Nota de gobernanza (resuelta casi por completo)
+
+> **Revisada 2026-10-11.** Puntos 1-3 cumplidos: spec con plan/tasks/checklist
+> (`IMPLEMENTED`), nombres en `EVENT_CATALOG.md` y código en `main` (`fcff15ff`).
+> **Punto 4 pendiente:** número de fase en `ROADMAP.md` — ver su sección
+> "Proyección de Jobs y Bids". El texto original de abajo se conserva como contexto.
 
 `AGENTS.md` de este repo exige specify → plan → tasks → analyze → checklist →
 implement antes de que cualquier código de esto exista, y prohíbe
@@ -117,10 +121,99 @@ generar tráfico).
    `COMPLETED`, consumer `jobs-bids-projection.v1`, `lastError=null`.
 6. Repetir la entrega y confirmar `duplicate=true`, sin segundo efecto en la
    proyección.
-7. Con `SEMSE_JOBS_PROJECTION_READTHROUGH_ENABLED=true` solo para el tenant
-   canario: comparar el campo `jobs` que devuelve `buildContext()` contra el
-   resultado de la query directa (`prisma.job.findMany`) para el mismo
-   usuario — deben coincidir.
+7. **No actives** `SEMSE_JOBS_PROJECTION_READTHROUGH_ENABLED` en este punto.
+   El código del read-through ya está en `main` y queda detrás del flag
+   (default `false`). PRO y WORKER no lo usan nunca: su visibilidad es
+   `marketplace` y la proyección solo tiene `clientOrgId`. Lo usan
+   `OPS_ADMIN` (tenant completo) y `CLIENT` (filtro `clientOrgId`). La
+   confianza en runtime es por conteo de filas (`projectionRows >= min(count, 20)`),
+   no por igualdad de `title`/`status`. Por eso el muestreo de abajo es
+   obligatorio antes de T-086.
+
+### T-086 — Read-through, solo después del muestreo
+
+Contrato que CI ya prueba (no sustituye esta ventana):
+
+- flag default off: `isJobsBidsProjectionReadthroughEnabled({}) === false`;
+- CLIENT lee la proyección cuando el conteo alcanzó y el snapshot es válido;
+- un fallo o un backfill incompleto vuelve a `job.findMany` sin lanzar;
+- PRO/WORKER no consultan `JobsBidsProjection` aunque el flag esté en `true`;
+- `diffJobReadthroughSamples` marca id ausente o `title`/`status` distinto.
+
+En la base del tenant canario, con el flag todavía en `false`, esta consulta
+debe devolver **cero filas** para el alcance que vas a activar. Repítela para
+el `clientOrgId` de un CLIENT real si el canary incluye ese rol; el ejemplo
+de abajo es el alcance tenant de `OPS_ADMIN`.
+
+```sql
+WITH direct AS (
+  SELECT id, title, status::text AS status
+  FROM "Job"
+  WHERE "tenantId" = 'tenant_default'
+    AND "deletedAt" IS NULL
+  ORDER BY id DESC
+  LIMIT 20
+),
+projected AS (
+  SELECT
+    p."snapshotJson"->'job'->>'id' AS id,
+    p."snapshotJson"->'job'->>'title' AS title,
+    p."snapshotJson"->'job'->>'status' AS status
+  FROM "JobsBidsProjection" p
+  JOIN "Job" j ON j.id = p."jobId"
+  WHERE p."tenantId" = 'tenant_default'
+    AND j."deletedAt" IS NULL
+  ORDER BY p."jobId" DESC
+  LIMIT 20
+)
+SELECT 'missing_in_projection' AS kind, d.id,
+       d.title AS direct_title, d.status AS direct_status,
+       NULL::text AS projection_title, NULL::text AS projection_status
+FROM direct d
+LEFT JOIN projected p ON p.id = d.id
+WHERE p.id IS NULL
+UNION ALL
+SELECT 'extra_in_projection', p.id,
+       NULL::text, NULL::text, p.title, p.status
+FROM projected p
+LEFT JOIN direct d ON d.id = p.id
+WHERE d.id IS NULL
+UNION ALL
+SELECT 'field_mismatch', d.id, d.title, d.status, p.title, p.status
+FROM direct d
+JOIN projected p ON p.id = d.id
+WHERE d.status IS DISTINCT FROM p.status
+   OR d.title IS DISTINCT FROM p.title;
+```
+
+`status::text` es obligatorio: `Job.status` es el enum `JobStatus` y el JSON
+devuelve texto. `deletedAt IS NULL` en ambos lados es el mismo filtro que
+`loadJobsSummary` (la fila de proyección sobrevive al archivo; la lectura la
+excluye con `job.deletedAt`). `extra_in_projection` cubre el otro sentido:
+un id que la proyección mostraría y la query directa no.
+
+Solo con cero filas, y con el checklist de publicación/receipt/replay ya
+cerrado para este tenant:
+
+```bash
+railway variables set SEMSE_JOBS_PROJECTION_READTHROUGH_ENABLED=true --service api
+```
+
+El flag lo lee la API (`buildContext` / `POST /prometeo/chat`). No hace falta
+encenderlo en el Worker. Después:
+
+- [ ] una sesión `OPS_ADMIN` y una sesión `CLIENT` del tenant canario abren
+      Prometeo y el bloque de trabajos coincide con `GET` de jobs de esa
+      misma sesión (mismos id, título y estado de los recientes);
+- [ ] 5xx de `POST /prometeo/chat` no suben respecto de la hora anterior;
+- [ ] un PRO del mismo tenant sigue viendo sus jobs (prueba de que el
+      camino directo no se apagó).
+
+Rollback inmediato si cualquiera falla:
+
+```bash
+railway variables set SEMSE_JOBS_PROJECTION_READTHROUGH_ENABLED=false --service api
+```
 
 ## Checklist de cierre
 
@@ -201,7 +294,22 @@ _Pendiente — completar únicamente con datos reales de una ejecución real.
 No rellenar con IDs o hashes de ejemplo; una fila vacía es preferible a una
 inventada._
 
-- Código: PR `<pendiente>`, merge `<pendiente>`.
-- Deployments: API `<pendiente>`, Worker `<pendiente>`.
-- Resultado del checklist de cierre: `<pendiente>`.
-- Tenant canario: `<pendiente>`.
+- Código: merge `fcff15ff` en `main`.
+- Deployments: API `aa63bfe2` `SUCCESS` (2026-10-11, health 200). Worker sin cambios (ya tenía `EVENT_CONSUMER`).
+- Resultado del checklist de cierre: **parcial** — primer ciclo real observado (abajo); faltan la ventana de 7 días, el replay con `duplicate=true` y el read-through.
+- Tenant canario: `tenant_default`.
+
+### Primer ciclo real (2026-10-12 05:28 UTC, datos de prueba marcados `[TEST]`)
+
+Creados con la sesión OPS_ADMIN del owner vía BFF (`POST /api/semse/jobs`, `POST /api/semse/bids`), sin presupuesto ni pagos:
+
+| Entidad | Id | Evento | Publicación | Consumer `jobs-bids-projection.v1` |
+|---|---|---|---|---|
+| Job `[TEST] F1-F canary jobs-bids 2026-10-11` | `cmv4t9r1g0005qr0142q51m38` | `job.created.v1` (`3a2855bf-3115-4883-b98e-630fb17b9bfe`) | `PUBLISHED`, lag 1521 ms, 1 intento | `COMPLETED`, 1 intento, `lastError=null` |
+| Bid monto 1, `submitted` | `cmv4tb320000jqr01ge0tx2h5` | `bid.created.v1` | `PUBLISHED`, lag 862 ms, 1 intento | `COMPLETED`, 1 intento, `lastError=null` |
+
+- Outbox tras el ciclo: 36 eventos, `PUBLISHED=36`; `PENDING`, `CLAIMED`, `FAILED` y `DEAD_LETTER` en 0; `oldestPendingAgeMs=0`.
+- Blast radius observado para el job de prueba: `escrow=null`, `contracts/current=null`, `milestones=[]`; `payments` responde 404 (el job no tiene proyecto). Ningún evento de pagos.
+- Los dos lags de publicación (< 2 s) cumplen el SLO propuesto (p95 < 30 s) y el de F1 (< 2 s), pero son **dos muestras**, no un p95.
+- **No cubierto todavía:** replay (`duplicate=true`), `job.status_changed.v1`, `bid.accepted.v1`/`bid.rejected.v1`, read-through, 7 días de observación. Por eso el spec sigue `IMPLEMENTED`, no `VERIFIED`.
+- Los datos `[TEST]` se dejan activos durante la ventana de observación; archivarlos al cerrarla.

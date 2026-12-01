@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PlaneTakeoff, RefreshCw, Inbox, Wallet, AlertTriangle, Clock3, ChevronRight, ChevronDown } from "lucide-react";
 import { HtmlInCanvasPanel, StatCard, StatusBadge } from "@semse/ui";
-import { fetchJobs, fetchTravelAdvances, fetchTravelAssignments, fetchTravelExpenses, fetchTravelLodging, fetchTravelSettlement } from "../../../semse-api";
+import { fetchJobs, fetchTravelAssignmentsSummary } from "../../../semse-api";
 import { AdminPageHeader } from "../../../components/admin/AdminPageHeader";
 import { NotificationBanner } from "../../../components/notifications/NotificationBanner";
 
@@ -84,7 +84,7 @@ function rawToRow(
       status === "ACTIVE" && (extras?.expenseCount ?? 0) === 0 && (extras?.lodgingCount ?? 0) === 0 && (extras?.advanceCount ?? 0) === 0
         ? "sin base operativa"
         : Boolean(row.requiresLodging) && status === "ACTIVE" && (extras?.lodgingCount ?? 0) === 0
-          ? "sin hospedaje requerido"
+          ? "falta el hospedaje requerido"
           : null,
     status: ["DRAFT", "PLANNED", "ACTIVE", "PENDING_SETTLEMENT", "CLOSED", "CANCELLED"].includes(status) ? status : "DRAFT",
   };
@@ -114,40 +114,25 @@ export default function AdminTravelPage() {
     setLoading(true);
     try {
       const [travels, jobs] = await Promise.all([
-        fetchTravelAssignments({ scope: "all" }).catch(() => [] as Record<string, unknown>[]),
+        fetchTravelAssignmentsSummary({ scope: "all" }).catch(() => [] as Record<string, unknown>[]),
         fetchJobs().catch(() => []),
       ]);
       const jobTitleMap: Record<string, string> = {};
       for (const job of jobs) jobTitleMap[job.id] = job.title;
-      const extras = await Promise.all(
-        travels.map(async (item) => {
-          const travelId = String(item.id ?? "");
-          const [settlement, expenses, lodging] = await Promise.all([
-            fetchTravelSettlement(travelId).catch(() => null),
-            fetchTravelExpenses(travelId).catch(() => [] as Record<string, unknown>[]),
-            fetchTravelLodging(travelId).catch(() => [] as Record<string, unknown>[]),
-          ]);
-          const totalSpent = settlement ? Number((settlement as Record<string, unknown>).totalSpent ?? 0) : null;
-          const expectedBalance = settlement ? Number((settlement as Record<string, unknown>).balanceDue ?? 0) : null;
-          const missingExpenseReceipts = expenses.filter((expense) => !String(expense.receiptUrl ?? "").trim()).length;
-          const missingLodgingReceipts = lodging.filter((record) => !String(record.receiptUrl ?? "").trim()).length;
-          const receiptCount =
-            expenses.filter((expense) => String(expense.receiptUrl ?? "").trim()).length +
-            lodging.filter((record) => String(record.receiptUrl ?? "").trim()).length;
-          const missingReceipts = missingExpenseReceipts + missingLodgingReceipts;
-          return {
-            totalSpent,
-            expectedBalance,
-            missingReceipts,
-            missingExpenseReceipts,
-            missingLodgingReceipts,
-            receiptCount,
-            expenseCount: expenses.length,
-            lodgingCount: lodging.length,
-            advanceCount: settlement ? Number((settlement as Record<string, unknown>).totalAdvances ?? 0) > 0 ? 1 : 0 : 0,
-          };
-        })
-      );
+      // One batch request (GET /v1/travel/summary) already carries the per-travel
+      // totals; the page no longer fans out 3 requests per assignment (2.36).
+      const num = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+      const extras = travels.map((item) => ({
+        totalSpent: typeof item.totalSpent === "number" ? item.totalSpent : null,
+        expectedBalance: typeof item.expectedBalance === "number" ? item.expectedBalance : null,
+        missingReceipts: num(item.missingReceipts),
+        missingExpenseReceipts: num(item.missingExpenseReceipts),
+        missingLodgingReceipts: num(item.missingLodgingReceipts),
+        receiptCount: num(item.receiptCount),
+        expenseCount: num(item.expenseCount),
+        lodgingCount: num(item.lodgingCount),
+        advanceCount: num(item.advanceCount),
+      }));
       setItems(travels.map((item, index) => rawToRow(item, jobTitleMap, extras[index])));
     } catch {
       setItems([]);
@@ -277,7 +262,7 @@ export default function AdminTravelPage() {
     const expenseHref = `${detailHref}?tab=gastos`;
     const lodgingHref = `${detailHref}?tab=hospedaje`;
     const severity = overBudget ? "red" : item.missingReceipts > 0 ? "amber" : item.status === "PENDING_SETTLEMENT" ? "blue" : "green";
-    const severityColor = severity === "red" ? "#dc2626" : severity === "amber" ? "#d97706" : severity === "blue" ? "#2563eb" : "#059669";
+    const severityColor = severity === "red" ? "var(--error)" : severity === "amber" ? "var(--warn)" : severity === "blue" ? "var(--brand)" : "var(--ok)";
     const severityBg = severity === "red" ? "rgba(220,38,38,.12)" : severity === "amber" ? "rgba(217,119,6,.12)" : severity === "blue" ? "rgba(37,99,235,.12)" : "rgba(5,150,105,.12)";
     const severityLabel = severity === "red" ? "crítico" : severity === "amber" ? "atención" : severity === "blue" ? "por cerrar" : "estable";
     const balanceColor = item.expectedBalance == null ? "var(--faint)" : item.expectedBalance >= 0 ? "#166534" : "#b91c1c";
@@ -341,7 +326,7 @@ export default function AdminTravelPage() {
               </Link>
             )}
             {item.missingLodgingReceipts > 0 && (
-              <Link href={lodgingHref} style={{ fontSize: "10px", fontWeight: 700, padding: "3px 6px", borderRadius: "999px", background: "rgba(139,92,246,.12)", color: "#7c3aed", textDecoration: "none" }}>
+              <Link href={lodgingHref} style={{ fontSize: "10px", fontWeight: 700, padding: "3px 6px", borderRadius: "999px", background: "rgba(139,92,246,.12)", color: "var(--violet)", textDecoration: "none" }}>
                 {item.missingLodgingReceipts} hospedaje{item.missingLodgingReceipts > 1 ? "s" : ""} sin soporte
               </Link>
             )}
@@ -384,7 +369,7 @@ export default function AdminTravelPage() {
         title={t("page.travelOps")}
         subtitle={t("page.travelOps.sub")}
         icon={PlaneTakeoff}
-        iconColor="#8b5cf6"
+        iconColor="var(--violet)"
         iconBg="rgba(139,92,246,0.15)"
         panel
         actions={
@@ -538,7 +523,7 @@ export default function AdminTravelPage() {
                   syncFilters({ grpPending: next });
                 }} aria-expanded={showPending} style={{ display: "grid", gap: "4px", background: "transparent", border: "none", padding: 0, cursor: "pointer", width: "fit-content", textAlign: "left" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                    <Clock3 size={14} color="#d97706" />
+                    <Clock3 size={14} color="var(--warn)" />
                     <h3 style={{ fontSize: "13px", fontWeight: 800, color: "var(--ink)" }}>Pendientes de liquidación</h3>
                     <span style={{ fontSize: "10px", fontWeight: 800, padding: "2px 6px", borderRadius: "999px", background: "rgba(217,119,6,.12)", color: "#b45309" }}>
                       {pendingItems.length}

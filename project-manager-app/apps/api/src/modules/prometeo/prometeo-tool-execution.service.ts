@@ -1,4 +1,12 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  Optional,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import {
   calculateMaterials,
   MaterialsCalculatorError,
@@ -17,12 +25,23 @@ import { AgroDashboardService } from "../agro/agro-dashboard.service.js";
 import { AgroFarmService } from "../agro/agro-farm.service.js";
 import { AgroInventoryService } from "../agro/agro-inventory.service.js";
 import { AgroTaskService } from "../agro/agro-task.service.js";
+import { AgroIncidentService } from "../agro/agro-incident.service.js";
+import { AgroIntakeService } from "../agro/agro-intake.service.js";
 import { FieldOpsService } from "../field-ops/field-ops.service.js";
+import { BusinessOsToolsService } from "./business-os-tools.service.js";
 import { PaymentsService } from "../payments/payments.service.js";
 import { VisionService } from "../vision/vision.service.js";
+import { VisionAccessPolicy } from "../vision/vision-access.policy.js";
 import { findPrometeoToolDescriptor } from "./prometeo-tool-registry.js";
 import { evaluatePrometeoToolPolicy } from "./tool-governance/tool-governance.policy.js";
 import { ToolGovernanceRepository, type ProposedActionRecord } from "./tool-governance/tool-governance.repository.js";
+import {
+  ToolAuditUnavailableError,
+  ToolCallAuditor,
+  errorCodeOf,
+  policyVersionOf,
+  type AuditCtx,
+} from "./tool-governance/tool-call-audit.js";
 
 const TRACKER_RANGES = ["week", "month", "all"] as const;
 const TRACKER_SUMMARY_RANGES = ["week", "month"] as const;
@@ -127,7 +146,50 @@ export class PrometeoToolExecutionService {
     private readonly vision: VisionService,
     @Optional() private readonly toolGovernance?: ToolGovernanceRepository,
     @Optional() private readonly payments?: PaymentsService,
-  ) {}
+    @Optional() private readonly agroIntake?: AgroIntakeService,
+    @Optional() private readonly agroIncidents?: AgroIncidentService,
+    // Pertenencia de los recursos de visión (0.44). Sin `@Optional()` en Nest: si falta, la app no arranca; y si falta en
+    // una construcción manual, las herramientas de visión por id fallan CERRADAS (ver `requireVisionAccess`).
+    private readonly visionAccess?: VisionAccessPolicy,
+    // BO-13: solo lectura sobre Business OS. Opcional: si falta, esas herramientas quedan bloqueadas, no rompen el arranque.
+    @Optional() private readonly businessOs?: BusinessOsToolsService,
+  ) {
+    this.auditor = new ToolCallAuditor(toolGovernance);
+  }
+
+  /** H05: ciclo de vida de auditoría por ejecución (modo `PROMETEO_TOOL_AUDIT_LIFECYCLE`; `off` = comportamiento anterior). */
+  private readonly auditor: ToolCallAuditor;
+
+  private auditCtx(
+    actor: { tenantId: string; userId: string },
+    requestId: string,
+    tool: { namespace: string; name: string; mode: string },
+    executionId: string,
+    extra: Partial<AuditCtx> = {},
+  ): AuditCtx {
+    return {
+      executionId,
+      tenantId: actor.tenantId,
+      actorId: actor.userId,
+      namespace: tool.namespace,
+      name: tool.name,
+      mode: tool.mode,
+      requestId,
+      source: "prometeo_tools",
+      policyVersion: policyVersionOf(findPrometeoToolDescriptor(tool.namespace, tool.name) ?? tool),
+      ...extra,
+    };
+  }
+
+  /** En `enforce`, una escritura sin registro de inicio no se ejecuta: se informa como 503, no como un error interno. */
+  private async beginOrRefuse(ctx: AuditCtx, critical: boolean): Promise<boolean> {
+    try {
+      return await this.auditor.begin(ctx, { critical });
+    } catch (error) {
+      if (error instanceof ToolAuditUnavailableError) throw new ServiceUnavailableException(error.message);
+      throw error;
+    }
+  }
 
   async invokeReadTool(
     actor: RequestContext,
@@ -142,17 +204,14 @@ export class PrometeoToolExecutionService {
       throw new BadRequestException(`Prometeo P1 can only invoke read tools. ${descriptor.namespace}.${descriptor.name} is ${descriptor.mode}.`);
     }
 
+    const id = `exec_${randomUUID()}`;
+    const audit = this.auditCtx(actor, requestId, descriptor, id, { input: invocation.input });
     const policy = evaluatePrometeoToolPolicy({ actorRoles: actor.roles, descriptor });
     if (policy.decision === "deny") {
-      await this.toolGovernance?.recordInvocation({
-        tenantId: actor.tenantId,
-        actorId: actor.userId,
-        namespace: descriptor.namespace,
-        name: descriptor.name,
-        mode: descriptor.mode,
+      await this.auditor.finish(audit, false, {
         status: "blocked",
         blockedReason: `missing permissions: ${policy.missingPermissions.join(", ")}`,
-        requestId,
+        errorCode: "POLICY_DENIED",
       });
       throw new ForbiddenException({
         message: `Missing permission for ${descriptor.namespace}.${descriptor.name}`,
@@ -162,25 +221,31 @@ export class PrometeoToolExecutionService {
       });
     }
 
+    await this.refuseIfAdapterPending(descriptor, audit);
+
     const startedAt = nowIso();
-    const id = `exec_${randomUUID()}`;
-    const output = await this.executeReadTool(actor, invocation);
+    const started = await this.beginOrRefuse(audit, false);
+    const startedMs = Date.now();
+    let output: unknown;
+    try {
+      output = await this.executeReadTool(actor, invocation);
+    } catch (error) {
+      // H05: una excepción del handler ya no desaparece: queda como ejecución fallida.
+      await this.auditor.finish(
+        audit,
+        started,
+        { status: "failed", errorCode: errorCodeOf(error), output: { error: error instanceof Error ? error.message : String(error) } },
+        startedMs,
+      );
+      throw error;
+    }
     const completedAt = nowIso();
     const blockedReason = typeof output === "object" && output !== null && "__blockedReason" in output
       ? String((output as { __blockedReason: unknown }).__blockedReason)
       : null;
 
     if (blockedReason) {
-      await this.toolGovernance?.recordInvocation({
-        tenantId: actor.tenantId,
-        actorId: actor.userId,
-        namespace: descriptor.namespace,
-        name: descriptor.name,
-        mode: descriptor.mode,
-        status: "blocked",
-        blockedReason,
-        requestId,
-      });
+      await this.auditor.finish(audit, started, { status: "blocked", blockedReason, errorCode: "BLOCKED" }, startedMs);
       return {
         id,
         namespace: descriptor.namespace,
@@ -193,15 +258,7 @@ export class PrometeoToolExecutionService {
       };
     }
 
-    await this.toolGovernance?.recordInvocation({
-      tenantId: actor.tenantId,
-      actorId: actor.userId,
-      namespace: descriptor.namespace,
-      name: descriptor.name,
-      mode: descriptor.mode,
-      status: "succeeded",
-      requestId,
-    });
+    await this.auditor.finish(audit, started, { status: "succeeded", output }, startedMs);
 
     return {
       id,
@@ -231,17 +288,14 @@ export class PrometeoToolExecutionService {
       throw new BadRequestException(`${descriptor.namespace}.${descriptor.name} is a read tool. Use invokeReadTool.`);
     }
 
+    const id = `exec_${randomUUID()}`;
+    const audit = this.auditCtx(actor, requestId, descriptor, id, { input: invocation.input });
     const policy = evaluatePrometeoToolPolicy({ actorRoles: actor.roles, descriptor });
     if (policy.decision === "deny") {
-      await this.toolGovernance?.recordInvocation({
-        tenantId: actor.tenantId,
-        actorId: actor.userId,
-        namespace: descriptor.namespace,
-        name: descriptor.name,
-        mode: descriptor.mode,
+      await this.auditor.finish(audit, false, {
         status: "blocked",
         blockedReason: `missing permissions: ${policy.missingPermissions.join(", ")}`,
-        requestId,
+        errorCode: "POLICY_DENIED",
       });
       throw new ForbiddenException({
         message: `Missing permission for ${descriptor.namespace}.${descriptor.name}`,
@@ -251,26 +305,54 @@ export class PrometeoToolExecutionService {
       });
     }
 
+    await this.refuseIfAdapterPending(descriptor, audit);
+
+    // 0.48: the proposer must be able to reach the resource BEFORE anything is
+    // queued or executed — an approved effect may run as someone else.
+    try {
+      await this.assertProposerScope(actor, invocation);
+    } catch (error) {
+      await this.auditor.finish(audit, false, {
+        status: "blocked",
+        blockedReason: error instanceof Error ? error.message : String(error),
+        errorCode: errorCodeOf(error),
+      });
+      throw error;
+    }
+
     const startedAt = nowIso();
-    const id = `exec_${randomUUID()}`;
 
     if (policy.decision === "allow") {
-      const output = await this.executeWriteEffect(
-        { tenantId: actor.tenantId, orgId: actor.orgId, userId: actor.userId, roles: actor.roles },
-        invocation,
-        requestId,
-      );
+      // Escritura/crítica: en `enforce`, sin registro de inicio no hay efecto (decisión D1).
+      const started = await this.beginOrRefuse(audit, true);
+      const startedMs = Date.now();
+      let output: unknown;
+      try {
+        output = await this.executeWriteEffect(
+          { tenantId: actor.tenantId, orgId: actor.orgId, userId: actor.userId, roles: actor.roles },
+          invocation,
+          requestId,
+        );
+      } catch (error) {
+        await this.auditor.finish(
+          audit,
+          started,
+          { status: "failed", errorCode: errorCodeOf(error), output: { error: error instanceof Error ? error.message : String(error) } },
+          startedMs,
+        );
+        throw error;
+      }
       const result = this.finishWriteExecution({ id, requestId, startedAt, descriptor, output });
-      await this.toolGovernance?.recordInvocation({
-        tenantId: actor.tenantId,
-        actorId: actor.userId,
-        namespace: descriptor.namespace,
-        name: descriptor.name,
-        mode: descriptor.mode,
-        status: result.status,
-        blockedReason: result.status === "blocked" ? result.errorMessage : undefined,
-        requestId,
-      });
+      await this.auditor.finish(
+        audit,
+        started,
+        {
+          status: result.status,
+          blockedReason: result.status === "blocked" ? result.errorMessage : undefined,
+          output: result.status === "succeeded" ? output : undefined,
+        },
+        startedMs,
+      );
       return result;
     }
 
@@ -291,15 +373,7 @@ export class PrometeoToolExecutionService {
       requiredApprovals: descriptor.approvalPolicy === "confirm" ? [actor.userId] : ["OPS_ADMIN"],
     });
 
-    await this.toolGovernance.recordInvocation({
-      tenantId: actor.tenantId,
-      actorId: actor.userId,
-      namespace: descriptor.namespace,
-      name: descriptor.name,
-      mode: descriptor.mode,
-      status: "queued",
-      requestId,
-    });
+    await this.auditor.finish({ ...audit, proposedActionId: action.id }, false, { status: "queued" });
 
     return {
       id,
@@ -328,6 +402,16 @@ export class PrometeoToolExecutionService {
     }
     this.assertCanDecide(actor, action);
 
+    // H05: el registro de inicio va ANTES de la transición a APPROVED: si en `enforce` no se puede persistir, no se
+    // cambia nada (no queda una acción aprobada sin ejecutar ni traza).
+    const id = `exec_${randomUUID()}`;
+    const descriptor = findPrometeoToolDescriptor(action.namespace, action.name);
+    const audit = this.auditCtx(actor, requestId, { namespace: action.namespace, name: action.name, mode: descriptor?.mode ?? "write" }, id, {
+      proposedActionId: actionId,
+      input: action.inputJson,
+    });
+    const started = await this.beginOrRefuse(audit, true);
+
     const won = await this.toolGovernance.transitionProposedAction({
       tenantId: actor.tenantId,
       id: actionId,
@@ -336,12 +420,12 @@ export class PrometeoToolExecutionService {
       patch: { approvedBy: actor.userId, approvedAt: new Date() },
     });
     if (!won) {
+      await this.auditor.finish(audit, started, { status: "skipped", errorCode: "LOST_RACE" });
       throw new ConflictException(`Proposed action ${actionId} is no longer awaiting approval.`);
     }
 
     const startedAt = nowIso();
-    const id = `exec_${randomUUID()}`;
-    const descriptor = findPrometeoToolDescriptor(action.namespace, action.name);
+    const startedMs = Date.now();
 
     // For self-service policies ("confirm") the effect runs as the proposer —
     // it's their own timer/task. For human_required/dual_approval, the effect
@@ -378,16 +462,19 @@ export class PrometeoToolExecutionService {
         status: "BLOCKED",
         resultJson: { error: message },
       });
-      await this.toolGovernance.recordInvocation({
-        tenantId: action.tenantId,
-        actorId: actor.userId,
-        namespace: action.namespace,
-        name: action.name,
-        mode: descriptor?.mode ?? "write",
-        status: "blocked",
-        blockedReason: message,
-        requestId,
-      });
+      await this.auditor.finish(
+        audit,
+        started,
+        {
+          status: "failed",
+          blockedReason: message,
+          errorCode: errorCodeOf(executionError),
+          output: { error: message },
+          // Con el ciclo de vida apagado se conserva la fila anterior: una excepción del efecto se registraba como "blocked".
+          legacy: { status: "blocked", blockedReason: message },
+        },
+        startedMs,
+      );
       throw executionError;
     }
 
@@ -399,16 +486,7 @@ export class PrometeoToolExecutionService {
         status: "BLOCKED",
         resultJson: { error: blockedReason },
       });
-      await this.toolGovernance.recordInvocation({
-        tenantId: action.tenantId,
-        actorId: actor.userId,
-        namespace: action.namespace,
-        name: action.name,
-        mode: descriptor?.mode ?? "write",
-        status: "blocked",
-        blockedReason,
-        requestId,
-      });
+      await this.auditor.finish(audit, started, { status: "blocked", blockedReason, errorCode: "BLOCKED" }, startedMs);
       return {
         id,
         actionId,
@@ -428,15 +506,7 @@ export class PrometeoToolExecutionService {
       resultJson: output,
       executedAt: new Date(),
     });
-    await this.toolGovernance.recordInvocation({
-      tenantId: action.tenantId,
-      actorId: actor.userId,
-      namespace: action.namespace,
-      name: action.name,
-      mode: descriptor?.mode ?? "write",
-      status: "succeeded",
-      requestId,
-    });
+    await this.auditor.finish(audit, started, { status: "succeeded", output }, startedMs);
 
     return {
       id,
@@ -479,19 +549,17 @@ export class PrometeoToolExecutionService {
     }
 
     const descriptor = findPrometeoToolDescriptor(action.namespace, action.name);
-    await this.toolGovernance.recordInvocation({
-      tenantId: action.tenantId,
-      actorId: actor.userId,
-      namespace: action.namespace,
-      name: action.name,
-      mode: descriptor?.mode ?? "write",
-      status: "rejected",
-      blockedReason: reason,
-      requestId,
-    });
+    // El mismo id de ejecución que ve el cliente en `auditRef` queda en la fila (antes eran dos ids distintos).
+    const id = `exec_${randomUUID()}`;
+    await this.auditor.finish(
+      this.auditCtx(actor, requestId, { namespace: action.namespace, name: action.name, mode: descriptor?.mode ?? "write" }, id, {
+        proposedActionId: actionId,
+      }),
+      false,
+      { status: "rejected", blockedReason: reason },
+    );
 
     const now = nowIso();
-    const id = `exec_${randomUUID()}`;
     return {
       id,
       actionId,
@@ -549,6 +617,30 @@ export class PrometeoToolExecutionService {
       startedAt,
       completedAt,
     };
+  }
+
+  /**
+   * Spec F2 §6/§7: a catalog tool with `adapterPending` is not invocable.
+   * Policy still runs first. The refusal is 400 `ADAPTER_PENDING`, audited,
+   * and happens before any adapter call or `PrometeoProposedAction`.
+   */
+  private async refuseIfAdapterPending(
+    descriptor: PrometeoToolDescriptor,
+    audit: AuditCtx,
+  ): Promise<void> {
+    if (!descriptor.adapterPending) return;
+    const message = `${descriptor.namespace}.${descriptor.name} is not executable`;
+    await this.auditor.finish(audit, false, {
+      status: "blocked",
+      blockedReason: message,
+      errorCode: "ADAPTER_PENDING",
+    });
+    throw new BadRequestException({
+      message,
+      code: "ADAPTER_PENDING",
+      namespace: descriptor.namespace,
+      tool: descriptor.name,
+    });
   }
 
   /** Executes the real side-effect for a write tool. Mirrors executeReadTool's shape but for state-changing calls. */
@@ -621,6 +713,23 @@ export class PrometeoToolExecutionService {
           priority: optionalString(input, "priority"),
         });
 
+      case "agro.create_incident":
+        if (!this.agroIncidents) {
+          return { __blockedReason: "AgroIncidentService is not available." };
+        }
+        // Mismo servicio que el endpoint REST: misma política de finca, validación
+        // de relaciones y auditoría. source=PROMETEO → severidad nunca confirmada.
+        return this.agroIncidents.create(requiredString(input, "farmId"), actor.userId, {
+          type: requiredString(input, "type"),
+          title: requiredString(input, "title"),
+          description: optionalString(input, "description"),
+          severity: optionalString(input, "severity"),
+          farmUnitId: optionalString(input, "farmUnitId"),
+          animalGroupId: optionalString(input, "animalGroupId"),
+          animalId: optionalString(input, "animalId"),
+          source: "PROMETEO",
+        });
+
       case "payments.propose_release":
         if (!this.payments) {
           return { __blockedReason: "PaymentsService is not available." };
@@ -637,6 +746,7 @@ export class PrometeoToolExecutionService {
           milestoneId: requiredString(input, "milestoneId"),
           amount: optionalNumber(input, "amount"),
           requestId,
+          source: "agent",
         });
 
       default:
@@ -644,6 +754,35 @@ export class PrometeoToolExecutionService {
           __blockedReason: `${key} is registered but not wired for write execution in Prometeo P1.`,
         };
     }
+  }
+
+  /**
+   * 0.48 — resource scope of the PROPOSER. `payments.propose_release` is
+   * human_required: on approval it runs as the approving OPS_ADMIN, so the
+   * release's own participation checks never evaluate who proposed it.
+   * time_tracker.* needs nothing here: the tracker repository already scopes
+   * sessions by createdBy and jobs by assignment. Fails closed when the
+   * payments service is not wired.
+   */
+  private async assertProposerScope(actor: RequestContext, invocation: PrometeoToolInvokeInput): Promise<void> {
+    if (`${invocation.namespace}.${invocation.name}` !== "payments.propose_release") return;
+    const input = (invocation.input ?? {}) as Record<string, unknown>;
+    const milestoneId = requiredString(input, "milestoneId");
+    if (!this.payments) {
+      throw new ForbiddenException("Payment scope check is not available in this deployment");
+    }
+    await this.payments.assertCanProposeRelease({
+      tenantId: actor.tenantId,
+      orgId: actor.orgId,
+      userId: actor.userId,
+      roles: actor.roles ?? [],
+      milestoneId,
+    });
+  }
+
+  private requireVisionAccess(): VisionAccessPolicy {
+    if (!this.visionAccess) throw new ForbiddenException("Vision access policy is not available");
+    return this.visionAccess;
   }
 
   private async executeReadTool(actor: RequestContext, invocation: PrometeoToolInvokeInput): Promise<unknown> {
@@ -732,16 +871,56 @@ export class PrometeoToolExecutionService {
           optionalInteger(input, "days", 1, 365) ?? 30,
         );
 
-      case "vision.get_analysis":
-        return this.vision.getAnalysis(requiredString(input, "evidenceId"));
+      case "agro.propose_intake":
+        if (!this.agroIntake) {
+          throw new BadRequestException("AgroIntakeService is not available");
+        }
+        return this.agroIntake.propose(requiredString(input, "farmId"), actor.userId, {
+          text: requiredString(input, "text"),
+          evidenceIds: Array.isArray(input.evidenceIds) ? input.evidenceIds.filter((v): v is string => typeof v === "string") : undefined,
+        });
 
-      case "vision.get_job_analyses":
-        return this.vision.getByJob(requiredString(input, "jobId"));
+      case "agro.list_incidents":
+        if (!this.agroIncidents) {
+          throw new BadRequestException("AgroIncidentService is not available");
+        }
+        return this.agroIncidents.list(requiredString(input, "farmId"), actor.userId, {
+          status: optionalString(input, "status")?.split(","),
+          severity: optionalString(input, "severity")?.split(","),
+          q: optionalString(input, "q"),
+        });
 
-      case "vision.get_milestone_analyses":
-        return this.vision.getByMilestone(requiredString(input, "milestoneId"));
+      // 0.44: estas herramientas por id repiten la barrera de pertenencia que ya aplica `VisionController` (C51 etapa 3).
+      // Antes solo comprobaban el permiso `vision:*` y leían/escribían `VisionAnalysis` (que no guarda tenant) de cualquier
+      // tenant u organización. El recurso se resuelve DENTRO del tenant del actor: otro tenant o inexistente ⇒ 404,
+      // otra organización ⇒ 403.
+      case "vision.get_analysis": {
+        const evidenceId = requiredString(input, "evidenceId");
+        await this.requireVisionAccess().assertEvidence(actor, [evidenceId]);
+        return this.vision.getAnalysis(evidenceId);
+      }
+
+      case "vision.get_job_analyses": {
+        const jobId = requiredString(input, "jobId");
+        await this.requireVisionAccess().assertJob(actor, jobId);
+        return this.vision.getByJob(jobId);
+      }
+
+      case "vision.get_milestone_analyses": {
+        const milestoneId = requiredString(input, "milestoneId");
+        await this.requireVisionAccess().assertMilestone(actor, milestoneId);
+        return this.vision.getByMilestone(milestoneId);
+      }
 
       case "vision.analyze_image": {
+        // `runAnalysis` hace upsert por evidencia: sin esta barrera, además de leer, se podía SOBRESCRIBIR el análisis ajeno.
+        const evidenceId = requiredString(input, "evidenceId"); // primero la validación de entrada (400), luego la pertenencia
+        const access = this.requireVisionAccess();
+        await access.assertEvidence(actor, [evidenceId]);
+        await access.assertContext(actor, {
+          jobId: optionalString(input, "jobId"),
+          milestoneId: optionalString(input, "milestoneId"),
+        });
         const result = await this.vision.runAnalysis({
           evidenceId: requiredString(input, "evidenceId"),
           imageUrl: requiredString(input, "imageUrl"),
@@ -783,6 +962,20 @@ export class PrometeoToolExecutionService {
           const message = error instanceof MaterialsCalculatorError ? error.message : String(error);
           return { __blockedReason: message };
         }
+
+      case "business_os.my_assignments":
+      case "business_os.my_skills":
+      case "business_os.crew_tasks":
+      case "business_os.crew_blocked":
+      case "business_os.draft_report_summary": {
+        if (!this.businessOs) return { __blockedReason: "Las herramientas de Business OS no están disponibles" };
+        const ctx = { tenantId: actor.tenantId, orgId: actor.orgId, userId: actor.userId, roles: actor.roles };
+        if (key === "business_os.my_assignments") return this.businessOs.myAssignments(ctx);
+        if (key === "business_os.my_skills") return this.businessOs.mySkills(ctx);
+        if (key === "business_os.crew_tasks") return this.businessOs.crewTasks(ctx, input);
+        if (key === "business_os.crew_blocked") return this.businessOs.crewBlocked(ctx, input);
+        return this.businessOs.draftReportSummary(ctx, input);
+      }
 
       default:
         return {

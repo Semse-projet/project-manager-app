@@ -3,28 +3,30 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { CheckCircle, Clock, RefreshCw, Send, XCircle } from "lucide-react";
+import { ErrorState } from "@semse/ui";
+import { RetryButton } from "../../../components/feedback/ActionErrorBanner";
 import { fetchMyBids, type MyBidView } from "../../../semse-api";
 
 type FilterKey = "all" | "submitted" | "accepted" | "rejected";
 
 const STATUS_STYLE: Record<string, { label: string; bg: string; color: string }> = {
-  submitted: { label: "Enviada",   bg: "rgba(99,102,241,.12)",  color: "#818cf8" },
-  accepted:  { label: "Aceptada",  bg: "rgba(16,185,129,.12)",  color: "var(--ok)" },
-  rejected:  { label: "Rechazada", bg: "rgba(239,68,68,.12)",   color: "var(--error)" },
+  submitted: { label: "Enviada",   bg: "color-mix(in srgb, var(--info) 12%, transparent)",  color: "var(--info)" },
+  accepted:  { label: "Aceptada",  bg: "color-mix(in srgb, var(--ok) 12%, transparent)",  color: "var(--ok)" },
+  rejected:  { label: "Rechazada", bg: "color-mix(in srgb, var(--error) 12%, transparent)",   color: "var(--error)" },
 };
 
 // Was missing posted/reserved/review/dispute (2.30 in
 // docs/AUDIT_REMEDIATION_PLAN.md) — fell back to the raw lowercase status
 // string for any of those. Covers all real JobStatus values.
 const JOB_STATUS_STYLE: Record<string, { label: string; color: string }> = {
-  draft:       { label: "Borrador",    color: "#64748b" },
-  posted:      { label: "Publicado",   color: "#94a3b8" },
-  published:   { label: "Publicado",   color: "#94a3b8" },
-  reserved:    { label: "Reservado",   color: "#f59e0b" },
+  draft:       { label: "Borrador",    color: "var(--faint)" },
+  posted:      { label: "Publicado",   color: "var(--muted)" },
+  published:   { label: "Publicado",   color: "var(--muted)" },
+  reserved:    { label: "Reservado",   color: "var(--warn)" },
   accepted:    { label: "Adjudicado",  color: "var(--ok)" },
   awarded:     { label: "Adjudicado",  color: "var(--ok)" },
-  in_progress: { label: "En progreso", color: "#f59e0b" },
-  review:      { label: "En revisión", color: "#f59e0b" },
+  in_progress: { label: "En progreso", color: "var(--warn)" },
+  review:      { label: "En revisión", color: "var(--warn)" },
   dispute:     { label: "En disputa",  color: "var(--error)" },
   completed:   { label: "Completado",  color: "var(--ok)" },
   cancelled:   { label: "Cancelado",   color: "var(--error)" },
@@ -88,11 +90,13 @@ export default function WorkerBidsPage() {
           </p>
         </div>
         <button
+          type="button"
           onClick={() => void load()}
           disabled={loading}
+          aria-label="Actualizar propuestas"
           style={{ padding: "8px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--bg)", cursor: loading ? "wait" : "pointer", display: "flex", alignItems: "center" }}
         >
-          <RefreshCw size={14} style={{ opacity: loading ? 0.5 : 1 }} />
+          <RefreshCw size={14} aria-hidden="true" className={loading ? "animate-spin" : undefined} style={{ color: "var(--muted)" }} />
         </button>
       </div>
 
@@ -101,17 +105,19 @@ export default function WorkerBidsPage() {
         {FILTER_TABS.map(({ key, label, Icon }) => (
           <button
             key={key}
+            type="button"
+            aria-pressed={filter === key}
             onClick={() => setFilter(key)}
             style={{
               display: "inline-flex", alignItems: "center", gap: "5px",
               padding: "6px 12px", borderRadius: "999px", border: "none", cursor: "pointer",
               fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap",
-              background: filter === key ? "var(--ink)" : "var(--bg)",
+              background: filter === key ? "var(--brand)" : "var(--bg)",
               color: filter === key ? "#fff" : "var(--muted)",
               boxShadow: filter === key ? "none" : "0 0 0 1px var(--border)",
             }}
           >
-            <Icon size={12} />
+            <Icon size={12} aria-hidden="true" />
             {label} ({counts[key]})
           </button>
         ))}
@@ -124,9 +130,10 @@ export default function WorkerBidsPage() {
       )}
 
       {!loading && error && (
-        <div style={{ padding: "16px", borderRadius: "12px", background: "#fef2f2", color: "var(--error)", fontSize: "13px", marginBottom: "12px" }}>
-          {error}
-        </div>
+        <ErrorState
+          message="No pudimos cargar tus propuestas. Revisa tu conexión e inténtalo de nuevo."
+          action={<RetryButton onRetry={() => void load()} />}
+        />
       )}
 
       {!loading && !error && filtered.length === 0 && (
@@ -137,12 +144,22 @@ export default function WorkerBidsPage() {
               ? "Aún no has enviado propuestas."
               : `No tienes propuestas ${filter === "submitted" ? "enviadas" : filter === "accepted" ? "aceptadas" : "rechazadas"}.`}
           </p>
-          <Link
-            href="/worker/opportunities"
-            style={{ display: "inline-block", padding: "8px 16px", borderRadius: "8px", background: "#6366f1", color: "#fff", textDecoration: "none", fontSize: "13px", fontWeight: 600 }}
-          >
-            Ver oportunidades
-          </Link>
+          {filter !== "all" && bids.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setFilter("all")}
+              style={{ display: "inline-block", padding: "8px 16px", borderRadius: "8px", border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", cursor: "pointer", fontSize: "13px", fontWeight: 600 }}
+            >
+              Ver todas mis propuestas
+            </button>
+          ) : (
+            <Link
+              href="/worker/opportunities"
+              style={{ display: "inline-block", padding: "8px 16px", borderRadius: "8px", background: "var(--brand)", color: "#fff", textDecoration: "none", fontSize: "13px", fontWeight: 600 }}
+            >
+              Ver oportunidades
+            </Link>
+          )}
         </div>
       )}
 
@@ -158,7 +175,7 @@ export default function WorkerBidsPage() {
                 style={{
                   padding: "14px 16px", borderRadius: "14px",
                   background: "var(--bg)",
-                  border: `1px solid ${bid.status === "accepted" ? "rgba(16,185,129,.3)" : bid.status === "rejected" ? "rgba(239,68,68,.2)" : "var(--border)"}`,
+                  border: `1px solid ${bid.status === "accepted" ? "color-mix(in srgb, var(--ok) 30%, transparent)" : bid.status === "rejected" ? "color-mix(in srgb, var(--error) 20%, transparent)" : "var(--border)"}`,
                 }}
               >
                 <div style={{ display: "flex", alignItems: "flex-start", gap: "10px" }}>

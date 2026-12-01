@@ -22,6 +22,9 @@ import { MetricsService } from "./infrastructure/observability/metrics.service.j
 import { runWithObservabilityContext } from "./infrastructure/observability/request-context.store.js";
 import { SemseLoggerService } from "./infrastructure/observability/semse-logger.service.js";
 import { resolveRequestId, resolveTraceId } from "./common/request-id.js";
+import { HEADER_IDENTITY_OPT_IN_ENV, headerIdentityAllowed } from "./common/request-context.js";
+import { assertUploadsSigningConfiguration, resolveSignedGetMode } from "./infrastructure/storage/signed-url.js";
+import { API_DOCS_JSON_PATH, API_DOCS_PATH, apiDocsEnabled } from "./config/api-docs.js";
 
 type ObservableRequest = FastifyRequest & {
   requestId?: string;
@@ -31,6 +34,10 @@ type ObservableRequest = FastifyRequest & {
 };
 
 async function bootstrap(): Promise<void> {
+  // Audit M2: Swagger is not mounted in production unless SEMSE_API_DOCS_ENABLED=true.
+  const docsEnabled = apiDocsEnabled();
+  // Audit A1: refuse to boot in production with signed reads on and no signing secret.
+  const uploadsSigning = assertUploadsSigningConfiguration();
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
     new FastifyAdapter({ logger: false }),
@@ -39,6 +46,19 @@ async function bootstrap(): Promise<void> {
 
   const logger = app.get(SemseLoggerService);
   const metricsService = app.get(MetricsService);
+  if (!process.env.AUTH_SECRET) {
+    // core.header-identity-fail-closed: make the auth mode visible at boot.
+    // Never log identities, tokens or secrets here.
+    if (headerIdentityAllowed()) {
+      logger.warn("auth_header_identity_mode_enabled", { nodeEnv: process.env.NODE_ENV, optIn: HEADER_IDENTITY_OPT_IN_ENV });
+    } else {
+      logger.warn("auth_secret_missing_fail_closed", { nodeEnv: process.env.NODE_ENV, optIn: HEADER_IDENTITY_OPT_IN_ENV });
+    }
+  }
+  if (uploadsSigning.warning) {
+    // Never log the secret itself.
+    logger.warn(uploadsSigning.warning, { mode: resolveSignedGetMode(), nodeEnv: process.env.NODE_ENV });
+  }
   const port = Number(process.env.PORT ?? 4000);
   const host = process.env.HOST ?? "0.0.0.0";
   const corsOrigins = (process.env.CORS_ORIGINS ?? "")
@@ -99,7 +119,7 @@ async function bootstrap(): Promise<void> {
         status: "ok",
         service: "semse-api",
         health: "/v1/health",
-        docs: "/v1/docs"
+        ...(docsEnabled ? { docs: `/${API_DOCS_PATH}` } : {})
       }
     });
   });
@@ -144,20 +164,27 @@ async function bootstrap(): Promise<void> {
     done();
   });
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle("SEMSE API")
-    .setDescription("Operational API for the SEMSE platform runtime")
-    .setVersion("1.0.0")
-    .addBearerAuth()
-    .addSecurityRequirements("bearer")
-    .build();
-  const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup("v1/docs", app, swaggerDocument, {
-    jsonDocumentUrl: "v1/docs-json"
-  });
+  if (docsEnabled) {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle("SEMSE API")
+      .setDescription("Operational API for the SEMSE platform runtime")
+      .setVersion("1.0.0")
+      .addBearerAuth()
+      .addSecurityRequirements("bearer")
+      .build();
+    const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup(API_DOCS_PATH, app, swaggerDocument, {
+      jsonDocumentUrl: API_DOCS_JSON_PATH
+    });
+  }
 
   await app.listen(port, host);
-  logger.info("api_bootstrap_complete", { host, port, docsPath: "/v1/docs", docsJsonPath: "/v1/docs-json" });
+  logger.info("api_bootstrap_complete", {
+    host,
+    port,
+    docsPath: docsEnabled ? `/${API_DOCS_PATH}` : null,
+    docsJsonPath: docsEnabled ? `/${API_DOCS_JSON_PATH}` : null
+  });
 }
 
 bootstrap().catch((error) => {

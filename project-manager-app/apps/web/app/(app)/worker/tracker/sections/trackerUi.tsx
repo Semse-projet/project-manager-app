@@ -4,6 +4,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { LaborApiError, type FreeProjectView, type TimeEntryView } from "../../../labor-api";
 import { SemseApiError, type JobRecordView } from "../../../../semse-api";
 import type { TrackerLocalSession, TrackerLocalState } from "../trackerLocalStore";
+import { safeTrackerCsvCell, trackerCsvSyncState } from "./trackerCsv";
 
 // ── Offline-fallback helpers (compartidos entre el Timer tab y Registros) ──
 // Antes vivían solo en page.tsx (Timer tab), así que el formulario de
@@ -35,8 +36,8 @@ export function shouldPreserveLocalEvent(caught: unknown): boolean {
 // Paleta categórica por propósito, validada (contraste/CVD) sobre superficie clara y oscura.
 export const PURPOSE_CHART_COLORS: Record<TimeEntryView["purpose"], string> = {
   job_linked: "var(--brand)",
-  payable: "#d97706",
-  personal: "#8b5cf6",
+  payable: "var(--warn)",
+  personal: "var(--violet)",
 };
 
 export const PURPOSE_SHORT_LABELS: Record<TimeEntryView["purpose"], string> = {
@@ -45,7 +46,7 @@ export const PURPOSE_SHORT_LABELS: Record<TimeEntryView["purpose"], string> = {
   personal: "Personal",
 };
 
-export const FREE_PROJECT_SWATCHES = ["var(--brand)", "#d97706", "#059669", "#dc2626", "#8b5cf6", "#0891b2"];
+export const FREE_PROJECT_SWATCHES = ["var(--brand)", "#d97706", "#059669", "#dc2626", "var(--violet)", "#0891b2"];
 
 export const sectionCard: CSSProperties = {
   background: "var(--surface)",
@@ -155,9 +156,9 @@ export function exportEntriesCsv(
   resolveProject: (entry: TimeEntryView) => ProjectRef,
   filename: string
 ) {
-  const cell = (value: unknown) => `"${String(value ?? "").replaceAll('"', '""')}"`;
+  const cell = safeTrackerCsvCell;
   const rows = [
-    ["id", "fecha", "inicio", "fin", "modo", "proposito", "proyecto", "descanso_min", "duracion_seg", "duracion_h", "tarifa", "moneda", "costo", "ubicacion", "notas"],
+    ["id", "fecha", "inicio", "fin", "modo", "proposito", "proyecto", "descanso_min", "duracion_seg", "duracion_h", "tarifa", "moneda", "costo", "ubicacion", "notas", "origen_sync"],
     ...entries.map((entry) => {
       const seconds = entrySeconds(entry);
       const cost = entryCost(entry);
@@ -169,14 +170,15 @@ export function exportEntriesCsv(
         entry.mode,
         entry.purpose,
         resolveProject(entry).label,
-        String(entry.breakMinutes ?? 0),
-        String(seconds),
-        String(Math.round((seconds / 3600) * 100) / 100),
-        entry.hourlyRate != null ? String(entry.hourlyRate) : "",
+        entry.breakMinutes ?? 0,
+        seconds,
+        Math.round((seconds / 3600) * 100) / 100,
+        entry.hourlyRate ?? "",
         entry.currency,
-        cost != null ? String(cost) : "",
+        cost ?? "",
         entry.location ?? "",
         entry.notes ?? "",
+        trackerCsvSyncState(entry.status),
       ];
     }),
   ];
@@ -216,7 +218,7 @@ export function KpiCard({ label, value, hint, color, badge }: {
 export function ChangeBadge({ value }: { value: number | null }) {
   if (value === null || !Number.isFinite(value)) return null;
   const positive = value >= 0;
-  const color = positive ? "#059669" : "#dc2626";
+  const color = positive ? "var(--ok)" : "var(--error)";
   return (
     <span
       style={{

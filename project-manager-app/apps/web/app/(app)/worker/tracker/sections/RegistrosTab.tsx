@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Plus, Search } from "lucide-react";
 import {
   createManualEntry,
@@ -18,6 +18,7 @@ import {
   type TrackerLocalState,
   type TrackerPendingEvent,
 } from "../trackerLocalStore";
+import { createTrackerRequestGate } from "./trackerRequestGate";
 import {
   BarList,
   formatCostSummary,
@@ -69,6 +70,7 @@ export function RegistrosTab({ jobs }: { jobs: JobRecordView[] }) {
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
+  const requestGate = useRef(createTrackerRequestGate());
 
   const [formPurpose, setFormPurpose] = useState<TimeEntryView["purpose"]>("personal");
   const [formJobId, setFormJobId] = useState("");
@@ -77,30 +79,35 @@ export function RegistrosTab({ jobs }: { jobs: JobRecordView[] }) {
   const [formStart, setFormStart] = useState("08:00");
   const [formEnd, setFormEnd] = useState("16:00");
   const [formBreak, setFormBreak] = useState("30");
-  const [formRate, setFormRate] = useState("");
-  const [formCurrency, setFormCurrency] = useState("USD");
   const [formLocation, setFormLocation] = useState("");
   const [formNotes, setFormNotes] = useState("");
 
   const loadEntries = useCallback(async (nextRange: EntriesRange) => {
+    // Requests may resolve out of order when the user switches date ranges.
+    // Never let an old response populate the currently selected CSV view.
+    const loadId = requestGate.current.begin();
     setLoading(true);
     setError(null);
+    setEntries([]);
     try {
       const [entriesResult, projectsResult] = await Promise.all([
         fetchLaborEntries({ range: nextRange, limit: 500 }),
         fetchFreeProjects(),
       ]);
+      if (!requestGate.current.isCurrent(loadId)) return;
       setEntries(entriesResult);
       setFreeProjects(projectsResult);
     } catch (caught) {
+      if (!requestGate.current.isCurrent(loadId)) return;
       setError(caught instanceof Error ? caught.message : "No se pudieron cargar los registros.");
     } finally {
-      setLoading(false);
+      if (requestGate.current.isCurrent(loadId)) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void loadEntries(range);
+    return () => { requestGate.current.invalidate(); };
   }, [loadEntries, range]);
 
   // Sesión activa aún no confirmada + entradas manuales encoladas offline
@@ -188,7 +195,6 @@ export function RegistrosTab({ jobs }: { jobs: JobRecordView[] }) {
     const jobId = formPurpose === "job_linked" ? formJobId : undefined;
     const freeProjectId = formPurpose !== "job_linked" && formFreeProjectId ? formFreeProjectId : undefined;
     const breakMinutes = Math.max(0, Number(formBreak) || 0);
-    const hourlyRate = formRate ? Number(formRate) : undefined;
     const location = formLocation || undefined;
     const notes = formNotes || undefined;
 
@@ -201,8 +207,6 @@ export function RegistrosTab({ jobs }: { jobs: JobRecordView[] }) {
         startTime: formStart,
         endTime: formEnd,
         breakMinutes,
-        hourlyRate,
-        currency: formCurrency,
         location,
         notes,
       });
@@ -226,8 +230,6 @@ export function RegistrosTab({ jobs }: { jobs: JobRecordView[] }) {
           startTime: formStart,
           endTime: formEnd,
           breakMinutes,
-          hourlyRate,
-          currency: formCurrency,
           location,
           notes,
           localTimestamp: new Date().toISOString(),
@@ -257,7 +259,7 @@ export function RegistrosTab({ jobs }: { jobs: JobRecordView[] }) {
     <div style={{ display: "grid", gap: "16px" }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "10px" }}>
         <KpiCard label="Horas del filtro" value={fmtHours(totals.seconds)} color="var(--brand)" hint={`${filtered.length} registros · ${rangeLabel}`} />
-        <KpiCard label="Días con actividad" value={String(totals.days)} color="#059669" hint={totals.days > 0 ? `${fmtHours(Math.round(totals.seconds / totals.days))} promedio/día` : undefined} />
+        <KpiCard label="Días con actividad" value={String(totals.days)} color="var(--ok)" hint={totals.days > 0 ? `${fmtHours(Math.round(totals.seconds / totals.days))} promedio/día` : undefined} />
         <KpiCard label="Costo estimado" value={totals.costSummary} color="var(--accent)" hint="según tarifas registradas" />
       </div>
 
@@ -266,17 +268,18 @@ export function RegistrosTab({ jobs }: { jobs: JobRecordView[] }) {
           <div>
             <h3 style={{ fontSize: "14px", fontWeight: 800, color: "var(--ink)", margin: 0 }}>Registros de horas</h3>
             <p style={{ fontSize: "11px", color: "var(--muted)", margin: "3px 0 0" }}>
-              Inmutables una vez guardados: el historial es la fuente auditable para pagos y disputas.
+              El CSV descarga solo las filas cargadas (hasta 500 del servidor) y puede incluir entradas locales pendientes. No es un respaldo completo.
             </p>
           </div>
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
             <button
               type="button"
+              title="Exporta solo filas cargadas; los registros locales pueden estar pendientes de sincronización."
               onClick={() => exportEntriesCsv(filtered, resolveProject, `semse-registros-${range}.csv`)}
-              disabled={filtered.length === 0}
-              style={toolbarButton(filtered.length === 0)}
+              disabled={loading || filtered.length === 0}
+              style={toolbarButton(loading || filtered.length === 0)}
             >
-              <Download size={13} /> CSV
+              <Download size={13} /> CSV de vista
             </button>
             <button type="button" data-testid="labor-manual-toggle" onClick={() => setShowForm((current) => !current)} style={toolbarButton(false)}>
               <Plus size={13} /> Entrada manual
@@ -285,10 +288,10 @@ export function RegistrosTab({ jobs }: { jobs: JobRecordView[] }) {
         </div>
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "8px", marginBottom: "14px" }}>
-          <select value={range} onChange={(event) => setRange(event.target.value as EntriesRange)} style={fieldInput()} aria-label="Rango">
+          <select value={range} onChange={(event) => { requestGate.current.invalidate(); setLoading(true); setEntries([]); setRange(event.target.value as EntriesRange); }} style={fieldInput()} aria-label="Rango">
             <option value="week">Últimos 7 días</option>
             <option value="month">Últimos 30 días</option>
-            <option value="all">Todo el historial</option>
+            <option value="all">Sin filtro de fechas (vista limitada)</option>
           </select>
           <select value={purposeFilter} onChange={(event) => setPurposeFilter(event.target.value as PurposeFilter)} style={fieldInput()} aria-label="Propósito">
             <option value="all">Todos los propósitos</option>
@@ -317,7 +320,7 @@ export function RegistrosTab({ jobs }: { jobs: JobRecordView[] }) {
         </div>
 
         {notice ? (
-          <p style={{ fontSize: "12px", color: "#059669", margin: "0 0 10px" }}>{notice}</p>
+          <p style={{ fontSize: "12px", color: "var(--ok)", margin: "0 0 10px" }}>{notice}</p>
         ) : null}
         {error ? (
           <p style={{ fontSize: "12px", color: "var(--error)", margin: "0 0 10px" }}>{error}</p>
@@ -373,18 +376,10 @@ export function RegistrosTab({ jobs }: { jobs: JobRecordView[] }) {
                 <label style={fieldLabel()}>Descanso (min)</label>
                 <input type="number" min="0" value={formBreak} onChange={(event) => setFormBreak(event.target.value)} style={fieldInput()} />
               </div>
-              <div>
-                <label style={fieldLabel()}>Tarifa/hora</label>
-                <input type="number" min="0" step="0.5" value={formRate} onChange={(event) => setFormRate(event.target.value)} placeholder="Opcional" style={fieldInput()} />
-              </div>
-              <div>
-                <label style={fieldLabel()}>Moneda</label>
-                <select value={formCurrency} onChange={(event) => setFormCurrency(event.target.value)} style={fieldInput()}>
-                  <option value="USD">USD</option>
-                  <option value="MXN">MXN</option>
-                </select>
-              </div>
             </div>
+            <p style={{ margin: 0, fontSize: "11px", color: "var(--muted)" }}>
+              El costo administrativo se estima con la tarifa base BLS en USD; este registro solo captura tiempo y contexto.
+            </p>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px" }}>
               <div>
                 <label style={fieldLabel()}>Ubicación</label>

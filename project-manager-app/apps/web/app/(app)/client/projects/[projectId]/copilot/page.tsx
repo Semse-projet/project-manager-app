@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { AlertTriangle, ArrowUpRight, Bot, ChevronDown, Clock, Cloud, Cpu, Edit, FileText, FlaskConical, GitBranch, LayoutList, Map, Milestone, PenTool, RefreshCw, Search, Send, Settings, Terminal, Wallet, X, Zap } from "lucide-react";
-import { HtmlInCanvasPanel } from "@semse/ui";
+import { ErrorState, HtmlInCanvasPanel } from "@semse/ui";
 import {
   approveWorkPlan,
   blockWorkPlanStep,
@@ -41,6 +41,7 @@ import {
   getCopilotPlanStepStatusLabel,
 } from "../../../../../lib/copilot-plan-view";
 import { PlanTaskGraph } from "./components/plan-task-graph";
+import { MarkdownLite } from "../../../../../components/prometeo/MarkdownLite";
 
 type MessageRole = "user" | "assistant" | "system";
 
@@ -267,6 +268,7 @@ function TemplatePicker({ onPick }: { onPick: (prompt: string) => void }) {
               </div>
               <button
                 onClick={() => setOpen(false)}
+                aria-label="Cerrar"
                 style={{ padding: 6, borderRadius: 8, border: "none", background: "transparent", color: "var(--muted)", cursor: "pointer" }}
               >
                 <X size={16} />
@@ -279,11 +281,7 @@ function TemplatePicker({ onPick }: { onPick: (prompt: string) => void }) {
               </div>
             )}
 
-            {error && (
-              <div style={{ color: "var(--error)", fontSize: 13, padding: "12px 14px", borderRadius: 10, background: "rgba(239,68,68,.08)", border: "1px solid rgba(239,68,68,.18)" }}>
-                {error}
-              </div>
-            )}
+            {error && <ErrorState message={error} />}
 
             {!loading && !error && templates.length === 0 && (
               <div style={{ color: "var(--muted)", fontSize: 13, textAlign: "center", padding: "24px 0" }}>
@@ -334,15 +332,15 @@ function TemplatePicker({ onPick }: { onPick: (prompt: string) => void }) {
 
 // ── WorkPlanCard ──────────────────────────────────────────────────────────────
 
-const RISK_COLORS: Record<string, string> = { low: "var(--ok)", medium: "#f59e0b", high: "var(--error)" };
+const RISK_COLORS: Record<string, string> = { low: "var(--ok)", medium: "var(--warn)", high: "var(--error)" };
 const STEP_STATUS_COLORS: Record<string, string> = {
   pending: "var(--faint)",
   ready: "#818cf8",
   executing: "#6366f1",
   completed: "var(--ok)",
-  blocked: "#f59e0b",
+  blocked: "var(--warn)",
   failed: "var(--error)",
-  skipped: "#64748b",
+  skipped: "var(--faint)",
 };
 
 const CAPABILITY_ICONS: Record<string, any> = {
@@ -562,7 +560,7 @@ function WorkPlanCard({
                   {getCopilotPlanStepStatusLabel(step.status)}
                 </span>
                 {step.requiresApproval ? (
-                  <span style={{ fontSize: 10, color: "#f59e0b" }}>requiere aprobación</span>
+                  <span style={{ fontSize: 10, color: "var(--warn)" }}>requiere aprobación</span>
                 ) : null}
               </div>
               <p style={{ fontSize: 11, color: "var(--muted)", margin: "2px 0 0", lineHeight: 1.5 }}>{step.description}</p>
@@ -611,7 +609,7 @@ function WorkPlanCard({
                       style={{
                         padding: "6px 10px", borderRadius: 8,
                         border: "1px solid rgba(245,158,11,.25)", background: "rgba(245,158,11,.08)",
-                        color: "#f59e0b", fontSize: 11, fontWeight: 700,
+                        color: "var(--warn)", fontSize: 11, fontWeight: 700,
                         cursor: stepBusyId === step.id ? "not-allowed" : "pointer",
                       }}
                     >
@@ -642,7 +640,7 @@ function WorkPlanCard({
 
       {/* Warnings */}
       {(highRiskCount > 0 || requiresApprovalCount > 0) && plan.status === "pending_approval" ? (
-        <p style={{ fontSize: 11, color: "#f59e0b", margin: 0 }}>
+        <p style={{ fontSize: 11, color: "var(--warn)", margin: 0 }}>
           {highRiskCount > 0 ? `${highRiskCount} paso${highRiskCount > 1 ? "s" : ""} de riesgo alto. ` : ""}
           {requiresApprovalCount > 0 ? `${requiresApprovalCount} paso${requiresApprovalCount > 1 ? "s" : ""} requieren aprobación humana.` : ""}
         </p>
@@ -1089,19 +1087,19 @@ export default function ProjectCopilotPage() {
       label: "Documentos",
       note: signals.evidenceCount > 0 ? `${signals.evidenceCount} evidencia(s)` : "sin evidencia indexada",
       icon: FileText,
-      color: "#f59e0b"
+      color: "var(--warn)"
     },
     {
       href: clientProjectCopilotHref(projectId, { tab: "search", q: "evidencia del proyecto" }),
       label: "Buscar evidencia",
       note: "queda dentro del copiloto",
       icon: Search,
-      color: "#8b5cf6"
+      color: "var(--violet)"
     }
   ];
 
   return (
-    <div style={{ maxWidth: "820px", margin: "0 auto", display: "grid", gap: "16px", height: "calc(100vh - 120px)" }}>
+    <div style={{ maxWidth: "820px", margin: "0 auto", display: "grid", gap: "16px", minHeight: "calc(100vh - 120px)" }}>
       <ClientPageHeader
         title="Copiloto del Proyecto"
         subtitle={projectId}
@@ -1263,11 +1261,7 @@ export default function ProjectCopilotPage() {
         ))}
       </div>
 
-      {error && (
-        <div style={{ padding: "12px 16px", background: "rgba(239,68,68,.08)", border: "1px solid rgba(239,68,68,.18)", borderRadius: 12, color: "var(--error)", fontSize: 13 }}>
-          {error}
-        </div>
-      )}
+      {error && <ErrorState message={error} />}
 
       {actionFeedback && (
         <div style={{
@@ -1283,7 +1277,7 @@ export default function ProjectCopilotPage() {
       )}
 
       {tab === "chat" && (
-        <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 18, overflow: "hidden" }}>
+        <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 420, background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 18, overflow: "hidden" }}>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: "14px 16px", borderBottom: "1px solid var(--border)", background: "rgba(99,102,241,0.04)", alignItems: "center" }}>
             {quickPrompts.map((prompt) => (
               <button
@@ -1337,7 +1331,7 @@ export default function ProjectCopilotPage() {
                   border: "1px solid var(--border)",
                   fontSize: 13, lineHeight: 1.6, color: "var(--ink)"
                 }}>
-                  {msg.content}
+                  {msg.role === "assistant" ? <MarkdownLite text={msg.content} /> : msg.content}
                 </div>
                 {msg.role === "assistant" && msg.proposedActions && msg.proposedActions.length > 0 && (
                   <div style={{ maxWidth: "78%", display: "grid", gap: 6, marginTop: 4 }}>
@@ -1347,7 +1341,7 @@ export default function ProjectCopilotPage() {
                     {msg.proposedActions.map((action, actionIndex) => {
                       const actionKey = action.id ?? `${msgIndex}-${actionIndex}`;
                       const isBusy = actionBusyId === actionKey;
-                      const riskColors: Record<string, string> = { low: "var(--ok)", medium: "#f59e0b", high: "var(--error)" };
+                      const riskColors: Record<string, string> = { low: "var(--ok)", medium: "var(--warn)", high: "var(--error)" };
                       const riskColor = riskColors[action.riskLevel] ?? "var(--muted)";
                       return (
                         <div key={actionKey} style={{
@@ -1457,6 +1451,7 @@ export default function ProjectCopilotPage() {
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendChat(); } }}
               placeholder="Pregunta sobre el proyecto... (Enter para enviar)"
+              aria-label="Pregunta sobre el proyecto"
               rows={2}
               style={{
                 flex: 1, padding: "10px 14px", borderRadius: 12, border: "1px solid var(--border)",
@@ -1466,6 +1461,7 @@ export default function ProjectCopilotPage() {
             <button
               onClick={() => void sendChat()}
               disabled={busy || !input.trim()}
+              aria-label="Enviar pregunta"
               style={{
                 padding: "10px 16px", borderRadius: 12, border: "none",
                 background: "linear-gradient(135deg,#6366f1,#4f46e5)", color: "#fff",

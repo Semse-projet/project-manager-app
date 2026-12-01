@@ -1,3 +1,4 @@
+import { parseEvidenceMetadata } from "./evidence-metadata.js";
 import crypto from "node:crypto";
 import {
   BadRequestException,
@@ -12,6 +13,8 @@ import {
 } from "@semse/schemas";
 import { ActorContextService } from "../../infrastructure/persistence/actor-context.service.js";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
+import { StorageService } from "../../infrastructure/storage/storage.service.js";
+import { serverEvidenceChecksum } from "./evidence-original-integrity.js";
 import {
   isLegacyDomainStorageKey,
   isTenantScopedStorageKey,
@@ -57,6 +60,8 @@ type CreateEvidenceInput = ScopeInput & {
   capturedAt?: Date;
   category?: string;
   description?: string;
+  /** Anotaciones de cliente validadas por parseEvidenceMetadata (no confiables). */
+  metadata?: Record<string, unknown>;
 };
 
 export type EvidenceView = {
@@ -114,13 +119,29 @@ export class EvidenceRepository {
     private readonly outboxRepository: OutboxRepository,
     @Optional()
     private readonly lifecycleProjectionEvents?: ProjectLifecycleProjectionEventProducer,
+    @Optional()
+    private readonly storageService?: StorageService,
   ) {}
+
+  /**
+   * Authorize a photo original BEFORE any EXIF read or file-existence probe.
+   * It follows exactly the same tenant, org, project/job and milestone rules
+   * as create(). No user-controlled storage key may be opened on failure.
+   * Registration repeats authorization to prevent bypass through other callers.
+   */
+  async authorizeOriginalReadForRegistration(input: CreateEvidenceInput): Promise<string> {
+    await this.actorContextService.ensureActorContext(input);
+    const scope = await this.resolveScope(input);
+    assertEvidenceWritable(this.toActor(input), scope.ownership);
+    return normalizeEvidenceBucketKey(input.key, input.tenantId);
+  }
 
   async create(input: CreateEvidenceInput): Promise<EvidenceView> {
     await this.actorContextService.ensureActorContext(input);
     const scope = await this.resolveScope(input);
     assertEvidenceWritable(this.toActor(input), scope.ownership);
     const bucketKey = normalizeEvidenceBucketKey(input.key, input.tenantId);
+    const metadata = parseEvidenceMetadata(input.metadata);
     const idempotencyKey = evidenceUploadedIdempotencyKey(input.requestId);
 
     const existing = await this.findExistingByIdempotencyKey(
@@ -133,6 +154,10 @@ export class EvidenceRepository {
       return existing;
     }
 
+    // Scope and org policy above MUST precede any access to original bytes.
+    // Do not trust a checksum sent by clients; the checksum is server-owned.
+    const checksum = await serverEvidenceChecksum(bucketKey, this.storageService);
+
     try {
       const evidence = await this.prisma.$transaction(async (tx) => {
         const created = await tx.evidence.create({
@@ -143,7 +168,9 @@ export class EvidenceRepository {
             uploadedById: input.userId,
             kind: input.kind,
             bucketKey,
+            ...(checksum ? { checksum } : {}),
             metadataJson: {
+              ...(metadata ?? {}),
               jobId: scope.jobId,
               ...(input.filename ? { filename: input.filename } : {}),
               ...(input.category ? { category: input.category } : {}),
@@ -465,6 +492,9 @@ export class EvidenceRepository {
           deletedAt: null,
           project: {
             tenantId: input.tenantId,
+            // A milestone of a soft-deleted job must not re-open Evidence
+            // write access after the canonical ProjectLink became unavailable.
+            job: { deletedAt: null },
           },
         },
         select: {
@@ -489,6 +519,15 @@ export class EvidenceRepository {
           `Milestone '${input.milestoneId}' not found`,
         );
       }
+      // Explicit IDs are constraints, never hints. Without these checks an
+      // upload for job A + milestone B could silently be saved under job B.
+      // Use a generic 404 to avoid revealing another project's identifiers.
+      if (
+        (input.projectId && input.projectId !== milestone.projectId) ||
+        (input.jobId && input.jobId !== milestone.project.jobId)
+      ) {
+        throw new NotFoundException("Evidence scope not found");
+      }
 
       return {
         projectId: milestone.projectId,
@@ -503,6 +542,9 @@ export class EvidenceRepository {
         tenantId: input.tenantId,
         projectId: input.projectId,
       });
+      if (input.jobId && input.jobId !== project.jobId) {
+        throw new NotFoundException("Evidence scope not found");
+      }
 
       return {
         projectId: project.id,
@@ -573,7 +615,7 @@ function toRecord(value: unknown): Record<string, unknown> | undefined {
   return undefined;
 }
 
-function normalizeEvidenceBucketKey(key: string, tenantId: string): string {
+export function normalizeEvidenceBucketKey(key: string, tenantId: string): string {
   try {
     const normalized = normalizeStorageKey(key);
     if (

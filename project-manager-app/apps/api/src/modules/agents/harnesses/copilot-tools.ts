@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { LLMToolCall, LLMToolDefinition } from "../../../infrastructure/llm/llm.service.js";
 import type { AgentAction } from "@semse/schemas";
+import { agentActionTypeSchema } from "@semse/schemas";
+import { getActionPolicy } from "@semse/agents";
 import type { CopilotPlanDraft } from "../plan-mode.types.js";
 import {
   defaultRequiresApprovedPlan,
@@ -426,6 +428,42 @@ const TOOL_META: Record<string, { actionType: string; domain: string; riskLevel:
   run_browser_mission:        { actionType: "RUN_BROWSER_MISSION",        domain: "internal",    riskLevel: "medium", approvalMode: "required"    },
 };
 
+/**
+ * Tipos de acción con handler REAL en `ProjectCopilotHarness.executeApprovedAction` (H02/H03 de la reconciliación
+ * 2026-10-05). Lo que no está aquí no se ofrece al modelo ni se ejecuta: antes el `default` devolvía un texto
+ * "Sin handler…" y el paso del plan se marcaba como completado sin efecto alguno. Las definiciones de las demás
+ * herramientas se conservan en `COPILOT_TOOLS` (son diseños pendientes), pero no están expuestas.
+ */
+export const EXECUTABLE_ACTION_TYPES: ReadonlySet<string> = new Set([
+  "PROPOSE_MILESTONE_APPROVAL",
+  "PROPOSE_ESCROW_RELEASE",
+  "PROPOSE_DISPUTE_RESOLVE",
+  "PROPOSE_DISPUTE_OPEN",
+  "SEARCH_PATTERNS",
+  "READ_FILE",
+  "LIST_DIRECTORY",
+  "RUN_COMMAND",
+  "RUN_BUILD",
+  "RUN_TYPECHECK",
+  "RUN_TESTS",
+  "EDIT_FILE",
+  "DELEGATE_TASK",
+  "RUN_BROWSER_MISSION",
+]);
+
+export function isExecutableActionType(actionType: string): boolean {
+  return EXECUTABLE_ACTION_TYPES.has(actionType);
+}
+
+/** Herramientas que se ofrecen al LLM: la creación de plan y solo las que tienen un handler ejecutable. */
+export function getExposedCopilotTools(): LLMToolDefinition[] {
+  return COPILOT_TOOLS.filter((tool) => {
+    if (tool.name === PLAN_TOOL_NAME) return true;
+    const meta = TOOL_META[tool.name];
+    return Boolean(meta) && EXECUTABLE_ACTION_TYPES.has(meta!.actionType);
+  });
+}
+
 function buildSummary(toolName: string, input: Record<string, unknown>): string {
   switch (toolName) {
     case "run_browser_mission":
@@ -552,6 +590,21 @@ export function toolCallToProposedPlan(toolCall: LLMToolCall | undefined): Copil
   };
 }
 
+/**
+ * H07: la policy que decide el backend. Un tipo del catálogo (`agentActionTypeSchema`) usa `getActionPolicy`; cualquier
+ * otro (las acciones técnicas) es high/required. `TOOL_META` es solo la propuesta del catálogo: mostrarla como si fuera
+ * la autorización efectiva ("Ejecución directa" para algo que exige aprobación) engaña a quien aprueba.
+ */
+export function effectiveActionPolicy(actionType: string): {
+  riskLevel: AgentAction["riskLevel"];
+  approvalMode: AgentAction["approvalMode"];
+} {
+  const known = agentActionTypeSchema.safeParse(actionType);
+  if (!known.success) return { riskLevel: "high", approvalMode: "required" };
+  const policy = getActionPolicy(known.data);
+  return { riskLevel: policy.riskLevel as AgentAction["riskLevel"], approvalMode: policy.approvalMode as AgentAction["approvalMode"] };
+}
+
 export function toolCallsToActions(toolCalls: LLMToolCall[]): AgentAction[] {
   return toolCalls.map((call) => {
     const meta = TOOL_META[call.toolName] ?? {
@@ -561,6 +614,7 @@ export function toolCallsToActions(toolCalls: LLMToolCall[]): AgentAction[] {
       approvalMode: "required",
     };
 
+    const policy = effectiveActionPolicy(meta.actionType);
     return {
       id: randomUUID(),
       type: meta.actionType as AgentAction["type"],
@@ -568,8 +622,8 @@ export function toolCallsToActions(toolCalls: LLMToolCall[]): AgentAction[] {
       summary: buildSummary(call.toolName, call.input),
       rationale: String(call.input.rationale ?? call.input.description ?? call.input.reason ?? ""),
       requiredInputs: [],
-      riskLevel: meta.riskLevel as AgentAction["riskLevel"],
-      approvalMode: meta.approvalMode as AgentAction["approvalMode"],
+      riskLevel: policy.riskLevel,
+      approvalMode: policy.approvalMode,
       toolCall: { toolName: meta.actionType, payload: call.input },
       expectedOutcome: buildSummary(call.toolName, call.input),
       eligibleAt: new Date().toISOString(),
