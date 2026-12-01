@@ -6,6 +6,7 @@ import Link from "next/link";
 import { AlertTriangle, ArrowUpRight, Inbox, MessageSquare, RefreshCw, ShieldAlert } from "lucide-react";
 import { NotificationBanner } from "../../../components/notifications/NotificationBanner";
 import { ErrorState, HtmlInCanvasPanel, StatusBadge } from "@semse/ui";
+import { ActionErrorBanner, RetryButton } from "../../../components/feedback/ActionErrorBanner";
 import { DisputeResolutionWorkspace } from "../../../components/disputes/DisputeResolutionWorkspace";
 import {
   createJobDispute,
@@ -37,7 +38,7 @@ const STATUS_META: Record<DisputeRow["status"], { variant: "error" | "warning" |
   assigned: { variant: "warning", label: "Asignada", tone: "var(--warn)" },
   under_review: { variant: "warning", label: "En revisión", tone: "var(--warn)" },
   resolved: { variant: "success", label: "Resuelta", tone: "var(--ok)" },
-  rejected: { variant: "error", label: "Rechazada", tone: "#94a3b8" }
+  rejected: { variant: "error", label: "Rechazada", tone: "var(--muted)" }
 };
 
 // A dispute is still "active" (counted/shown under the "open" filter) while
@@ -52,6 +53,22 @@ function normalizeDisputeStatus(value: unknown): DisputeRow["status"] {
   if (lower === "assigned") return "assigned";
   if (lower === "under_review") return "under_review";
   return "open";
+}
+
+const PROJECT_STATUS_LABEL: Record<string, string> = {
+  active: "activo",
+  in_progress: "en curso",
+  on_hold: "en pausa",
+  paused: "en pausa",
+  completed: "completado",
+  cancelled: "cancelado",
+  disputed: "en disputa",
+  draft: "borrador",
+};
+
+function projectStatusLabel(value?: string): string | null {
+  if (!value) return null;
+  return PROJECT_STATUS_LABEL[value.toLowerCase()] ?? null;
 }
 
 export default function WorkerDisputesPage() {
@@ -70,7 +87,11 @@ export default function WorkerDisputesPage() {
   const [jobs, setJobs] = useState<JobRecordView[]>([]);
   const [disputes, setDisputes] = useState<DisputeRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // Fallo al cargar (reemplaza la lista, con Reintentar) vs. fallo de una acción
+  // (abrir o cerrar disputa), que se muestra junto al formulario sin perder lo escrito.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [formJobId, setFormJobId] = useState("");
   const [formReason, setFormReason] = useState("");
   const [pendingAction, setPendingAction] = useState<string | null>(null);
@@ -102,7 +123,7 @@ export default function WorkerDisputesPage() {
 
   async function loadDisputes() {
     setLoading(true);
-    setError(null);
+    setLoadError(null);
     try {
       const [jobsData, projectsData, disputesData] = await Promise.all([
         fetchMyJobs(),
@@ -128,11 +149,11 @@ export default function WorkerDisputesPage() {
         return {
           id: String(item.id ?? ""),
           projectId,
-          reason: String(item.reason ?? "Sin razón registrada."),
+          reason: typeof item.reason === "string" && item.reason.trim() ? item.reason.trim() : "Sin motivo registrado.",
           status: normalizeDisputeStatus(item.status),
           resolution: typeof item.resolution === "string" ? item.resolution : undefined,
           jobId: job?.id,
-          jobTitle: job?.title ?? (projectId ? `Proyecto ${projectId.slice(-6)}` : "Proyecto vinculado"),
+          jobTitle: job?.title?.trim() || "Disputa de un proyecto sin trabajo visible",
           projectStatus: project?.status
         } satisfies DisputeRow;
       });
@@ -149,7 +170,7 @@ export default function WorkerDisputesPage() {
         if (firstEligible) setFormJobId(firstEligible.id);
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudieron cargar las disputas.");
+      setLoadError("No se pudieron cargar tus disputas. Revisa tu conexión e inténtalo de nuevo.");
     } finally {
       setLoading(false);
     }
@@ -197,18 +218,25 @@ export default function WorkerDisputesPage() {
     if (pendingAction) return;
     const reason = formReason.trim();
     if (!formJobId || reason.length < 5) {
-      setError("Selecciona un trabajo y describe la razón con al menos 5 caracteres.");
+      setError(!formJobId ? "Elige el trabajo sobre el que quieres abrir la disputa." : "Describe el problema con al menos 5 caracteres.");
       return;
     }
 
     setPendingAction("create");
     setError(null);
+    setNotice(null);
     try {
       await createJobDispute({ jobId: formJobId, reason });
       setFormReason("");
+      setNotice("Disputa abierta. La otra parte y Operaciones ya pueden verla; aparece en la lista de abajo.");
       await loadDisputes();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudo abrir la disputa.");
+      const message = caught instanceof Error ? caught.message.toLowerCase() : "";
+      setError(
+        message.includes("already") || message.includes("open dispute") || message.includes("409")
+          ? "Ya hay una disputa abierta para este trabajo. Síguela en la lista de abajo."
+          : "No se pudo abrir la disputa. Revisa tu conexión e inténtalo de nuevo; lo que escribiste se conserva.",
+      );
     } finally {
       setPendingAction(null);
     }
@@ -229,6 +257,7 @@ export default function WorkerDisputesPage() {
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <NotificationBanner audience="worker" />
           <button
+            type="button"
             onClick={() => void loadDisputes()}
             disabled={loading}
             style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "9px 12px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--ink)", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
@@ -243,7 +272,7 @@ export default function WorkerDisputesPage() {
         {[
           { label: "Abiertas", value: activeDisputes.length, color: "var(--error)", icon: AlertTriangle },
           { label: "Resueltas", value: disputes.filter((item) => item.status === "resolved" || item.status === "rejected").length, color: "var(--ok)", icon: ShieldAlert },
-          { label: "Trabajos elegibles", value: eligibleJobs.length, color: "#6366f1", icon: MessageSquare }
+          { label: "Trabajos elegibles", value: eligibleJobs.length, color: "var(--brand)", icon: MessageSquare }
         ].map((item) => {
           const Icon = item.icon;
           return (
@@ -266,7 +295,7 @@ export default function WorkerDisputesPage() {
               Cuando el desacuerdo no se pueda resolver con mensajes normales, abre una disputa formal y documenta el bloqueo.
             </p>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "minmax(220px, 280px) 1fr auto", gap: 10, alignItems: "start" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 10, alignItems: "start" }}>
             <select
               value={formJobId}
               onChange={(event) => setFormJobId(event.target.value)}
@@ -280,6 +309,8 @@ export default function WorkerDisputesPage() {
               ))}
             </select>
             <textarea
+              aria-label="Motivo de la disputa"
+              maxLength={1000}
               value={formReason}
               onChange={(event) => setFormReason(event.target.value)}
               placeholder="Explica qué entregable, pago o evidencia está trabado."
@@ -287,13 +318,26 @@ export default function WorkerDisputesPage() {
               style={{ borderRadius: 10, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--ink)", padding: "10px 12px", fontSize: 13, resize: "vertical", minHeight: 42 }}
             />
             <button
+              type="button"
+              data-testid="dispute-create"
               onClick={() => void handleCreateDispute()}
-              disabled={pendingAction === "create"}
-              style={{ height: 42, padding: "0 14px", borderRadius: 10, border: "none", background: "var(--brand)", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", opacity: pendingAction === "create" ? 0.7 : 1 }}
+              disabled={pendingAction === "create" || eligibleJobs.length === 0}
+              style={{ height: 42, padding: "0 14px", borderRadius: 10, border: "none", background: "var(--brand)", color: "#fff", fontSize: 12, fontWeight: 700, cursor: eligibleJobs.length === 0 ? "not-allowed" : "pointer", opacity: pendingAction === "create" || eligibleJobs.length === 0 ? 0.6 : 1 }}
             >
               {pendingAction === "create" ? "Abriendo..." : "Abrir disputa"}
             </button>
           </div>
+          {!loading && !loadError && eligibleJobs.length === 0 ? (
+            <p data-testid="dispute-no-eligible" style={{ margin: 0, fontSize: 12, color: "var(--muted)" }}>
+              Ahora no tienes trabajos en curso sobre los que abrir una disputa. Solo se puede abrir mientras el trabajo está activo.
+            </p>
+          ) : null}
+          <ActionErrorBanner message={error} onDismiss={() => setError(null)} />
+          {notice ? (
+            <div role="status" data-testid="dispute-created" style={{ padding: "10px 12px", borderRadius: 10, border: "1px solid color-mix(in srgb, var(--ok) 30%, transparent)", background: "color-mix(in srgb, var(--ok) 8%, transparent)", color: "var(--ok)", fontSize: 13, fontWeight: 600 }}>
+              {notice}
+            </div>
+          ) : null}
         </div>
       </HtmlInCanvasPanel>
 
@@ -307,6 +351,8 @@ export default function WorkerDisputesPage() {
             ].map((item) => (
               <button
                 key={item.key}
+                type="button"
+                aria-pressed={filter === item.key}
                 onClick={() => setFilter(item.key)}
                 style={{ padding: "6px 12px", borderRadius: 7, border: "none", background: filter === item.key ? "var(--brand)" : "transparent", color: filter === item.key ? "#fff" : "var(--muted)", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
               >
@@ -333,7 +379,6 @@ export default function WorkerDisputesPage() {
         </div>
       </HtmlInCanvasPanel>
 
-      {error ? <ErrorState message={error} /> : null}
 
       {loading ? (
         <div style={{ display: "grid", gap: 10 }}>
@@ -341,6 +386,8 @@ export default function WorkerDisputesPage() {
             <div key={item} style={{ height: 90, borderRadius: 14, background: "var(--raised)", animation: "pulse 1.5s ease-in-out infinite" }} />
           ))}
         </div>
+      ) : loadError ? (
+        <ErrorState message={loadError} action={<RetryButton onRetry={() => void loadDisputes()} />} />
       ) : filteredDisputes.length === 0 ? (
         <HtmlInCanvasPanel as="section" style={{ padding: "42px 24px", textAlign: "center" }} canvasClassName="rounded-2xl" minHeight={180}>
           <Inbox size={34} style={{ color: "var(--faint)", margin: "0 auto 12px" }} />
@@ -350,8 +397,8 @@ export default function WorkerDisputesPage() {
           </p>
         </HtmlInCanvasPanel>
       ) : (
-        <div style={{ display: "grid", gap: 12, gridTemplateColumns: selectedDispute ? "minmax(0, 1.1fr) minmax(320px, .9fr)" : "1fr", alignItems: "start" }}>
-          <div style={{ display: "grid", gap: 10 }}>
+        <div style={{ display: "grid", gap: 12, gridTemplateColumns: selectedDispute ? "repeat(auto-fit, minmax(min(100%, 340px), 1fr))" : "1fr", alignItems: "start" }}>
+          <div style={{ display: "grid", gap: 10, minWidth: 0 }}>
             {filteredDisputes.map((item) => {
               const meta = STATUS_META[item.status];
               const isSelected = selectedDispute?.id === item.id;
@@ -363,17 +410,19 @@ export default function WorkerDisputesPage() {
                         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                           <strong style={{ fontSize: 14, color: "var(--ink)" }}>{item.jobTitle}</strong>
                           <StatusBadge variant={meta.variant} text={meta.label} size="sm" />
-                          {item.projectStatus ? <span style={{ fontSize: 11, color: "var(--muted)" }}>Proyecto {item.projectStatus}</span> : null}
+                          {projectStatusLabel(item.projectStatus) ? <span style={{ fontSize: 11, color: "var(--muted)" }}>Proyecto {projectStatusLabel(item.projectStatus)}</span> : null}
                         </div>
                         <p style={{ margin: 0, fontSize: 13, color: "var(--ink)", lineHeight: 1.6 }}>{item.reason}</p>
                         {item.resolution ? <p style={{ margin: 0, fontSize: 12, color: "var(--ok)" }}>Resolución: {item.resolution}</p> : null}
                       </div>
                       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                         <button
-                          onClick={() => setSelectedDisputeId(item.id)}
-                          style={{ padding: "8px 11px", borderRadius: 10, border: isSelected ? "1px solid rgba(99,102,241,.3)" : "1px solid var(--border)", background: isSelected ? "rgba(99,102,241,.09)" : "transparent", color: isSelected ? "#6366f1" : "var(--ink)", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                          type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => setSelectedDisputeId(item.id)}
+                          style={{ padding: "8px 11px", borderRadius: 10, border: isSelected ? "1px solid color-mix(in srgb, var(--brand) 35%, transparent)" : "1px solid var(--border)", background: isSelected ? "color-mix(in srgb, var(--brand) 9%, transparent)" : "transparent", color: isSelected ? "var(--brand)" : "var(--ink)", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
                         >
-                          {isSelected ? "Workspace abierto" : "Abrir workspace"}
+                          {isSelected ? "Viendo detalle" : "Ver detalle"}
                         </button>
                         {item.jobId ? (
                           <Link
@@ -387,8 +436,7 @@ export default function WorkerDisputesPage() {
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--muted)" }}>
                       <MessageSquare size={14} color={meta.tone} />
-                      <span>Proyecto {item.projectId}</span>
-                      {item.jobId ? <span>· Trabajo {item.jobId}</span> : null}
+                    <span>{STATUS_META[item.status].label}{item.resolution ? " · con resolución registrada" : ""}</span>
                     </div>
                   </div>
                 </HtmlInCanvasPanel>
@@ -397,21 +445,19 @@ export default function WorkerDisputesPage() {
           </div>
 
           {selectedDispute ? (
-            <div style={{ position: "sticky", top: 16, display: "grid", gap: 10 }}>
+            <div style={{ position: "sticky", top: 16, display: "grid", gap: 10, minWidth: 0 }}>
               <HtmlInCanvasPanel as="section" style={{ padding: "16px 18px" }} canvasClassName="rounded-2xl" minHeight={130}>
                 <div style={{ display: "grid", gap: 8 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
                     <div>
-                      <p style={{ margin: 0, fontSize: 11, fontWeight: 800, color: "var(--muted)" }}>WORKSPACE ACTIVO</p>
+                      <p style={{ margin: 0, fontSize: 11, fontWeight: 800, color: "var(--muted)" }}>DETALLE DE LA DISPUTA</p>
                       <h3 style={{ margin: "4px 0 0", fontSize: 15, fontWeight: 800, color: "var(--ink)" }}>{selectedDispute.jobTitle}</h3>
                     </div>
                     <StatusBadge variant={STATUS_META[selectedDispute.status].variant} text={STATUS_META[selectedDispute.status].label} size="sm" />
                   </div>
                   <p style={{ margin: 0, fontSize: 13, color: "var(--muted)", lineHeight: 1.6 }}>{selectedDispute.reason}</p>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 11, color: "var(--faint)" }}>
-                    <span>Proyecto {selectedDispute.projectId}</span>
-                    {selectedDispute.jobId ? <span>Trabajo {selectedDispute.jobId}</span> : null}
-                    {selectedDispute.projectStatus ? <span>Estado {selectedDispute.projectStatus}</span> : null}
+                    {projectStatusLabel(selectedDispute.projectStatus) ? <span>Proyecto {projectStatusLabel(selectedDispute.projectStatus)}</span> : null}
                   </div>
                 </div>
               </HtmlInCanvasPanel>
