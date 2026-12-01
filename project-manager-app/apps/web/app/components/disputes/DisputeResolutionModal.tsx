@@ -42,6 +42,10 @@ export function DisputeResolutionModal({
   async function handleConfirm() {
     const normalizedResolution = resolution.trim();
     if (!acknowledged || !normalizedResolution || submitting) return;
+    if (normalizedResolution.length < 8) {
+      setError("Describe el acuerdo con al menos 8 caracteres para que quede verificable.");
+      return;
+    }
 
     setSubmitting(true);
     setError(null);
@@ -49,7 +53,7 @@ export function DisputeResolutionModal({
       await onConfirm(normalizedResolution, "pro_favor");
       onClose();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudo resolver la disputa.");
+      setError("No se pudo cerrar la disputa. Revisa tu conexión e inténtalo de nuevo; el detalle que escribiste se conserva.");
     } finally {
       setSubmitting(false);
     }
@@ -57,7 +61,7 @@ export function DisputeResolutionModal({
 
   return (
     <div
-      className="fixed inset-0 z-[220] flex items-center justify-center bg-black/70 p-6"
+      className="fixed inset-0 z-[220] flex items-center justify-center bg-black/70 p-4 sm:p-6"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !submitting) onClose();
       }}
@@ -67,11 +71,11 @@ export function DisputeResolutionModal({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
-        className="w-full max-w-lg rounded-2xl border border-white/[0.1] bg-[#0d0d20] p-6 shadow-2xl"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-2xl sm:p-6"
       >
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="text-[0.68rem] font-semibold uppercase tracking-widest text-amber-300">
+            <p className="text-[0.68rem] font-semibold uppercase tracking-widest text-warn">
               Acuerdo de disputa
             </p>
             <h2 id={titleId} className="mt-1 text-lg font-bold text-ink">
@@ -83,9 +87,9 @@ export function DisputeResolutionModal({
             aria-label="Cerrar confirmación"
             disabled={submitting}
             onClick={onClose}
-            className="rounded-lg p-2 text-muted transition-colors hover:bg-white/[0.06] hover:text-ink disabled:opacity-40"
+            className="grid h-11 w-11 place-items-center rounded-lg text-muted transition-colors hover:bg-raised hover:text-ink disabled:opacity-40"
           >
-            <X size={18} />
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
 
@@ -94,10 +98,10 @@ export function DisputeResolutionModal({
           Reembolsos, divisiones y escalamiento requieren intervención de Operaciones.
         </p>
 
-        <div className="mt-5 rounded-xl border border-blue-500/20 bg-blue-500/[0.07] p-4">
+        <div className="mt-5 rounded-xl border border-brand/25 bg-brand/[0.07] p-4">
           <div className="flex items-center gap-2">
-            <Scale size={16} className="text-blue-300" />
-            <p className="text-xs font-semibold uppercase tracking-widest text-blue-200">
+            <Scale size={16} className="text-brand" aria-hidden="true" />
+            <p className="text-xs font-semibold uppercase tracking-widest text-brand">
               Resultado seleccionado
             </p>
           </div>
@@ -118,37 +122,37 @@ export function DisputeResolutionModal({
             maxLength={1000}
             value={resolution}
             onChange={(event) => setResolution(event.target.value)}
-            className="resize-y rounded-lg border border-white/[0.08] bg-[#131328] px-3 py-2 text-sm font-normal normal-case tracking-normal text-ink outline-none transition-colors focus:border-brand"
+            className="resize-y rounded-lg border border-border bg-raised px-3 py-2 text-sm font-normal normal-case tracking-normal text-ink outline-none transition-colors focus:border-brand"
           />
         </label>
 
-        <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] p-3">
+        <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-warn/30 bg-warn/[0.08] p-3">
           <input
             type="checkbox"
             data-testid="dispute-resolution-acknowledgement"
             checked={acknowledged}
             disabled={submitting}
             onChange={(event) => setAcknowledged(event.target.checked)}
-            className="mt-0.5 h-4 w-4 accent-amber-400"
+            className="mt-0.5 h-5 w-5 shrink-0 accent-warn"
           />
-          <span className="text-xs leading-5 text-amber-200">
+          <span className="text-sm leading-5 text-ink">
             Entiendo que esta resolución es terminal y favorece financieramente al profesional.
           </span>
         </label>
 
         {error ? (
-          <div className="mt-4 flex gap-2 rounded-xl border border-red-500/20 bg-red-500/[0.08] p-3">
-            <AlertTriangle size={16} className="mt-0.5 shrink-0 text-red-400" />
-            <p role="alert" className="text-xs leading-5 text-red-300">{error}</p>
+          <div className="mt-4 flex gap-2 rounded-xl border border-error/30 bg-error/[0.08] p-3">
+            <AlertTriangle size={16} className="mt-0.5 shrink-0 text-error" aria-hidden="true" />
+            <p role="alert" className="text-xs leading-5 text-error">{error}</p>
           </div>
         ) : null}
 
-        <div className="mt-6 grid grid-cols-2 gap-3">
+        <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <button
             type="button"
             disabled={submitting}
             onClick={onClose}
-            className="rounded-lg border border-white/[0.1] px-4 py-2.5 text-sm font-semibold text-muted transition-colors hover:bg-white/[0.05] hover:text-ink disabled:opacity-40"
+            className="min-h-11 rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-ink transition-colors hover:bg-raised disabled:opacity-40"
           >
             Mantener abierta
           </button>
@@ -157,7 +161,7 @@ export function DisputeResolutionModal({
             data-testid="dispute-resolution-confirm"
             disabled={!acknowledged || !resolution.trim() || submitting}
             onClick={() => void handleConfirm()}
-            className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-[#0a0a14] transition-colors hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
+            className="min-h-11 rounded-lg bg-warn px-4 py-2.5 text-sm font-semibold text-black transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {submitting ? "Resolviendo…" : "Confirmar acuerdo"}
           </button>
