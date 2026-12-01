@@ -21,13 +21,13 @@ type ChangeOrder = {
 };
 
 const statusClasses: Partial<Record<ChangeOrder["status"], string>> = {
-  predicted:          "border-slate-700 bg-slate-900/60 text-slate-300",
-  submitted:          "border-yellow-700/50 bg-yellow-950/30 text-yellow-300",
-  approved:           "border-green-700/50 bg-green-950/30 text-green-300",
-  rejected:           "border-red-700/50 bg-red-950/30 text-red-300",
-  applied:            "border-indigo-700/50 bg-indigo-950/30 text-indigo-300",
-  changes_requested:  "border-orange-700/50 bg-orange-950/30 text-orange-300",
-  voided: "border-slate-700 bg-slate-900/60 text-slate-500",
+  predicted:          "border-[var(--border)] bg-[var(--raised)] text-muted",
+  submitted:          "border-[color-mix(in_srgb,var(--warn)_35%,transparent)] bg-[color-mix(in_srgb,var(--warn)_10%,transparent)] text-[var(--warn)]",
+  approved:           "border-[color-mix(in_srgb,var(--ok)_35%,transparent)] bg-[color-mix(in_srgb,var(--ok)_10%,transparent)] text-[var(--ok)]",
+  rejected:           "border-[color-mix(in_srgb,var(--error)_35%,transparent)] bg-[color-mix(in_srgb,var(--error)_10%,transparent)] text-[var(--error)]",
+  applied:            "border-[color-mix(in_srgb,var(--violet)_35%,transparent)] bg-[color-mix(in_srgb,var(--violet)_10%,transparent)] text-[var(--violet)]",
+  changes_requested:  "border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] text-[var(--accent)]",
+  voided: "border-[var(--border)] bg-[var(--raised)] text-faint",
 };
 
 function money(value: string | number | null | undefined) {
@@ -138,11 +138,11 @@ export default function ClientChangeOrdersPage() {
 
       <div className="mb-5 grid grid-cols-3 gap-3">
         {[
-          ["Pendientes", summary.submitted, "text-yellow-300"],
-          ["Aprobados", summary.approved, "text-green-300"],
-          ["Rechazados", summary.rejected, "text-red-300"],
+          ["Pendientes", summary.submitted, "text-[var(--warn)]"],
+          ["Aprobados", summary.approved, "text-[var(--ok)]"],
+          ["Rechazados", summary.rejected, "text-[var(--error)]"],
         ].map(([label, value, color]) => (
-          <div key={String(label)} className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-4">
+          <div key={String(label)} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
             <div className="text-xs text-muted">{label}</div>
             <div className={`mt-1 text-2xl font-bold ${color}`}>{String(value)}</div>
           </div>
@@ -151,21 +151,21 @@ export default function ClientChangeOrdersPage() {
 
       <div className="mb-4 flex items-center justify-between">
         <p className="text-sm text-muted">Hidden damage, scope changes and additional work that need approval.</p>
-        <button onClick={load} className="inline-flex items-center gap-2 rounded-lg border border-white/[0.08] px-3 py-2 text-sm text-muted hover:text-ink">
+        <button onClick={load} className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm text-muted hover:text-ink">
           <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-          Refresh
+          Actualizar
         </button>
       </div>
 
       {error && (
-        <div className="mb-4 rounded-xl border border-red-500/30 bg-red-950/20 p-3 text-sm text-red-200">{error}</div>
+        <div className="mb-4 rounded-xl border border-[color-mix(in_srgb,var(--error)_30%,transparent)] bg-[color-mix(in_srgb,var(--error)_8%,transparent)] p-3 text-sm text-[var(--error)]">{error}</div>
       )}
 
       {loading ? (
-        <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-6 text-sm text-muted">Loading…</div>
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 text-sm text-muted">Cargando…</div>
       ) : items.length === 0 ? (
-        <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-8 text-center text-sm text-muted">
-          No change orders yet.
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-sm text-muted">
+          Aún no hay órdenes de cambio.
         </div>
       ) : (
         <div className="grid gap-3">
@@ -179,7 +179,7 @@ export default function ClientChangeOrdersPage() {
               changes_requested: "Cambios solicitados",
             };
             return (
-              <section key={item.id} className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-5">
+              <section key={item.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -195,14 +195,14 @@ export default function ClientChangeOrdersPage() {
                   </div>
                 </div>
 
-                <div className="mt-4 rounded-xl border border-orange-500/20 bg-orange-950/10 p-3">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-orange-300">
+                <div className="mt-4 rounded-xl border border-[color-mix(in_srgb,var(--accent)_25%,transparent)] bg-[color-mix(in_srgb,var(--accent)_7%,transparent)] p-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--accent)]">
                     <AlertTriangle size={13} />
                     Trigger
                   </div>
-                  <p className="mt-1 text-sm text-orange-100">{item.trigger}</p>
+                  <p className="mt-1 text-sm text-ink">{item.trigger}</p>
                   {typeof item.probability === "number" && (
-                    <p className="mt-1 text-xs text-orange-300">Probabilidad: {item.probability}/100</p>
+                    <p className="mt-1 text-xs text-[var(--accent)]">Probabilidad: {item.probability}/100</p>
                   )}
                 </div>
 
@@ -219,7 +219,7 @@ export default function ClientChangeOrdersPage() {
                 )}
 
                 {item.clientNote && (
-                  <div className="mt-3 rounded-xl border border-blue-500/20 bg-blue-950/10 p-3 text-sm text-blue-200">
+                  <div className="mt-3 rounded-xl border border-[color-mix(in_srgb,var(--brand)_25%,transparent)] bg-[color-mix(in_srgb,var(--brand)_7%,transparent)] p-3 text-sm text-ink">
                     {item.clientNote}
                   </div>
                 )}
@@ -229,16 +229,16 @@ export default function ClientChangeOrdersPage() {
                     {/* Risk Agent Analysis */}
                     {riskResults[item.id] ? (
                       <div className={`rounded-xl border p-3 ${
-                        riskResults[item.id].riskLevel === "critical" ? "border-red-500/30 bg-red-950/10" :
-                        riskResults[item.id].riskLevel === "high" ? "border-orange-500/30 bg-orange-950/10" :
-                        riskResults[item.id].riskLevel === "medium" ? "border-yellow-500/30 bg-yellow-950/10" :
-                        "border-green-500/30 bg-green-950/10"
+                        riskResults[item.id].riskLevel === "critical" ? "border-[color-mix(in_srgb,var(--error)_30%,transparent)] bg-[color-mix(in_srgb,var(--error)_7%,transparent)]" :
+                        riskResults[item.id].riskLevel === "high" ? "border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[color-mix(in_srgb,var(--accent)_7%,transparent)]" :
+                        riskResults[item.id].riskLevel === "medium" ? "border-[color-mix(in_srgb,var(--warn)_30%,transparent)] bg-[color-mix(in_srgb,var(--warn)_7%,transparent)]" :
+                        "border-[color-mix(in_srgb,var(--ok)_30%,transparent)] bg-[color-mix(in_srgb,var(--ok)_7%,transparent)]"
                       }`}>
                         <div className="flex items-center gap-2 mb-2">
                           <ShieldAlert size={14} className={
-                            riskResults[item.id].riskLevel === "critical" ? "text-red-400" :
-                            riskResults[item.id].riskLevel === "high" ? "text-orange-400" :
-                            riskResults[item.id].riskLevel === "medium" ? "text-yellow-400" : "text-green-400"
+                            riskResults[item.id].riskLevel === "critical" ? "text-[var(--error)]" :
+                            riskResults[item.id].riskLevel === "high" ? "text-[var(--accent)]" :
+                            riskResults[item.id].riskLevel === "medium" ? "text-[var(--warn)]" : "text-[var(--ok)]"
                           } />
                           <span className="text-xs font-bold uppercase tracking-wide text-muted">
                             Análisis de Riesgo — {riskResults[item.id].riskLevel.toUpperCase()}
@@ -252,7 +252,7 @@ export default function ClientChangeOrdersPage() {
                           <ul className="grid gap-1 mb-2">
                             {riskResults[item.id].flags.map((flag, i) => (
                               <li key={i} className="text-xs text-muted flex items-center gap-1.5">
-                                <AlertTriangle size={10} className="shrink-0 text-yellow-400" />
+                                <AlertTriangle size={10} className="shrink-0 text-[var(--warn)]" />
                                 {flag}
                               </li>
                             ))}
@@ -264,7 +264,7 @@ export default function ClientChangeOrdersPage() {
                       <button
                         onClick={() => void runRiskAgent(item.id)}
                         disabled={busyId === `risk:${item.id}`}
-                        className="inline-flex items-center gap-2 rounded-xl border border-white/[0.08] px-3 py-2 text-sm text-muted hover:text-ink disabled:opacity-60 w-fit"
+                        className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] px-3 py-2 text-sm text-muted hover:text-ink disabled:opacity-60 w-fit"
                       >
                         <Sparkles size={13} />
                         {busyId === `risk:${item.id}` ? "Analizando..." : "Analizar riesgo con IA"}
@@ -275,13 +275,13 @@ export default function ClientChangeOrdersPage() {
                       value={noteById[item.id] ?? ""}
                       onChange={(event) => setNoteById(current => ({ ...current, [item.id]: event.target.value }))}
                       placeholder="Comentario opcional para aprobar, obligatorio para rechazar"
-                      className="w-full resize-none rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-sm text-ink outline-none focus:border-white/[0.18]"
+                      className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--raised)] px-3 py-2 text-sm text-ink outline-none focus:border-[var(--border-2)]"
                     />
                     <div className="flex flex-wrap gap-2">
                       <button
                         onClick={() => void act(item.id, "approve")}
                         disabled={busyId === `approve:${item.id}`}
-                        className="inline-flex items-center gap-2 rounded-xl bg-green-600 px-4 py-2 text-sm font-bold text-white hover:bg-green-500 disabled:opacity-60"
+                        className="inline-flex items-center gap-2 rounded-xl bg-[var(--ok)] px-4 py-2 text-sm font-bold text-white hover:brightness-110 disabled:opacity-60"
                       >
                         <CheckCircle size={14} />
                         Approve change order
@@ -289,7 +289,7 @@ export default function ClientChangeOrdersPage() {
                       <button
                         onClick={() => void act(item.id, "reject")}
                         disabled={busyId === `reject:${item.id}`}
-                        className="inline-flex items-center gap-2 rounded-xl border border-red-700/50 bg-red-950/30 px-4 py-2 text-sm font-semibold text-red-300 hover:border-red-600 disabled:opacity-60"
+                        className="inline-flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--error)_35%,transparent)] bg-[color-mix(in_srgb,var(--error)_10%,transparent)] px-4 py-2 text-sm font-semibold text-[var(--error)] hover:border-[var(--error)] disabled:opacity-60"
                       >
                         <XCircle size={14} />
                         Reject

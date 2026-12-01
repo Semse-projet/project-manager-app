@@ -312,7 +312,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
       {/* Breadcrumb */}
       <nav aria-label="Breadcrumb" className="mb-6 flex items-center gap-2 text-xs text-muted">
         <Link href="/" className="hover:text-brand transition-colors">Jobs</Link>
-        <span aria-hidden className="text-white/20">/</span>
+        <span aria-hidden className="text-faint">/</span>
         <span className="text-ink font-medium truncate max-w-[200px]">
           {job ? job.title : "Detalle"}
         </span>
@@ -358,8 +358,8 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
       {/* Runtime banner */}
       {!runtimeEnabled ? (
         <div className="mb-6 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-4 py-3">
-          <p className="text-xs font-semibold text-amber-300">Modo simulación</p>
-          <p className="mt-0.5 text-xs text-amber-300/70">
+          <p className="text-xs font-semibold text-[var(--warn)]">Modo simulación</p>
+          <p className="mt-0.5 text-xs text-[var(--warn)] opacity-80">
             Configura las variables de entorno del servidor para usar esta vista.
           </p>
         </div>
@@ -385,7 +385,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
           </div>
 
           {/* Scope + quick links */}
-          <HtmlInCanvasPanel as="section" className="rounded-2xl border border-white/[0.08] bg-[#0d0d20] p-5" canvasClassName="rounded-2xl" minHeight={170}>
+          <HtmlInCanvasPanel as="section" className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" canvasClassName="rounded-2xl" minHeight={170}>
             <p className="text-[0.68rem] font-semibold tracking-widest uppercase text-muted mb-2">
               Alcance
             </p>
@@ -401,18 +401,18 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
           </HtmlInCanvasPanel>
 
           {/* Progress checklist */}
-          <HtmlInCanvasPanel as="section" aria-labelledby="progress-heading" className="rounded-2xl border border-white/[0.08] bg-[#0d0d20] p-5" canvasClassName="rounded-2xl" minHeight={280}>
+          <HtmlInCanvasPanel as="section" aria-labelledby="progress-heading" className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" canvasClassName="rounded-2xl" minHeight={280}>
             <div className="mb-4 flex items-center justify-between gap-4">
               <h2 id="progress-heading" className="text-sm font-semibold text-ink">
                 Progreso
               </h2>
-              <span className="text-xs text-muted bg-white/[0.04] border border-white/[0.06] rounded px-2 py-0.5">
+              <span className="text-xs text-muted bg-[var(--raised)] border border-[var(--border)] rounded px-2 py-0.5">
                 {journey.completed}/{journey.total} pasos
               </span>
             </div>
 
             {/* Progress bar */}
-            <div className="mb-4 h-1.5 w-full rounded-full bg-white/[0.06]" role="progressbar"
+            <div className="mb-4 h-1.5 w-full rounded-full bg-[var(--overlay)]" role="progressbar"
               aria-valuenow={journey.completed} aria-valuemin={0} aria-valuemax={journey.total}>
               <div
                 className="h-full rounded-full bg-brand transition-all"
@@ -425,7 +425,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
                 <li key={item.key}>
                   <Link
                     href={item.href}
-                    className="group flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#131328] px-4 py-3 hover:border-white/[0.12] transition-colors"
+                    className="group flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--raised)] px-4 py-3 hover:border-[var(--border-2)] transition-colors"
                   >
                     <div className="flex items-center gap-3">
                       <span
@@ -433,7 +433,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
                         className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs ${
                           item.done
                             ? "bg-brand/20 text-brand"
-                            : "border border-white/[0.1] text-faint"
+                            : "border border-[var(--border)] text-faint"
                         }`}
                       >
                         {item.done ? "✓" : "○"}
@@ -454,7 +454,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
 
           {/* Create milestone */}
           <HtmlInCanvasPanel id="create-milestone" as="section" aria-labelledby="ms-create-heading"
-            className="rounded-2xl border border-white/[0.08] bg-[#0d0d20] p-5" canvasClassName="rounded-2xl" minHeight={220}>
+            className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" canvasClassName="rounded-2xl" minHeight={220}>
             <h2 id="ms-create-heading" className="mb-4 text-sm font-semibold text-ink">
               Nuevo milestone
             </h2>
@@ -497,7 +497,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
 
           {/* Milestones list */}
           <HtmlInCanvasPanel id="milestones-list" as="section" aria-labelledby="ms-list-heading"
-            className="rounded-2xl border border-white/[0.08] bg-[#0d0d20] p-5" canvasClassName="rounded-2xl" minHeight={320}>
+            className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" canvasClassName="rounded-2xl" minHeight={320}>
             <div className="mb-4 flex items-center justify-between gap-4">
               <h2 id="ms-list-heading" className="text-sm font-semibold text-ink">
                 Milestones
@@ -523,7 +523,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
 
                   return (
                     <li key={id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#131328] px-4 py-3">
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--raised)] px-4 py-3">
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-ink">
                           {String(ms.title ?? "Untitled")}
@@ -594,7 +594,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
 
           {/* Disputes */}
           <HtmlInCanvasPanel as="section" aria-labelledby="disputes-heading"
-            className="rounded-2xl border border-white/[0.08] bg-[#0d0d20] p-5" canvasClassName="rounded-2xl" minHeight={260}>
+            className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5" canvasClassName="rounded-2xl" minHeight={260}>
             <h2 id="disputes-heading" className="mb-4 text-sm font-semibold text-ink">
               Disputes
             </h2>
@@ -634,7 +634,7 @@ export default function JobDetailPage({ params }: JobDetailPageProps) {
                       const status = String(d.status ?? "unknown");
                       return (
                         <li key={dId}
-                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#131328] px-4 py-3">
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--raised)] px-4 py-3">
                           <div className="min-w-0">
                             <p className="text-sm font-semibold text-ink">Dispute {dId}</p>
                             <p className="text-xs text-muted">{String(d.reason ?? "")}</p>

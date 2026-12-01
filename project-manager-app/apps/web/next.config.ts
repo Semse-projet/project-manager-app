@@ -1,30 +1,73 @@
 import type { NextConfig } from "next";
 import path from "node:path";
 
+// Only the public, read-only map may be embedded in the hosted preview.
+// Authenticated and mutation-capable routes always keep anti-clickjacking headers.
+const isEmbeddedPreview = process.env.SEMSE_PREVIEW_EMBEDDED === "true";
+const PREVIEW_MAP_PATH = "/semse-consciousness-map";
+
+// Audit M4 (2026-11-25): the old policy allowed 'unsafe-eval' and let the
+// browser connect to any http/https/ws/wss host, so an injected script could
+// eval code and send data anywhere. Now:
+//  - 'unsafe-eval' only in `next dev` (React Refresh needs it), never in builds;
+//  - connect-src is same-origin plus the few third parties the browser really
+//    calls (Stripe.js, the Agro weather widget), and ws: only in dev for HMR;
+//  - Stripe.js may load its script and frames (checkout elements).
+// 'unsafe-inline' stays in script-src for now: the App Router emits inline
+// bootstrap scripts, and removing it needs per-request nonces (middleware +
+// dynamic rendering). That is the next step, tracked in the PR.
+// Extra connect hosts can be added at build time with
+// SEMSE_CSP_CONNECT_SRC_EXTRA="https://a.example https://b.example".
+const isDevServer = process.env.NODE_ENV === "development";
+
+const STRIPE_SCRIPT_SRC = ["https://js.stripe.com"];
+const STRIPE_FRAME_SRC = ["https://js.stripe.com", "https://hooks.stripe.com"];
+const STRIPE_CONNECT_SRC = ["https://api.stripe.com", "https://m.stripe.network"];
+const AGRO_WEATHER_CONNECT_SRC = ["https://api.open-meteo.com"];
+
+function extraConnectSources(): string[] {
+  return (process.env.SEMSE_CSP_CONNECT_SRC_EXTRA ?? "")
+    .split(/[\s,]+/)
+    .map((value) => value.trim())
+    .filter((value) => /^(https|wss):\/\/[^\s;'"]+$/.test(value));
+}
+
+function contentSecurityPolicy(frameAncestors: string) {
+  const scriptSrc = ["'self'", "'unsafe-inline'", ...(isDevServer ? ["'unsafe-eval'"] : []), ...STRIPE_SCRIPT_SRC];
+  const connectSrc = [
+    "'self'",
+    ...STRIPE_CONNECT_SRC,
+    ...AGRO_WEATHER_CONNECT_SRC,
+    ...extraConnectSources(),
+    ...(isDevServer ? ["ws:", "wss:", "http://localhost:*", "http://127.0.0.1:*"] : []),
+  ];
+  return [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "object-src 'none'",
+    frameAncestors,
+    "form-action 'self'",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data:",
+    "style-src 'self' 'unsafe-inline'",
+    `script-src ${scriptSrc.join(" ")}`,
+    `connect-src ${connectSrc.join(" ")}`,
+    `frame-src 'self' ${STRIPE_FRAME_SRC.join(" ")}`,
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
+  ].join("; ");
+}
+
 const securityHeaders = [
   {
     key: "Content-Security-Policy",
-    value: [
-      "default-src 'self'",
-      "base-uri 'self'",
-      "object-src 'none'",
-      "frame-ancestors 'none'",
-      "form-action 'self'",
-      "img-src 'self' data: blob: https:",
-      "font-src 'self' data:",
-      "style-src 'self' 'unsafe-inline'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-      "connect-src 'self' http: https: ws: wss:",
-    ].join("; "),
+    value: contentSecurityPolicy("frame-ancestors 'none'"),
   },
   {
     key: "Strict-Transport-Security",
     value: "max-age=31536000; includeSubDomains; preload",
   },
-  {
-    key: "X-Frame-Options",
-    value: "DENY",
-  },
+  { key: "X-Frame-Options", value: "DENY" },
   {
     key: "X-Content-Type-Options",
     value: "nosniff",
@@ -37,6 +80,17 @@ const securityHeaders = [
     key: "Permissions-Policy",
     value: "camera=(), microphone=(), geolocation=(self), payment=(), usb=(), serial=()",
   },
+];
+
+// Next.js applies the LAST matching value for a repeated header key. CSP
+// frame-ancestors supersedes X-Frame-Options in current browsers; SAMEORIGIN
+// remains as a restrictive fallback for older clients.
+const embeddedPreviewMapHeaders = [
+  {
+    key: "Content-Security-Policy",
+    value: contentSecurityPolicy("frame-ancestors 'self' https://kimi.com https://*.kimi.com"),
+  },
+  { key: "X-Frame-Options", value: "SAMEORIGIN" },
 ];
 
 // Sense Vision (spec: vision/sense-vision-field-library) is the one page that
@@ -71,6 +125,9 @@ const nextConfig: NextConfig = {
         source: "/worker/sense-vision",
         headers: [senseVisionPermissionsPolicy],
       },
+      ...(isEmbeddedPreview
+        ? [{ source: PREVIEW_MAP_PATH, headers: embeddedPreviewMapHeaders }]
+        : []),
     ];
   },
   async rewrites() {

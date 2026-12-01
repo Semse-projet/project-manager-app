@@ -209,9 +209,9 @@ export default function JobEvidencePage({ params }: EvidencePageProps) {
       {/* Breadcrumb */}
       <nav aria-label="Breadcrumb" className="mb-6 flex items-center gap-2 text-xs text-muted">
         <Link href="/" className="hover:text-brand transition-colors">Jobs</Link>
-        <span aria-hidden className="text-white/20">/</span>
+        <span aria-hidden className="text-faint">/</span>
         <Link href={`/jobs/${jobId}`} className="hover:text-brand transition-colors">Detalle</Link>
-        <span aria-hidden className="text-white/20">/</span>
+        <span aria-hidden className="text-faint">/</span>
         <span className="text-ink font-medium">Evidencia</span>
       </nav>
 
@@ -229,8 +229,8 @@ export default function JobEvidencePage({ params }: EvidencePageProps) {
       {/* Runtime banner */}
       {!runtimeEnabled ? (
         <div className="mb-6 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-4 py-3">
-          <p className="text-xs font-semibold text-amber-300">Modo simulación</p>
-          <p className="mt-0.5 text-xs text-amber-300/70">
+          <p className="text-xs font-semibold text-[var(--warn)]">Modo simulación</p>
+          <p className="mt-0.5 text-xs text-[var(--warn)] opacity-80">
             Configura las variables de entorno del servidor para registrar evidencia real.
           </p>
         </div>
@@ -250,7 +250,7 @@ export default function JobEvidencePage({ params }: EvidencePageProps) {
             </div>
 
             {/* Register form */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0d0d20] p-5">
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
               <h2 className="mb-4 text-sm font-semibold text-ink">Registrar evidencia</h2>
 
               {error    ? <div className="mb-4"><FeedbackBanner type="error"   message={error} /></div> : null}
@@ -324,7 +324,7 @@ export default function JobEvidencePage({ params }: EvidencePageProps) {
                   </Button>
                 </div>
 
-                <div className="rounded-xl border border-white/[0.08] bg-[#131328] px-4 py-3 text-xs text-muted">
+                <div className="rounded-xl border border-[var(--border)] bg-[var(--raised)] px-4 py-3 text-xs text-muted">
                   {Number(fileSizeMb || "0") > 25 ? (
                     <p>
                       Archivo grande detectado. Usa <strong className="text-ink">Transferencia externa</strong> para
@@ -339,7 +339,7 @@ export default function JobEvidencePage({ params }: EvidencePageProps) {
 
                 {uploadAdvice ? (
                   <div className="rounded-xl border border-sky-500/20 bg-sky-500/[0.08] px-4 py-3 text-xs text-sky-100">
-                    <p className="font-semibold text-white">Recomendación de carga</p>
+                    <p className="font-semibold text-ink">Recomendación de carga</p>
                     <p className="mt-1">{uploadAdvice.uploadGuidance ?? "Sin guía adicional."}</p>
                     <div className="mt-2 grid gap-1 text-sky-100/85">
                       <p>Estrategia: {uploadAdvice.recommendedStrategy ?? "single_put"}</p>
@@ -364,7 +364,7 @@ export default function JobEvidencePage({ params }: EvidencePageProps) {
 
                 {multipartSession?.sessionId ? (
                   <div className="rounded-xl border border-teal-500/20 bg-teal-500/[0.08] px-4 py-3 text-xs text-teal-100">
-                    <p className="font-semibold text-white">Sesión multipart creada</p>
+                    <p className="font-semibold text-ink">Sesión multipart creada</p>
                     <p className="mt-1">
                       ID: <span className="font-mono">{multipartSession.sessionId}</span> · proveedor: {multipartSession.provider ?? "—"}
                     </p>
@@ -400,7 +400,7 @@ export default function JobEvidencePage({ params }: EvidencePageProps) {
             </div>
 
             {/* Evidence list */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0d0d20] p-5">
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5">
               <h2 className="mb-4 text-sm font-semibold text-ink">Evidencia registrada</h2>
               {items.length === 0 ? (
                 <EmptyState
@@ -414,7 +414,7 @@ export default function JobEvidencePage({ params }: EvidencePageProps) {
                     const meta = kindMeta[k] ?? { label: k, emoji: "📎" };
                     return (
                       <li key={String(item.id ?? i)}
-                        className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.07] bg-[#131328] px-4 py-3">
+                        className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border)] bg-[var(--raised)] px-4 py-3">
                         <div className="flex items-center gap-3 min-w-0">
                           <span aria-hidden className="text-xl shrink-0">{meta.emoji}</span>
                           <div className="min-w-0">
@@ -438,7 +438,7 @@ export default function JobEvidencePage({ params }: EvidencePageProps) {
 
           {/* Sidebar */}
           <aside className="grid gap-4 content-start">
-            <div className="rounded-2xl border border-white/[0.08] bg-[#131328] p-5">
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--raised)] p-5">
               <p className="text-[0.68rem] font-semibold tracking-widest uppercase text-muted mb-3">
                 Total registrado
               </p>
@@ -446,7 +446,7 @@ export default function JobEvidencePage({ params }: EvidencePageProps) {
               <p className="mt-1 text-xs text-muted">archivos de evidencia</p>
             </div>
 
-            <div className="rounded-2xl border border-white/[0.08] bg-[#131328] p-4">
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--raised)] p-4">
               <p className="text-[0.68rem] font-semibold tracking-widest uppercase text-muted mb-2">
                 Tipos soportados
               </p>
@@ -459,7 +459,7 @@ export default function JobEvidencePage({ params }: EvidencePageProps) {
               </ul>
             </div>
 
-            <div className="rounded-2xl border border-white/[0.08] bg-[#131328] p-4">
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--raised)] p-4">
               <p className="text-[0.68rem] font-semibold tracking-widest uppercase text-muted mb-2">
                 Canales de carga
               </p>
