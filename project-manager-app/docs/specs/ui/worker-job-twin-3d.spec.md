@@ -7,7 +7,7 @@ version: "0.1"
 status: "APPROVED"
 owner: "semse-core"
 risk: "medium"
-code_status: "NOT_STARTED"
+code_status: "COMPLETE"
 ci_status: "NOT_RUN"
 merge_status: "UNMERGED"
 deploy_status: "NOT_DEPLOYED"
@@ -21,7 +21,9 @@ related_files:
   - "apps/web/app/api/semse/jobs/[jobId]/milestones/route.ts"
   - "apps/web/app/semse-api.ts"
   - "packages/auth/src/rbac.ts"
-related_tests: []
+related_tests:
+  - "tests/unit/worker-job-twin.test.ts"
+  - "tests/unit/project-twin-model.test.ts"
 related_endpoints:
   - "GET /v1/jobs/:jobId/milestones"
   - "GET /v1/projects/:projectId/weather/alerts"
@@ -159,6 +161,7 @@ obra con guantes y una mano.
 ## 12. Gates de cierre
 
 - [x] Spec `APPROVED` por el owner (2026-12-02).
-- [ ] #1221 fusionado.
-- [ ] Tests de §9 en rojo y luego en verde; tsc y ESLint de la web.
+- [x] #1221 fusionado (`0daf09cc`).
+- [x] Tests de §9 en rojo y luego en verde (7 nuevos; 45/45 con los gemelos); `tsc` sin errores en código; ESLint limpio.
+- [x] Visual local a 390 px (sesión PRO de prueba, API simulada): "Siguiente" = hito con cambios y seleccionado al abrir; nivel 2D de 46 px; "Ir a este hito" lleva a `#milestone-<id>`; clima desde el `projectId` de los hitos; sin errores de página.
 - [ ] CI verde; merge y activación con autorización del owner.

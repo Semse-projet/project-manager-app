@@ -308,7 +308,7 @@ retroactiva.
 | [ui-public-landing-operational-entry](specs/ui/public-landing-operational-entry.spec.md) | ui | VERIFIED | legacy | legacy | legacy | legacy | legacy | low | yes | 2026-06-10 |
 | [ui.semse-hub](specs/ui/semse-hub.spec.md) | ui | IMPLEMENTED | legacy | legacy | legacy | legacy | legacy | low | yes | 2026-07-12 |
 | [ui-work-os-navigation-decision-intelligence](specs/ui/work-os-navigation-decision-intelligence.spec.md) | ui | VERIFIED | legacy | legacy | legacy | legacy | legacy | high | yes | 2026-06-09 |
-| [ui.worker-job-twin-3d](specs/ui/worker-job-twin-3d.spec.md) | ui | APPROVED | NOT_STARTED | NOT_RUN | UNMERGED | NOT_DEPLOYED | INACTIVE | medium | no | 2026-12-02 |
+| [ui.worker-job-twin-3d](specs/ui/worker-job-twin-3d.spec.md) | ui | APPROVED | COMPLETE | NOT_RUN | UNMERGED | NOT_DEPLOYED | INACTIVE | medium | yes | 2026-12-02 |
 | [vision.sense-vision-field-library](specs/vision/sense-vision-field-library.spec.md) | vision | APPROVED | IN_PROGRESS | NOT_RUN | UNMERGED | NOT_DEPLOYED | INACTIVE | medium | yes | 2026-09-24 |
 
 <!-- SPEC_INDEX:END -->

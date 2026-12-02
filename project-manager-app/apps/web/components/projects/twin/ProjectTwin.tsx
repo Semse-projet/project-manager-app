@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Box, LayoutList, Layers, RefreshCw } from "lucide-react";
-import { buildProjectTwinModel, describeProjectTwin, type ProjectTwinModel } from "@/lib/project-twin/model";
+import { buildProjectTwinModel, describeProjectTwin, projectIdFromMilestones, type ProjectTwinModel } from "@/lib/project-twin/model";
 import { trackProductEvent } from "@/lib/product-intelligence";
 import ProjectTwin2D from "./ProjectTwin2D";
 import ProjectTwinList from "./ProjectTwinList";
@@ -17,7 +17,19 @@ const ProjectTwin3D = dynamic(() => import("./ProjectTwin3D"), {
 });
 
 type View = "3d" | "2d" | "list";
-type LoadState = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; model: ProjectTwinModel };
+type LoadState = { kind: "loading" } | { kind: "hidden" } | { kind: "error"; message: string } | { kind: "ready"; model: ProjectTwinModel };
+
+type Props = {
+  projectStatus: string;
+  /** Cliente: proyecto canónico (hitos y clima del mismo proyecto). */
+  projectId?: string;
+  /** Trabajador (ui.worker-job-twin-3d): hitos de un trabajo; el clima sale del projectId de los hitos. */
+  milestonesUrl?: string;
+  highlightNext?: boolean;
+  milestoneAnchorPrefix?: string;
+  hideOnForbidden?: boolean;
+  levelHeight?: number;
+};
 
 const VIEW_PREF_KEY = "semse.projectTwin.view";
 
@@ -32,7 +44,7 @@ function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 }
 
-export function ProjectTwin({ projectId, projectStatus }: { projectId: string; projectStatus: string }) {
+export function ProjectTwin({ projectId, projectStatus, milestonesUrl, highlightNext = false, milestoneAnchorPrefix, hideOnForbidden = false, levelHeight }: Props) {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [view, setView] = useState<View>("2d");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -42,16 +54,28 @@ export function ProjectTwin({ projectId, projectStatus }: { projectId: string; p
 
   const load = useCallback(async () => {
     setState({ kind: "loading" });
-    const base = `/api/semse/projects/${encodeURIComponent(projectId)}`;
+    const weatherFor = (id: string | null): Promise<unknown[] | "unavailable"> =>
+      id
+        ? fetch(`/api/semse/projects/${encodeURIComponent(id)}/weather-alerts`, { cache: "no-store" })
+            .then((r): Promise<unknown[] | "unavailable"> => (r.ok ? readData(r) : Promise.resolve("unavailable")))
+            .catch((): "unavailable" => "unavailable")
+        : Promise.resolve("unavailable");
+    const url = milestonesUrl ?? (projectId ? `/api/semse/projects/${encodeURIComponent(projectId)}/milestones` : null);
+    if (!url) {
+      setState({ kind: "error", message: "No se pudieron cargar los hitos." });
+      return;
+    }
     try {
-      const weatherRequest: Promise<unknown[] | "unavailable"> = fetch(`${base}/weather-alerts`, { cache: "no-store" })
-        .then((r): Promise<unknown[] | "unavailable"> => (r.ok ? readData(r) : Promise.resolve("unavailable")))
-        .catch((): "unavailable" => "unavailable");
-      const [milestonesRes, weather] = await Promise.all([
-        fetch(`${base}/milestones`, { cache: "no-store" }),
-        weatherRequest,
+      // Cliente: hitos y clima en paralelo. Trabajador: el clima necesita el projectId de los hitos.
+      const [milestonesRes, directWeather] = await Promise.all([
+        fetch(url, { cache: "no-store" }),
+        projectId ? weatherFor(projectId) : Promise.resolve(null),
       ]);
       if (!milestonesRes.ok) {
+        if (milestonesRes.status === 403 && hideOnForbidden) {
+          setState({ kind: "hidden" });
+          return;
+        }
         setState({
           kind: "error",
           message: milestonesRes.status === 403 ? "No tienes acceso a los hitos de esta obra." : "No se pudieron cargar los hitos.",
@@ -59,11 +83,14 @@ export function ProjectTwin({ projectId, projectStatus }: { projectId: string; p
         return;
       }
       const milestones = await readData(milestonesRes);
-      setState({ kind: "ready", model: buildProjectTwinModel({ status: projectStatus }, milestones, weather) });
+      const weather = directWeather ?? (await weatherFor(projectIdFromMilestones(milestones)));
+      const model = buildProjectTwinModel({ status: projectStatus }, milestones, weather);
+      setState({ kind: "ready", model });
+      if (highlightNext && model.nextLevelId) setSelectedId(model.nextLevelId);
     } catch {
       setState({ kind: "error", message: "No se pudieron cargar los hitos." });
     }
-  }, [projectId, projectStatus]);
+  }, [projectId, projectStatus, milestonesUrl, hideOnForbidden, highlightNext]);
 
   useEffect(() => {
     void load();
@@ -90,7 +117,7 @@ export function ProjectTwin({ projectId, projectStatus }: { projectId: string; p
     } catch {
       /* sin almacenamiento: la elección no se recuerda */
     }
-    trackProductEvent("project_twin_opened", { view: next });
+    trackProductEvent("project_twin_opened", { view: next, surface: highlightNext ? "worker" : "client" });
   };
 
   const handleUnavailable = useCallback(() => {
@@ -100,8 +127,13 @@ export function ProjectTwin({ projectId, projectStatus }: { projectId: string; p
 
   const model = state.kind === "ready" ? state.model : null;
   const description = useMemo(() => (model ? describeProjectTwin(model) : ""), [model]);
+  // La marca "Siguiente" solo existe en el panel del trabajador (AC-WT-07).
+  const sceneModel = useMemo(() => (model && !highlightNext ? { ...model, nextLevelId: null } : model), [model, highlightNext]);
   const selected = model?.levels.find((l) => l.id === selectedId) ?? null;
   const effectiveView: View = view === "3d" && webglUnavailable ? "2d" : view;
+  const nextId = highlightNext ? model?.nextLevelId ?? null : null;
+
+  if (state.kind === "hidden") return null;
 
   return (
     <section aria-labelledby="project-twin-title" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -156,6 +188,13 @@ export function ProjectTwin({ projectId, projectStatus }: { projectId: string; p
             <strong style={{ fontSize: 22 }}>{model.completed}</strong>
             <span style={{ color: "var(--muted)" }}> de {model.total} hitos completados</span>
           </p>
+          {highlightNext && model.total > 0 && (
+            <p style={{ margin: 0, fontSize: 13, color: "var(--ink)" }}>
+              {nextId
+                ? <>→ <strong>Siguiente:</strong> {model.levels.find((l) => l.id === nextId)?.title}</>
+                : "Todos los hitos están entregados."}
+            </p>
+          )}
 
           {model.total === 0 ? (
             <p style={{ padding: 24, textAlign: "center", fontSize: 13, color: "var(--muted)", border: "1px dashed var(--border)", borderRadius: 12 }}>
@@ -173,7 +212,7 @@ export function ProjectTwin({ projectId, projectStatus }: { projectId: string; p
                 {effectiveView === "3d" && (
                   <>
                     <ProjectTwin3D
-                      model={model}
+                      model={sceneModel ?? model}
                       selectedId={selectedId}
                       reducedMotion={reducedMotion}
                       resetToken={resetToken}
@@ -189,10 +228,10 @@ export function ProjectTwin({ projectId, projectStatus }: { projectId: string; p
                     </button>
                   </>
                 )}
-                {effectiveView === "2d" && <ProjectTwin2D model={model} selectedId={selectedId} onSelect={setSelectedId} />}
-                {effectiveView === "list" && <ProjectTwinList model={model} selectedId={selectedId} onSelect={setSelectedId} />}
+                {effectiveView === "2d" && <ProjectTwin2D model={model} selectedId={selectedId} onSelect={setSelectedId} nextId={nextId} levelHeight={levelHeight} />}
+                {effectiveView === "list" && <ProjectTwinList model={model} selectedId={selectedId} onSelect={setSelectedId} nextId={nextId} />}
               </div>
-              <ProjectTwinDetail level={selected} />
+              <ProjectTwinDetail level={selected} isNext={selected?.id === nextId} anchorPrefix={milestoneAnchorPrefix} />
             </div>
           )}
 

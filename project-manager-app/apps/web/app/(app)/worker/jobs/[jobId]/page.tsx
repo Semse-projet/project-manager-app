@@ -27,6 +27,10 @@ import { JobDisputeHistory } from "../../../../components/disputes/JobDisputeHis
 import { NotificationBanner } from "../../../../components/notifications/NotificationBanner";
 import { EvidenceChecklistCard } from "@/components/semse/EvidenceChecklistCard";
 import { ActionErrorBanner, RetryButton } from "../../../../components/feedback/ActionErrorBanner";
+import { ProjectTwin } from "@/components/projects/twin/ProjectTwin";
+
+// ui.worker-job-twin-3d — AC-WT-07: sin el flag la página queda como antes.
+const WORKER_TWIN_ENABLED = process.env.NEXT_PUBLIC_SEMSE_WORKER_TWIN_ENABLED === "true";
 
 type JobDetail = Record<string, unknown>;
 type JobMilestone = Record<string, unknown>;
@@ -387,6 +391,19 @@ export default function WorkerJobDetailPage() {
             />
           )}
 
+          {WORKER_TWIN_ENABLED && milestones.length > 0 && (
+            <section aria-label="Tu obra" style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "16px", padding: "20px 22px" }}>
+              <ProjectTwin
+                projectStatus={normalizedStatus}
+                milestonesUrl={`/api/semse/jobs/${encodeURIComponent(jobId)}/milestones`}
+                highlightNext
+                milestoneAnchorPrefix="milestone-"
+                hideOnForbidden
+                levelHeight={50}
+              />
+            </section>
+          )}
+
           {/* Milestones */}
           <section id="milestones-section" style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "16px", padding: "20px 22px", scrollMarginTop: "80px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap", marginBottom: "16px" }}>
@@ -412,7 +429,7 @@ export default function WorkerJobDetailPage() {
                     const canSubmit = status === "DRAFT" || status === "REJECTED";
                     const isBusy = pendingAction === milestoneId;
                     return (
-                      <div key={milestoneId} style={{ padding: "14px 16px", borderRadius: "14px", background: "var(--bg)", border: "1px solid var(--border)" }}>
+                      <div key={milestoneId} id={`milestone-${milestoneId}`} style={{ padding: "14px 16px", borderRadius: "14px", background: "var(--bg)", border: "1px solid var(--border)", scrollMarginTop: "80px" }}>
                         <div style={{ display: "grid", gridTemplateColumns: "auto 1fr auto", gap: "12px", alignItems: "center" }}>
                           <div style={{ width: "30px", height: "30px", borderRadius: "999px", background: "var(--surface)", border: "1px solid var(--border)", display: "grid", placeItems: "center", fontSize: "12px", fontWeight: 800, color: "var(--muted)" }}>
                             {index + 1}
