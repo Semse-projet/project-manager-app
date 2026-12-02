@@ -4,10 +4,10 @@ title: "Gemelo de admin con observación real: alertas del observador sobre los 
 domain: "ui"
 sdd_version: "2.0"
 version: "0.1"
-status: "REVIEW"
+status: "APPROVED"
 owner: "semse-core"
 risk: "medium"
-code_status: "NOT_STARTED"
+code_status: "COMPLETE"
 ci_status: "NOT_RUN"
 merge_status: "UNMERGED"
 deploy_status: "NOT_DEPLOYED"
@@ -25,6 +25,7 @@ related_files:
   - "apps/api/src/modules/ops/observer.service.ts"
   - "docs/specs/ui/ecosystem-digital-twin-3d.spec.md"
 related_tests:
+  - "tests/unit/semse-digital-twin-runtime-overlay.test.ts"
   - "tests/unit/semse-digital-twin-view-model.test.ts"
   - "tests/unit/semse-digital-twin-security.test.ts"
 related_endpoints:
@@ -41,8 +42,8 @@ last_verified: "2026-12-02"
 > sin cambiar su topología, vistas ni permisos. Código, CI, merge, deploy y
 > activación se registran por separado.
 
-**Decisión del owner (2026-12-02):** ampliar el gemelo de admin. Pendiente:
-aprobar este texto antes de implementar.
+**Decisión del owner (2026-12-02):** ampliar el gemelo de admin. El owner aprobó este spec el 2026-12-02
+(«Sí, apruebo los specs»).
 
 ## 1. Problema y resultado
 
@@ -73,7 +74,7 @@ minutos.
 
   | Área del observador | Módulos del gemelo |
   |---|---|
-  | `Infrastructure` (por `infrastructure.items[].name`) | `postgresql`, `redis`, `api_gateway`, `railway` (solo el que coincide por nombre; sin coincidencia → aviso de área no mapeada) |
+  | `Infrastructure` (por prefijo de `infrastructure.items[].name`, verificado en `observer.service.ts`: `Postgres`, `Database`, `LLM Orchestrator`, `Ollama`) | `postgres`/`database` → `postgresql`; `redis` → `redis`; `llm orchestrator`/`ollama` → `llm_router`; sin coincidencia → "alertas sin módulo asignado" |
   | `Mission Control` | `mission_control` |
   | `Payment Governance` | `payment_governance` |
   | `Change Orders` | `milestones` |
@@ -138,8 +139,9 @@ Sin permisos nuevos. El snapshot es del tenant de la sesión (lo decide la API).
 - Tipo de entrada: el subconjunto de `ObservationSnapshot` que se usa
   (`observedAt`, `infrastructure.items`, `alerts[]` con `level`, `area`,
   `message`, `recommendation`), validado en el adaptador; lo demás se ignora.
-- `DigitalTwinNode` añade `runtimeAlerts: Array<{ level; message;
-  recommendation }>` y amplía `status` con los estados de §2. `runtimeHealth`
+- La observación va en una capa aparte (`buildObserverOverlay` →
+  `byNode[id] = { state, alerts }`) en lugar de ampliar `DigitalTwinNode.status`:
+  así el contrato y los tests del gemelo de #1157 no cambian. `runtimeHealth`
   sigue `null`: el observador no da salud numérica por módulo.
 
 ## 6. FSM, eventos y reconstrucción
@@ -176,6 +178,6 @@ No aplica (datos propios del observador). WCAG 2.2 1.4.1 para estados.
 
 ## 12. Gates de cierre
 
-- [ ] Spec `APPROVED` por el owner.
-- [ ] Tests de §9 en rojo y luego en verde; tsc y ESLint de la web.
+- [x] Spec `APPROVED` por el owner (2026-12-02).
+- [x] Tests de §9 en rojo y luego en verde (9/9; 26/26 con los del gemelo); ESLint limpio; `tsc` sin errores en código (solo tipos generados obsoletos de `.next` en local).
 - [ ] CI verde; merge y activación con autorización del owner.

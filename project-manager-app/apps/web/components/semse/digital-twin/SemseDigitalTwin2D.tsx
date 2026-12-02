@@ -8,6 +8,9 @@ import {
   type DigitalTwinPerspective,
   type DigitalTwinSnapshot,
 } from "@/lib/digital-twin/view-model";
+import type { NodeRuntime } from "@/lib/digital-twin/observer-adapter";
+
+const ALERT_STROKE = { "alert-critical": "#F87171", "alert-high": "#FBBF24", "alert-medium": "#60A5FA" } as const;
 
 interface Props {
   snapshot: DigitalTwinSnapshot;
@@ -18,12 +21,13 @@ interface Props {
   playback: DigitalTwinPlayback | null;
   reducedMotion: boolean;
   onSelect: (nodeId: string | null) => void;
+  runtime?: Record<string, NodeRuntime>;
 }
 
 const HEALTH_COLORS = { critical: "#F87171", high: "#FBBF24", medium: "#60A5FA", low: "#64748B" };
 
 export function SemseDigitalTwin2D({
-  snapshot, selectedId, perspective, activeFlowId, emphasisKey, playback, reducedMotion, onSelect,
+  snapshot, selectedId, perspective, activeFlowId, emphasisKey, playback, reducedMotion, onSelect, runtime,
 }: Props) {
   const positions = createDigitalTwinLayout(snapshot.nodes);
   const domains = createDomainLayout();
@@ -101,7 +105,7 @@ export function SemseDigitalTwin2D({
               key={node.id}
               transform={`translate(${position.x} ${position.z})`}
               role="button"
-              aria-label={`${node.label}, ${DOMAIN_BY_ID[node.canonicalDomain].label}`}
+              aria-label={`${node.label}, ${DOMAIN_BY_ID[node.canonicalDomain].label}${runtime?.[node.id]?.state.startsWith("alert") ? ", con alerta del observador" : ""}`}
               aria-pressed={isSelected}
               tabIndex={isEmphasized ? 0 : -1}
               data-testid={`digital-twin-2d-node-${node.id}`}
@@ -126,6 +130,12 @@ export function SemseDigitalTwin2D({
                 data-focus-ring={node.id}
               />
               {isSelected && <circle r="0.9" fill="none" stroke="#E8EDF3" strokeWidth="0.09" />}
+              {runtime?.[node.id] && runtime[node.id].state in ALERT_STROKE && (
+                <g pointerEvents="none">
+                  <circle r="1.05" fill="none" stroke={ALERT_STROKE[runtime[node.id].state as keyof typeof ALERT_STROKE]} strokeWidth="0.14" />
+                  <text x="0.75" y="-0.55" fontSize="0.75" fontWeight="800" fill={ALERT_STROKE[runtime[node.id].state as keyof typeof ALERT_STROKE]}>!</text>
+                </g>
+              )}
               <circle r={isSelected ? 0.62 : 0.46} fill={fill} stroke={isSelected ? "#FFFFFF" : "#060B14"} strokeWidth="0.08" />
               <circle r="0.14" fill="#E8EDF3" fillOpacity="0.75" pointerEvents="none" />
               {isSelected && (

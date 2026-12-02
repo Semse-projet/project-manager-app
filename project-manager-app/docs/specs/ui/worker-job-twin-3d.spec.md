@@ -4,7 +4,7 @@ title: "Gemelo 3D en el panel del trabajador: la obra del trabajo con el siguien
 domain: "ui"
 sdd_version: "2.0"
 version: "0.1"
-status: "REVIEW"
+status: "APPROVED"
 owner: "semse-core"
 risk: "medium"
 code_status: "NOT_STARTED"
@@ -38,7 +38,7 @@ last_verified: "2026-12-02"
 > activación se registran por separado.
 
 **Decisión del owner (2026-12-02):** usar three.js también en el panel del
-trabajador. Pendiente: aprobar este texto antes de implementar.
+trabajador. El owner aprobó este spec el 2026-12-02 («Sí, apruebo los specs»).
 
 ## 1. Problema y resultado
 
@@ -158,7 +158,7 @@ obra con guantes y una mano.
 
 ## 12. Gates de cierre
 
-- [ ] Spec `APPROVED` por el owner.
+- [x] Spec `APPROVED` por el owner (2026-12-02).
 - [ ] #1221 fusionado.
 - [ ] Tests de §9 en rojo y luego en verde; tsc y ESLint de la web.
 - [ ] CI verde; merge y activación con autorización del owner.
