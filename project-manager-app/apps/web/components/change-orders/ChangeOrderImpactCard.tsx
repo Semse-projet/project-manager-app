@@ -65,15 +65,23 @@ export function ChangeOrderImpactCard({ changeOrderId, canApply, onApplied }: Pr
       if (!res.ok) throw new Error("apply_failed");
       setApplyResult(json.data ?? null);
       onApplied?.();
-      // Refresh impact
-      const r2 = await fetch(`/api/semse/change-orders/${changeOrderId}/impact`);
-      const j2 = await r2.json() as { data?: ImpactResult };
-      if (j2.data) setImpact(j2.data);
     } catch {
       // Se informa en la tarjeta; el botón queda disponible para reintentar.
       setApplyError(true);
+      setApplying(false);
+      return;
     }
-    finally { setApplying(false); }
+    // La aplicación ya se hizo: si falla solo el refresco del impacto, no se informa
+    // como fallo de "Aplicar" (el aviso pediría repetir algo ya completado).
+    try {
+      const r2 = await fetch(`/api/semse/change-orders/${changeOrderId}/impact`);
+      const j2 = await r2.json() as { data?: ImpactResult };
+      if (r2.ok && j2.data) setImpact(j2.data);
+    } catch {
+      // Se mantiene el impacto anterior; el próximo evento o "Actualizar" lo refresca.
+    } finally {
+      setApplying(false);
+    }
   }
 
   if (loading) {

@@ -63,6 +63,9 @@ export default function ClientChangeOrdersPage() {
   const [noteById, setNoteById] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [impactRefreshKeys, setImpactRefreshKeys] = useState<Record<string, number>>({});
+  // "Actualizar" conserva la lista montada, así que también re-monta las tarjetas de impacto
+  // para reintentar las que fallaron.
+  const [impactNonce, setImpactNonce] = useState(0);
   const [riskResults, setRiskResults] = useState<Record<string, {
     riskLevel: "low" | "medium" | "high" | "critical";
     summary: string;
@@ -189,7 +192,7 @@ export default function ClientChangeOrdersPage() {
         <p className="min-w-0 flex-1 text-sm text-muted">Daños ocultos, cambios de alcance y trabajo adicional que necesitan tu aprobación.</p>
         <button
           type="button"
-          onClick={() => void load()}
+          onClick={() => { setImpactNonce(n => n + 1); void load(); }}
           disabled={loading}
           aria-busy={loading}
           className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm text-muted hover:text-ink disabled:opacity-60"
@@ -271,7 +274,7 @@ export default function ClientChangeOrdersPage() {
                 {showImpact && (
                   <div className="mt-3">
                     <ChangeOrderImpactCard
-                      key={`impact-${item.id}-${impactRefreshKeys[item.id] ?? 0}`}
+                      key={`impact-${item.id}-${impactRefreshKeys[item.id] ?? 0}-${impactNonce}`}
                       changeOrderId={item.id}
                       canApply={canApply}
                       onApplied={() => { void load(); refreshImpact(item.id); }}

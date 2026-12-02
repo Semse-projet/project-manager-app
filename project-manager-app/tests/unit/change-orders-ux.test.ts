@@ -67,3 +67,16 @@ test("network failures are shown in Spanish, not as the browser's 'Failed to fet
   assert.match(page, /setActionError\(friendlyError\(/);
   assert.match(page, /\{!loadError && <div/);
 });
+
+test("manual refresh remounts impact cards so failed ones retry", () => {
+  assert.match(page, /onClick=\{\(\) => \{ setImpactNonce\(n => n \+ 1\); void load\(\); \}\}/);
+  assert.match(page, /key=\{`impact-\$\{item\.id\}-\$\{impactRefreshKeys\[item\.id\] \?\? 0\}-\$\{impactNonce\}`\}/);
+});
+
+test("a failed impact refresh after a successful apply is not reported as an apply failure", () => {
+  const apply = card.slice(card.indexOf("async function handleApply"), card.indexOf("if (loading)"));
+  const firstCatch = apply.indexOf("setApplyError(true)");
+  const refresh = apply.indexOf("/impact`");
+  assert.ok(firstCatch > 0 && refresh > firstCatch, "impact refresh must run outside the apply try/catch");
+  assert.equal(apply.split("setApplyError(true)").length - 1, 1);
+});
