@@ -30,6 +30,8 @@ export function ActionErrorBanner({
         display: "flex",
         alignItems: "flex-start",
         gap: 10,
+        // Deja espacio para la barra superior fija al desplazarse hasta el aviso.
+        scrollMarginTop: 104,
         padding: "12px 14px",
         borderRadius: 12,
         border: "1px solid color-mix(in srgb, var(--error) 30%, transparent)",

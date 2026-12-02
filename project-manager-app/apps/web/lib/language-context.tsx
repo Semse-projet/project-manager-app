@@ -723,6 +723,7 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "impact.applying": "Aplicando...",
     "impact.applyToBuildOps": "Aplicar a BuildOps",
     "impact.alreadyApplied": "Ya aplicado — sin cambios adicionales",
+    "impact.applyError": "No se pudo aplicar a BuildOps. Revisa tu conexión e inténtalo de nuevo.",
 
     // ── Client dashboard ES/EN ─────────────────────────────────────────────
     "clientDash.title": "Panel del cliente",
@@ -2136,6 +2137,7 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "impact.applying": "Applying...",
     "impact.applyToBuildOps": "Apply to BuildOps",
     "impact.alreadyApplied": "Already applied — no additional changes",
+    "impact.applyError": "Could not apply to BuildOps. Check your connection and try again.",
 
     // ── Client dashboard ES/EN ─────────────────────────────────────────────
     "clientDash.title": "Client dashboard",
