@@ -27,6 +27,7 @@ import { JobDisputeHistory } from "../../../../components/disputes/JobDisputeHis
 import { NotificationBanner } from "../../../../components/notifications/NotificationBanner";
 import { EvidenceChecklistCard } from "@/components/semse/EvidenceChecklistCard";
 import { ActionErrorBanner, RetryButton } from "../../../../components/feedback/ActionErrorBanner";
+import { normalizeMilestoneStatus } from "@/lib/milestone-status";
 
 type JobDetail = Record<string, unknown>;
 type JobMilestone = Record<string, unknown>;
@@ -210,7 +211,7 @@ export default function WorkerJobDetailPage() {
   };
 
   const milestoneSummary = {
-    approved: milestones.filter(m => ["APPROVED", "PAID"].includes(String(m.status))).length,
+    approved: milestones.filter(m => ["APPROVED", "PAID"].includes(normalizeMilestoneStatus(m.status))).length,
     total: milestones.length,
   };
 
@@ -293,7 +294,7 @@ export default function WorkerJobDetailPage() {
                     ) : (
                       <div role="group" aria-label="Confirmar envío para revisión" style={{ display: "grid", gap: 8, padding: "10px 12px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--surface)" }}>
                         <span style={{ fontSize: 12, color: "var(--ink)" }}>
-                          {milestoneSummary.total > 0 && milestones.some(m => ["DRAFT", "REJECTED"].includes(String(m.status)))
+                          {milestoneSummary.total > 0 && milestones.some(m => ["DRAFT", "REJECTED"].includes(normalizeMilestoneStatus(m.status)))
                             ? "Aún tienes hitos sin marcar como completados. ¿Enviar el trabajo al cliente de todas formas?"
                             : "El cliente revisará tu entrega. ¿Confirmas que el trabajo está terminado?"}
                         </span>
@@ -406,7 +407,7 @@ export default function WorkerJobDetailPage() {
                   .slice()
                   .sort((a, b) => (asNumber(a.sequence) ?? 0) - (asNumber(b.sequence) ?? 0))
                   .map((milestone, index) => {
-                    const status = asString(milestone.status) ?? "DRAFT";
+                    const status = normalizeMilestoneStatus(milestone.status);
                     const meta = MILESTONE_META[status] ?? MILESTONE_META.DRAFT;
                     const milestoneId = asString(milestone.id) ?? `m-${index}`;
                     const canSubmit = status === "DRAFT" || status === "REJECTED";
