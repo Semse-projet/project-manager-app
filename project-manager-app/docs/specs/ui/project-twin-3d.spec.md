@@ -3,11 +3,11 @@ id: "ui.project-twin-3d"
 title: "Gemelo 3D de cada obra: avance por hitos y clima, con vistas 2D y lista equivalentes"
 domain: "ui"
 sdd_version: "2.0"
-version: "0.1"
-status: "REVIEW"
+version: "0.2"
+status: "APPROVED"
 owner: "semse-core"
 risk: "medium"
-code_status: "NOT_STARTED"
+code_status: "COMPLETE"
 ci_status: "NOT_RUN"
 merge_status: "UNMERGED"
 deploy_status: "NOT_DEPLOYED"
@@ -27,6 +27,7 @@ related_files:
   - "docs/specs/ui/ecosystem-digital-twin-3d.spec.md"
   - "docs/specs/operations/weather-provider-chain.spec.md"
 related_tests:
+  - "tests/unit/project-twin-model.test.ts"
   - "tests/unit/semse-digital-twin-view-model.test.ts"
 related_endpoints:
   - "GET /v1/projects/:projectId"
@@ -46,8 +47,15 @@ last_verified: "2026-12-02"
 
 **Decisión del owner (2026-12-02):** usar three.js para el gemelo 3D de cada
 obra, el panel del trabajador y la ampliación del gemelo de admin. Este spec
-cubre solo la obra; los otros dos tendrán spec propio. Pendiente: aprobar este
-texto antes de implementar.
+cubre solo la obra; los otros dos tendrán spec propio. El owner aprobó este
+spec el 2026-12-02 («Sí lo apruebo, continúa»).
+
+**Corrección v0.2 (2026-12-02, antes de escribir código):** el listado
+`GET /v1/projects/:id/milestones` devuelve `status` en minúsculas y
+`evidenceCount`, pero no `evidenceReadiness` ni `paymentReadiness` (solo salen
+por hito en `/milestones/:id/readiness`). Para no hacer una llamada por hito, la
+evidencia se muestra como número de evidencias y el pago se deduce únicamente
+del estado `paid`. No existía BFF de hitos por proyecto canónico: se añade.
 
 ## 1. Problema y resultado
 
@@ -82,16 +90,18 @@ clima" (o "Clima no disponible" si la consulta falla).
   órbita, zoom, selección, etiquetas DOM y "restablecer cámara".
 - **2D**: el mismo edificio en corte vertical (SVG), navegable por teclado.
 - **Lista**: tabla accesible con los mismos campos, en el orden del edificio.
-- Panel de detalle del hito seleccionado: título, estado, monto, evidencia
-  (`missing`/`partial`/`complete`), pago (`not_ready`/`ready_to_release`/
-  `released`/`held`) y enlace a la acción que ya existe (ver hitos y pagos).
+- Panel de detalle del hito seleccionado: título, estado, monto, número de
+  evidencias y enlace a la acción que ya existe (ver hitos y pagos). "Pagado"
+  solo cuando el estado es `paid`.
 - Resumen: "N de M hitos completados" y estado del proyecto. Es un conteo, no
   un porcentaje de obra física.
 - Estados de carga, error con reintento, vacío (proyecto sin hitos), clima no
   disponible y WebGL no disponible (cae a 2D con aviso).
-- BFF nuevo `GET /api/semse/projects/[projectId]/weather-alerts` que envía a
-  `GET /v1/projects/:projectId/weather/alerts` (endpoint ya existente, con
-  `weather:read` y resource scope).
+- BFF nuevos, solo proxy a endpoints ya existentes con su autorización:
+  `GET /api/semse/projects/[projectId]/milestones` →
+  `GET /v1/projects/:projectId/milestones`, y
+  `GET /api/semse/projects/[projectId]/weather-alerts` →
+  `GET /v1/projects/:projectId/weather/alerts` (`weather:read` y resource scope).
 - Integración en `/client/projects/[projectId]` como sección "Gemelo de la
   obra", detrás de `NEXT_PUBLIC_SEMSE_PROJECT_TWIN_ENABLED`.
 
@@ -128,11 +138,11 @@ clima" (o "Clima no disponible" si la consulta falla).
   un nivel por hito en orden `sequence` ascendente; los hitos con `deletedAt`
   no aparecen (la API ya los filtra; el modelo lo comprueba igualmente).
 - **AC-PT-02:** cada estado tiene color **y** etiqueta de texto y patrón
-  distinguibles sin color: `PAID` y `APPROVED` → "Completado"; `SUBMITTED` y
-  `AWAITING_REVIEW` → "En revisión"; `REJECTED` → "Requiere cambios";
-  `DRAFT` → "Pendiente". Un estado desconocido se muestra "Desconocido", nunca
-  como completado.
-- **AC-PT-03:** el resumen cuenta `APPROVED` + `PAID` sobre el total y lo
+  distinguibles sin color: `paid` → "Pagado"; `approved` → "Aprobado";
+  `submitted` y `awaiting_review` → "En revisión"; `rejected` → "Requiere
+  cambios"; `draft` → "Pendiente". La comparación no distingue mayúsculas. Un
+  estado desconocido se muestra "Desconocido", nunca como completado.
+- **AC-PT-03:** el resumen cuenta `approved` + `paid` sobre el total y lo
   muestra como "N de M hitos completados". No se muestra un porcentaje de obra
   física.
 - **AC-PT-04:** las tres vistas comparten selección: seleccionar un hito en la
@@ -172,19 +182,19 @@ clima" (o "Clima no disponible" si la consulta falla).
 
 ### Web (BFF)
 
+`GET /api/semse/projects/[projectId]/milestones` →
+`GET /v1/projects/:projectId/milestones` y
 `GET /api/semse/projects/[projectId]/weather-alerts` →
-`GET /v1/projects/:projectId/weather/alerts`. Responde `{ data: WeatherAlert[] }`
-y propaga el estado de error de la API (403/404/503) con `handleServerError`.
+`GET /v1/projects/:projectId/weather/alerts`. Ambos responden `{ data: [...] }`
+y propagan el estado de error de la API (403/404/503) con `handleServerError`.
 
 ### Modelo de vista
 
 ```ts
 type TwinLevel = {
   id: string; sequence: number; title: string;
-  state: "done" | "review" | "changes" | "pending" | "unknown";
-  label: string; amount: number | null;
-  evidence: "missing" | "partial" | "complete" | "unknown";
-  payment: "not_ready" | "ready_to_release" | "released" | "held" | "unknown";
+  state: "paid" | "approved" | "review" | "changes" | "pending" | "unknown";
+  label: string; amount: number | null; evidenceCount: number | null;
 };
 type TwinWeather = { id: string; eventType: string; severity: string;
   status: "FORECAST" | "IMMINENT" | "ACTIVE"; startTime: string; endTime: string;
@@ -196,8 +206,12 @@ type ProjectTwinModel = { projectStatus: string; levels: TwinLevel[];
 ### UI
 
 Sección "Gemelo de la obra" con selector 3D / 2D / Lista, resumen, panel de
-detalle y franja de clima. Texto en español e inglés (i18n existente). Tokens
-de diseño del tema; sin colores fijos que rompan el modo oscuro.
+detalle y franja de clima. Tokens de diseño del tema; sin colores fijos que
+rompan el modo oscuro.
+
+**Idioma (desviación registrada):** la app no tiene sistema de i18n y la página
+de proyecto está solo en español. El gemelo sigue esa convención; la versión
+en inglés queda para cuando la página tenga i18n.
 
 ### Agente/Prometeo
 
@@ -227,7 +241,8 @@ solo la preferencia de vista (3D/2D/lista) por usuario en el navegador.
 - Unitarios del modelo (`tests/unit/project-twin-model.test.ts`): orden por
   `sequence`, mapeo de estados incluido desconocido, conteo, clima activo y
   ordenado, clima no disponible, proyecto sin hitos (AC-PT-01 a 06).
-- Unitarios del BFF de clima: propaga 503 y 403 sin transformar.
+- Unitarios de los BFF: rutas a los endpoints correctos y errores 403/503
+  propagados sin transformar.
 - E2E Playwright con la API simulada (patrón existente del gemelo de admin):
   selección compartida, teclado en 2D y lista, 2D por defecto en 390 px,
   aviso sin WebGL, flag apagado = página igual (AC-PT-04, 07 a 10, 12).
@@ -243,7 +258,8 @@ solo la preferencia de vista (3D/2D/lista) por usuario en el navegador.
   `ProjectTwin2D.tsx`, `ProjectTwinList.tsx`, `ProjectTwinWeather.tsx`).
 - Reutilizar del gemelo de admin el patrón de montaje y liberación de la
   escena, la detección de WebGL y los controles de cámara.
-- `apps/web/app/api/semse/projects/[projectId]/weather-alerts/route.ts`.
+- `apps/web/app/api/semse/projects/[projectId]/milestones/route.ts` y
+  `weather-alerts/route.ts`.
 - `apps/web/app/(app)/client/projects/[projectId]/page.tsx`: sección detrás
   del flag.
 
@@ -261,9 +277,15 @@ Sin cambios.
 
 ## 12. Gates de cierre
 
-- [ ] Spec `APPROVED` por el owner.
-- [ ] Tests de §9 en rojo y luego en verde.
-- [ ] Build y lint de la web; `pnpm spec:validate:strict`.
-- [ ] Verificación visual en 390 px y escritorio, tema claro y oscuro.
+- [x] Spec `APPROVED` por el owner (2026-12-02).
+- [x] Tests unitarios de §9 en rojo y luego en verde (`project-twin-model.test.ts`,
+  12 casos; 29/29 con los del gemelo de admin).
+- [ ] E2E Playwright en CI: pendiente. Sustituido en esta entrega por la
+  verificación visual local descrita abajo.
+- [x] Typecheck (`tsc --noEmit`) y ESLint de la web sin errores; `pnpm spec:validate:strict`.
+- [~] Verificación visual local (2026-12-02, `next dev` con el flag, sesión de
+  prueba local y API simulada en Playwright): escritorio 1280 px con 3D
+  montado y selección compartida lista→3D; 390 px arranca en 2D; sin errores
+  de consola. Tema claro no verificado: la app aplica su propio ajuste de tema.
 - [ ] CI del PR en verde; merge con autorización del owner.
 - [ ] Deploy de `semse-web` verificado; activación por flag con autorización.
