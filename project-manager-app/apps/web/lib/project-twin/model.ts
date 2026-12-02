@@ -33,6 +33,8 @@ export type ProjectTwinModel = {
   completed: number;
   total: number;
   weather: TwinWeather[] | "unavailable";
+  /** ui.worker-job-twin-3d: primer nivel por construir (cambios, pendiente o desconocido). */
+  nextLevelId: string | null;
 };
 
 const STATE_BY_STATUS: Record<string, TwinLevelState> = {
@@ -128,7 +130,19 @@ export function buildProjectTwinModel(
     completed: levels.filter((l) => l.state === "paid" || l.state === "approved").length,
     total: levels.length,
     weather,
+    nextLevelId: levels.find((l) => NEXT_STATES.has(l.state))?.id ?? null,
   };
+}
+
+const NEXT_STATES: ReadonlySet<TwinLevelState> = new Set(["changes", "pending", "unknown"]);
+
+/** ui.worker-job-twin-3d (AC-WT-04): proyecto del clima a partir de los hitos de un trabajo. */
+export function projectIdFromMilestones(milestones: unknown[]): string | null {
+  for (const raw of milestones) {
+    const projectId = asRow(raw).projectId;
+    if (typeof projectId === "string" && projectId) return projectId;
+  }
+  return null;
 }
 
 /** Texto equivalente del gemelo para lectores de pantalla (AC-PT-10). */

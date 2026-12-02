@@ -3,12 +3,12 @@
 import type { ProjectTwinModel } from "@/lib/project-twin/model";
 import { STATE_MARK, STATE_TOKEN, formatAmount } from "./palette";
 
-type Props = { model: ProjectTwinModel; selectedId: string | null; onSelect: (id: string | null) => void };
+type Props = { model: ProjectTwinModel; selectedId: string | null; onSelect: (id: string | null) => void; nextId?: string | null };
 
 const cell = { padding: "10px 12px", fontSize: 13, borderBottom: "1px solid var(--border)", textAlign: "left" as const };
 
 /** Lista equivalente al edificio, de arriba (último hito) hacia abajo (AC-PT-10). */
-export default function ProjectTwinList({ model, selectedId, onSelect }: Props) {
+export default function ProjectTwinList({ model, selectedId, onSelect, nextId = null }: Props) {
   const rows = [...model.levels].reverse();
   return (
     <div style={{ overflowX: "auto" }}>
@@ -38,6 +38,7 @@ export default function ProjectTwinList({ model, selectedId, onSelect }: Props) 
                   >
                     {level.title}
                   </button>
+                  {level.id === nextId && <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 800, color: "var(--brand)" }}>→ Siguiente</span>}
                 </td>
                 <td style={{ ...cell, color: STATE_TOKEN[level.state], fontWeight: 700 }}>
                   {STATE_MARK[level.state]} {level.label}

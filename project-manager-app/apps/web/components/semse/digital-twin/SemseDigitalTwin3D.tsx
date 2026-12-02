@@ -19,6 +19,7 @@ interface Props {
   resetToken: number;
   onSelect: (nodeId: string | null) => void;
   onUnavailable: () => void;
+  runtimeLevels?: Record<string, "critical" | "high" | "medium">;
 }
 
 export default function SemseDigitalTwin3D(props: Props) {
@@ -43,6 +44,7 @@ export default function SemseDigitalTwin3D(props: Props) {
       });
       sceneRef.current = scene;
       scene.setPlayback(props.playback, props.reducedMotion);
+      scene.setRuntimeAlerts(props.runtimeLevels ?? {});
     } catch {
       callbacksRef.current.onUnavailable();
     }
@@ -70,6 +72,10 @@ export default function SemseDigitalTwin3D(props: Props) {
   useEffect(() => {
     if (props.resetToken > 0) sceneRef.current?.resetCamera();
   }, [props.resetToken]);
+
+  useEffect(() => {
+    sceneRef.current?.setRuntimeAlerts(props.runtimeLevels ?? {});
+  }, [props.runtimeLevels]);
 
   return <div ref={containerRef} className="absolute inset-0 overflow-hidden" data-testid="digital-twin-3d" />;
 }

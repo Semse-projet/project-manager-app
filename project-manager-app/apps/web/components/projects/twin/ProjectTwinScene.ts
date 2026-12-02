@@ -212,7 +212,7 @@ export class ProjectTwinScene {
     point.y += LEVEL_H / 2;
     point.project(this.camera);
     const { clientWidth: w, clientHeight: h } = this.container;
-    this.label.textContent = `${level.title} · ${level.label}`;
+    this.label.textContent = `${level.id === this.model.nextLevelId ? "→ Siguiente · " : ""}${level.title} · ${level.label}`;
     this.label.style.left = `${((point.x + 1) / 2) * w}px`;
     this.label.style.top = `${((1 - point.y) / 2) * h}px`;
     this.label.style.display = point.z < 1 ? "block" : "none";
