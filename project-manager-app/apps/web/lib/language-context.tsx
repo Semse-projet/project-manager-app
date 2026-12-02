@@ -723,6 +723,7 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "impact.applying": "Aplicando...",
     "impact.applyToBuildOps": "Aplicar a BuildOps",
     "impact.alreadyApplied": "Ya aplicado — sin cambios adicionales",
+    "impact.applyError": "No se pudo aplicar a BuildOps. Revisa tu conexión e inténtalo de nuevo.",
 
     // ── Client dashboard ES/EN ─────────────────────────────────────────────
     "clientDash.title": "Panel del cliente",
@@ -753,6 +754,12 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "clientDash.recentJobs": "Trabajos recientes",
     "clientDash.viewAll": "Ver todos",
     "clientDash.backendConfig": "Configura SEMSE_API_BASE_URL para conectar el servidor.",
+    "clientDash.retry": "Reintentar",
+    "clientDash.proposalsWaiting": "Tienes {count} propuesta(s) por revisar",
+    "clientDash.proposalsWaitingDesc": "Compara precio y plazo, y acepta la que mejor encaje para empezar el trabajo.",
+    "clientDash.reviewProposals": "Revisar propuestas",
+    "workerDash.bidsLoadError": "No pudimos cargar tus trabajos y propuestas. Los totales pueden no estar al día.",
+    "workerDash.retry": "Reintentar",
     "clientDash.preferredTarget": "Preferido",
     "clientDash.quickActions": "Acciones rápidas",
     "clientDash.newJob": "Publicar nuevo trabajo",
@@ -2130,6 +2137,7 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "impact.applying": "Applying...",
     "impact.applyToBuildOps": "Apply to BuildOps",
     "impact.alreadyApplied": "Already applied — no additional changes",
+    "impact.applyError": "Could not apply to BuildOps. Check your connection and try again.",
 
     // ── Client dashboard ES/EN ─────────────────────────────────────────────
     "clientDash.title": "Client dashboard",
@@ -2160,6 +2168,12 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "clientDash.recentJobs": "Recent jobs",
     "clientDash.viewAll": "View all",
     "clientDash.backendConfig": "Configure SEMSE_API_BASE_URL to connect to the server.",
+    "clientDash.retry": "Retry",
+    "clientDash.proposalsWaiting": "You have {count} proposal(s) to review",
+    "clientDash.proposalsWaitingDesc": "Compare price and timeline, then accept the best fit to get the job started.",
+    "clientDash.reviewProposals": "Review proposals",
+    "workerDash.bidsLoadError": "We couldn't load your jobs and proposals. Totals may be out of date.",
+    "workerDash.retry": "Retry",
     "clientDash.preferredTarget": "Preferred",
     "clientDash.quickActions": "Quick actions",
     "clientDash.newJob": "Post a new job",

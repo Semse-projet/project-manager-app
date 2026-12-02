@@ -18,6 +18,9 @@ async function openReadyMap(page: Page) {
 }
 
 async function addAdminSession(page: Page, baseURL: string | undefined) {
+  if (TEST_SESSION_SECRET.length < 32) {
+    throw new Error("Set SEMSE_WEB_SESSION_SECRET or AUTH_SECRET to at least 32 characters before signing the e2e session cookie");
+  }
   const payload = Buffer.from(JSON.stringify({
     userId: "usr_digital_twin_e2e",
     tenantId: "tenant_digital_twin_e2e",

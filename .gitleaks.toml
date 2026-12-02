@@ -1,0 +1,13 @@
+title = "SEMSE gitleaks allowlist"
+
+[extend]
+useDefault = true
+
+# The signed-file-access unit test already uses this string as its SECRET
+# constant. A later commit repeated it as a literal, which generic-api-key
+# treats as a new leak. It is a fixture, not a credential.
+[[allowlists]]
+description = "signed-file-access test fixture"
+paths = ['''project-manager-app/apps/api/test/signed-file-access\.test\.ts''']
+regexTarget = "secret"
+regexes = ['''primary-secret-0123456789''']

@@ -5,7 +5,7 @@
  * Lista de todos los trabajos del cliente con filtros por estado
  */
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useLanguage } from "../../../../lib/language-context";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -15,6 +15,7 @@ import type { JobRecordView } from "@semse/schemas";
 import { ClientPageHeader } from "../../../components/client/ClientPageHeader";
 import { CLIENT_ROUTES } from "../../../lib/client-routes";
 import { NotificationBanner } from "../../../components/notifications/NotificationBanner";
+import { RetryButton } from "../../../components/feedback/ActionErrorBanner";
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; bg: string }> = {
   draft:       { label: "Borrador",    color: "#64748b", bg: "rgba(100,116,139,.12)" },
@@ -95,16 +96,22 @@ export default function ClientJobsPage() {
     }
   }, [filter, pathname, query, router, searchParams]);
 
-  useEffect(() => {
+  const loadJobs = useCallback(() => {
+    setLoading(true);
+    setApiError(null);
     fetch("/api/semse/jobs")
       .then(r => r.json())
       .then((d: { data?: JobRecordView[]; error?: unknown }) => {
-        if (d.error) { setApiError(displayText(d.error, "No se pudieron cargar los trabajos.")); return; }
+        if (d.error) { setApiError(displayText(d.error, "No se pudieron cargar tus trabajos.")); return; }
         setJobs(d.data ?? []);
       })
-      .catch(() => setApiError("No se pudo conectar con el servidor"))
+      .catch(() => setApiError("No pudimos conectar con SEMSE. Revisa tu conexión e inténtalo de nuevo."))
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => { loadJobs(); }, [loadJobs]);
+
+  const normalizedQuery = query.trim().toLowerCase();
 
   const filtered = jobs.filter(j => {
     const matchFilter =
@@ -114,8 +121,9 @@ export default function ClientJobsPage() {
       filter === "pending"   ? ["posted", "published"].includes(j.status) :
       filter === "review"    ? j.status === "review" :
       filter === "completed" ? j.status === "completed" : true;
-    const title = displayText((j as Record<string, unknown>).title, "Trabajo");
-    const matchQ = !query || title.toLowerCase().includes(query.toLowerCase());
+    const row = j as Record<string, unknown>;
+    const haystack = `${displayText(row.title, "Trabajo")} ${displayText(row.scope)} ${displayText(row.category)}`.toLowerCase();
+    const matchQ = !normalizedQuery || haystack.includes(normalizedQuery);
     return matchFilter && matchQ;
   });
 
@@ -157,16 +165,18 @@ export default function ClientJobsPage() {
 
       {/* Filter + Search */}
       <HtmlInCanvasPanel as="section" style={{ display: "flex", gap: "10px", marginBottom: "16px", flexWrap: "wrap", alignItems: "center" }} canvasClassName="rounded-2xl" minHeight={54}>
-        <div style={{ display: "flex", gap: "4px", background: "var(--surface)", padding: "4px", borderRadius: "10px", border: "1px solid var(--border)" }}>
+        <div role="group" aria-label="Filtrar trabajos por estado" style={{ display: "flex", gap: "4px", background: "var(--surface)", padding: "4px", borderRadius: "10px", border: "1px solid var(--border)", maxWidth: "100%", overflowX: "auto" }}>
           {FILTERS.map(f => (
             <button
               key={f.key}
+              type="button"
+              aria-pressed={filter === f.key}
               onClick={() => setFilter(f.key)}
               style={{
                 padding: "6px 14px", borderRadius: "7px", border: "none",
                 background: filter === f.key ? "var(--brand)" : "transparent",
                 color: filter === f.key ? "#fff" : "var(--muted)",
-                fontSize: "13px", fontWeight: 600, cursor: "pointer",
+                fontSize: "13px", fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0,
               }}
             >
               {f.label}
@@ -175,8 +185,10 @@ export default function ClientJobsPage() {
         </div>
 
         <div style={{ position: "relative", flex: 1, minWidth: "180px", maxWidth: "280px" }}>
-          <Search size={13} style={{ position: "absolute", left: "10px", top: "50%", transform: "translateY(-50%)", color: "var(--muted)" }} />
+          <Search size={13} aria-hidden="true" style={{ position: "absolute", left: "10px", top: "50%", transform: "translateY(-50%)", color: "var(--muted)" }} />
           <input
+            type="search"
+            aria-label="Buscar por título, descripción o categoría"
             value={query}
             onChange={e => setQuery(e.target.value)}
             placeholder="Buscar trabajo..."
@@ -192,13 +204,13 @@ export default function ClientJobsPage() {
 
       {/* Job List */}
       {loading ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+        <div role="status" aria-label="Cargando trabajos" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
           {[1, 2, 3, 4].map(i => (
             <div key={i} style={{ height: "72px", borderRadius: "12px", background: "var(--raised)", animation: "pulse 1.5s ease-in-out infinite" }} />
           ))}
         </div>
       ) : apiError ? (
-        <ErrorState message={apiError} action={<span>Configura <code>SEMSE_API_BASE_URL</code> para conectar el backend.</span>} />
+        <ErrorState message={apiError} action={<RetryButton onRetry={loadJobs} />} />
       ) : filtered.length === 0 ? (
         <HtmlInCanvasPanel as="section" style={{
           padding: "48px 24px", textAlign: "center",
@@ -210,8 +222,26 @@ export default function ClientJobsPage() {
             {jobs.length === 0 ? "Aún no tienes trabajos" : "No hay trabajos en esta vista"}
           </p>
           <p style={{ fontSize: "13px", color: "var(--muted)", marginTop: "4px", marginBottom: "20px" }}>
-            {jobs.length === 0 ? "Publica tu primer trabajo y recibe propuestas." : "Prueba otra categoría o abre el detalle de un trabajo activo."}
+            {jobs.length === 0
+              ? "Publica tu primer trabajo y recibe propuestas de profesionales verificados."
+              : normalizedQuery
+                ? `Ningún trabajo coincide con “${query.trim()}”${filter !== "all" ? " en esta vista" : ""}.`
+                : "No tienes trabajos en este estado por ahora."}
           </p>
+          {jobs.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => { setQuery(""); setFilter("all"); }}
+              style={{
+                display: "inline-flex", alignItems: "center", gap: "6px",
+                padding: "9px 18px", borderRadius: "8px",
+                border: "1px solid var(--border)", background: "transparent", color: "var(--ink)",
+                fontWeight: 700, fontSize: "13px", cursor: "pointer",
+              }}
+            >
+              Ver todos mis trabajos
+            </button>
+          ) : (
           <Link
             href={CLIENT_ROUTES.newJob}
             style={{
@@ -223,6 +253,7 @@ export default function ClientJobsPage() {
           >
             <Plus size={14} /> Publicar trabajo
           </Link>
+          )}
         </HtmlInCanvasPanel>
       ) : (
         <HtmlInCanvasPanel as="section" style={{ display: "flex", flexDirection: "column", gap: "6px" }} canvasClassName="rounded-2xl" minHeight={380}>
@@ -237,14 +268,14 @@ export default function ClientJobsPage() {
                 href={`/client/jobs/${job.id}`}
                 className="row-hover"
                 style={{
-                  display: "flex", alignItems: "center", gap: "14px",
+                  display: "flex", alignItems: "center", gap: "10px 14px", flexWrap: "wrap",
                   padding: "14px 16px",
                   background: "var(--surface)", border: "1px solid var(--border)",
                   borderRadius: "10px", textDecoration: "none",
                   ["--row-hover-color" as string]: "var(--brand)",
                 }}
               >
-                <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ flex: "1 1 220px", minWidth: 0 }}>
                   <p style={{ fontSize: "14px", fontWeight: 700, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {title}
                   </p>
@@ -252,7 +283,7 @@ export default function ClientJobsPage() {
                     {scope}
                   </p>
                   {preferredProfessionalLabel(job) ? (
-                    <div style={{ marginTop: "7px", display: "inline-flex", alignItems: "center", gap: "6px", padding: "4px 8px", borderRadius: "999px", background: "rgba(129,140,248,.12)", border: "1px solid rgba(129,140,248,.22)", fontSize: "11px", fontWeight: 700, color: "#a5b4fc", maxWidth: "100%" }}>
+                    <div style={{ marginTop: "7px", display: "inline-flex", alignItems: "center", gap: "6px", padding: "4px 8px", borderRadius: "999px", background: "color-mix(in srgb, var(--violet) 12%, transparent)", border: "1px solid color-mix(in srgb, var(--violet) 25%, transparent)", fontSize: "11px", fontWeight: 700, color: "var(--violet)", maxWidth: "100%" }}>
                       Objetivo: {preferredProfessionalLabel(job)}
                     </div>
                   ) : null}
@@ -263,10 +294,10 @@ export default function ClientJobsPage() {
                     {formatBudget(job.budgetMin, job.budgetMax)}
                   </span>
                 ) : null}
-                <span style={{ fontSize: "11px", fontWeight: 700, padding: "3px 10px", borderRadius: "999px", background: sc.bg, color: sc.color, whiteSpace: "nowrap", border: `1px solid ${sc.color}30` }}>
+                <span style={{ fontSize: "11px", fontWeight: 700, padding: "3px 10px", borderRadius: "999px", background: sc.bg, color: sc.color, whiteSpace: "nowrap", border: `1px solid color-mix(in srgb, ${sc.color} 19%, transparent)` }}>
                   {sc.label}
                 </span>
-                <ArrowRight size={14} style={{ color: "var(--muted)", flexShrink: 0 }} />
+                <ArrowRight size={14} aria-hidden="true" style={{ color: "var(--muted)", flexShrink: 0 }} />
               </Link>
             );
           })}

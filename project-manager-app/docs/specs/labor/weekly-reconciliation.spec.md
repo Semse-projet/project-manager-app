@@ -3,8 +3,8 @@ id: "labor.weekly-reconciliation"
 title: "Conciliación semanal del Time Tracker"
 domain: "labor"
 sdd_version: "2.0"
-version: "0.23"
-status: "DRAFT"
+version: "0.24"
+status: "APPROVED"
 owner: "semse-core"
 risk: "critical"
 code_status: "NOT_STARTED"
@@ -45,12 +45,12 @@ related_tests: []
 related_endpoints: []
 related_events: []
 related_agents: []
-last_verified: "2026-11-26"
+last_verified: "2026-11-30"
 ---
 
-# Conciliación semanal · borrador para revisión (v0.23 DRAFT · PROPUESTA DOCUMENTAL)
+# Conciliación semanal · aprobada (v0.24 APPROVED)
 
-> **DRAFT / NO IMPLEMENTAR.** Esta SDD no autoriza código, migraciones, grants, membresías, flags, pruebas funcionales, CI, despliegue ni activación. B4-11/B4-12 siguen abiertos. Plan 3 sigue abierto.
+> **APPROVED como contrato (nivel 1 de `DEC-PLATFORM-001`, 30-11-2026); código `NOT_STARTED`.** Aprobar la SDD no abre la puerta del Plan 13. Esta SDD no autoriza por sí sola código, migraciones, grants, membresías, flags, pruebas funcionales, CI, despliegue ni activación. B4-11/B4-12 siguen abiertos. Plan 3 sigue abierto.
 
 ## 0. Control de versión, linaje y fuentes de esta revisión
 
@@ -1072,6 +1072,12 @@ K4 deja una sola persona que aprueba (el dueño designado). K5 y D4-04 impiden d
 | T-V29 | G45 (b): marca idempotente y concurrencia | carrera controlada | una sola marca; no se pierde una resolución en curso | NO EJECUTADA |
 | T-V30 | G45-R1: la revisión exigida la inicia una persona autorizada | integración autenticada | la marca no crea etapa; actor autorizado → etapa nueva; actor sin autoridad → denegado | NO EJECUTADA |
 | T-V31 | G45-R2: sin plazo automático en la revisión exigida | integración con reloj controlado | pasadas 24 h no hay ajuste; la base cambia sólo con la resolución autorizada | NO EJECUTADA |
+| T-V32 | D-A: cambio a horas con escrow retenido | integración Payments (sin proveedor real) | sin orden de cambio aceptada no se mueve ningún fondo; lo liberado no cambia | NO EJECUTADA |
+| T-V33 | D-C: transición de caso no listada | unitaria del FSM | rechazo y evento de auditoría | NO EJECUTADA |
+| T-V34 | D-E V-01: corte caducado | integración con reloj controlado | a los 16 min → `CUT_EXPIRED`, `complete: false` | NO EJECUTADA |
+| T-V35 | D-E V-02: página mayor que el tope | integración | 501 filas pedidas → rechazo de validación | NO EJECUTADA |
+| T-V36 | D-E V-03/V-04: turno nocturno y zona del trabajador | unitaria | 22:00–06:00 en la zona IANA del perfil → día de inicio; `TimeEntry` sin cambios | NO EJECUTADA |
+| T-V37 | D-F: piezas sujetas a revisión externa | integración | sin registro de revisión externa, recuperación del dueño y sello HMAC apagados | NO EJECUTADA |
 | T-V01 | Validadores documentales | documental | 0 errores/avisos | **EJECUTADA** (ver reporte del corte) |
 
 ## 10.19 Trazabilidad decisión → requisito → contrato → aceptación → prueba → resultado
@@ -1141,6 +1147,79 @@ Todas las pruebas siguen NO EJECUTADAS. Los identificadores T-P4-01…09 son los
 
 Esta sección no crea modelos, migraciones ni rutas. Las revisiones y su backfill necesitan plan de migración (Plan 2 y Plan 12).
 
+## 10.22 Decisiones del propietario del 30-11-2026 y cierre de gaps para `REVIEW` (v0.24)
+
+**Fuente:** paquete `SEMSE_Plan_13_Decisiones_Puerta_2026-11-30.md` (Plan 13). El propietario, que es también owner de Payments, de arquitectura y del Plan 6, aprobó las recomendaciones D-A…D-G el 30-11-2026 a las 00:41 America/New_York (05:41 UTC), en una tarjeta de decisión del hilo. Son decisiones de producto y de owner. **No aprueban esta SDD**: la pasan de `DRAFT` a `REVIEW`. `APPROVED` exige el nivel 1 de `DEC-PLATFORM-001`: CI verde, una revisión automática sin hallazgos bloqueantes y el comentario del propietario en el PR, con SHA, fecha y alcance.
+
+### 10.22.1 Decisiones registradas
+
+| ID | Tema | Decisión | Requisito | Sustituye |
+|---|---|---|---|---|
+| D-A | D-14 P5: lo ya pagado o retenido al pasar de precio cerrado a horas | Lo ya liberado no se toca. Lo retenido en escrow solo cambia mediante la orden de cambio que aceptan las dos partes (D-14 P1–P2). Esa orden fija cuánto del precio cerrado se paga por lo hecho hasta la fecha de efecto. La liberación pasa por `payments.escrow-release-command`, como siempre. No hay reembolsos ni recálculos automáticos | R-C317-27 | «P5 abierta» en §10.17.15 y T08_8 |
+| D-B | A-06: Payment Governance | Se aplica el Art. IV. El primer slice **no alimenta facturación**: es solo informe y aprobación de horas (K6). No se declara exento. Conectar la conciliación a facturas, escrow o pagos exige revisión de Payment Governance y revisión humana externa (nivel 3) | R-C317-23 (completo), R-C317-28 | A-06 «pendiente» en §10.17.10 |
+| D-C | A-02: ubicación del FSM | El FSM del caso y del resultado vive en `labor-engine`, como tabla de transiciones explícita, cerrada (fail-closed) y probada. Un ADR registra la excepción a la constitución («FSM explícito en `packages/fsm`») hasta que ese paquete exista. Las transiciones se añaden a `STATE_MACHINES.md` | R-C317-29 | A-02 «pendiente» |
+| D-D | A-05: Evidence | Se confirma R-C317-22. Es compatible con el Art. III: la Evidence sigue siendo una llave que bloquea la decisión cuando la regla la exige, pero no cambia `TimeEntry`, el plazo ni la base por sí sola | R-C317-22 (confirmado) | A-05 «confirmación de Plan 6 pendiente» |
+| D-E | Valores V-01…V-08 | Ver §10.22.2 | R-C317-30 | «valor exacto antes de `REVIEW`» de D-07 (§10.21) |
+| D-F | Revisión externa de R-01 y R-02 | La SDD puede aprobarse con el diseño de la recuperación del dueño (D-05) y del sello HMAC (D-08) marcado como **sujeto a revisión humana externa**. Ningún bloque que los use se implementa antes de esa revisión. El resto del Bloque A avanza con nivel 2 | R-C317-31 | — |
+| D-G | Gaps técnicos A-03, A-04, OPEN-SUP-01 y G46 | Los cierra esta revisión a nivel de contrato (§10.22.3). Sin código | — | — |
+
+### 10.22.2 Valores fijados (D-E)
+
+| # | Valor | Fijado |
+|---|---|---|
+| V-01 | Caducidad del corte (D-07) | **15 minutos** desde su creación. Después: `CUT_EXPIRED` y `complete: false` |
+| V-02 | Tamaño máximo de página del lector canónico | **500 filas** |
+| V-03 | Límite de jornada y semana | Medianoche en la zona IANA del perfil horario del trabajador, nunca la del servidor. Semana de lunes a domingo, salvo que el perfil diga otra cosa |
+| V-04 | Turno nocturno | El registro pertenece al día de **inicio**. El informe lo parte en el límite solo para mostrarlo, sin cambiar `TimeEntry` |
+| V-05 | Pausas (D-13) | Cada pausa se guarda como intervalo (`pausedAt`/`resumedAt`). Al parar, la suma pasa a `breakMinutes`. Es condición previa de D-13 (§10.21) |
+| V-06 | Clave HMAC (D-08) | Una clave por entorno en el gestor de secretos. El manifiesto lleva `kid`. Rotación cada 90 días; la clave anterior se acepta 30 días más solo para verificar. **Sujeto a R-02 (D-F)** |
+| V-07 | Plazo de confirmación del cliente (D-04) | Sin plazo automático. El silencio del cliente no confirma nada |
+| V-08 | Retención de cortes y manifiestos | 7 años, sujeta a la revisión de privacidad R-03 |
+
+### 10.22.3 Cierre de gaps a nivel de contrato (D-G)
+
+- **A-03, eventos.** Nombres con el formato `aggregate.action`, **incorporados a `EVENT_CATALOG.md`** en el PR #1210 que aprueba esta SDD (sección «Labor — conciliación semanal»). No se emiten hasta que exista el código:
+  - `labor_correction.stale`
+  - `labor_reconciliation_cut.created`
+  - `labor_reconciliation_cut.expired`
+  - `labor_reconciliation_report.sealed`
+  - `labor_reconciliation_case.notified`
+  - `labor_reconciliation_case.decided`
+  - `labor_reconciliation_case.auto_adjusted`
+  - `labor_reconciliation_case.reopened`
+  - `labor_reconciliation_case.stale`
+  - `labor_hours.final_approved`
+  - `labor_hours.client_confirmed`
+  - `labor_correction.accepted_by_worker`
+  - `labor_correction.disputed`
+
+  Payload mínimo según la convención del catálogo. Nunca llevan `notes`, tarifas ni ubicación.
+- **A-04, `TimeEvidence` sin `tenantId`.** Requisito: antes de que la conciliación lea `TimeEvidence`, el modelo tiene `tenantId` obligatorio y un backfill desde su `TimeEntry`, con una migración planificada (Plan 2 y Plan 12). Mientras no exista, la conciliación no lee Evidence y lo marca `evidenceUnavailable`.
+- **OPEN-SUP-01, fuente del dueño.** Se adopta como contrato el diseño `OrgAuthorityGrant` de `docs/reportes/2026-10-22_p01-canonical-org-owner-authority-design.md`, con D-01 (grant por empresa) y D-06 (un solo dueño por empresa en el primer slice). La política es de backend, por recurso y cerrada ante fallo. No se infiere de `createdAt`, de la primera `Membership`, de `org:labor:manage` ni de roles de plataforma. Recuperar al dueño sigue D-05 y queda sujeto a R-01 (D-F).
+- **G46, capability y fuente de delegación.** Iniciar, reabrir y resolver una revisión de conciliación (R-C317-18/25/26) se definen como **acciones delegables** de `core.crew-supervisor-delegations` v0.5, dentro del alcance tenant + org + crew (+ obra/Job) + persona. La aprobación final de horas **no es delegable** (K4): solo la da el dueño con `OrgAuthorityGrant` vigente. G46 queda cerrado como contrato. La capability y su enmienda en la spec de delegaciones se implementan en el Bloque A.
+
+### 10.22.4 Lo que sigue abierto (no impide `REVIEW`)
+
+- Revisión humana externa de R-01 y R-02 (D-F). Bloquea solo la implementación de esas piezas.
+- R-03, privacidad de `notes` (D-11) y retención (V-08).
+- B4-01…B4-15 con evidencia por SHA, G01 (lector canónico), G04, G06–G07, G10, G12 y G13. Son gates técnicos del Bloque A. Las 95 pruebas siguen **NO EJECUTADAS**.
+- B4-11 y B4-12 siguen abiertos. Plan 3 sigue abierto. Puerta global del Plan 13: **CERRADA**.
+
+**Requisitos nuevos:**
+- **R-C317-27 (D-A).** Ningún cambio de tipo de precio mueve fondos por sí solo. Lo liberado es inmutable. El escrow retenido solo cambia por una orden de cambio aceptada por ambas partes, y se libera por `payments.escrow-release-command`.
+- **R-C317-28 (D-B).** La conciliación no se conecta a facturación, escrow ni pagos sin revisión de Payment Governance y revisión humana externa.
+- **R-C317-29 (D-C).** Todo cambio de estado del caso pasa por la tabla de transiciones de `labor-engine`. Una transición no listada se rechaza y se audita.
+- **R-C317-30 (D-E).** Los valores de §10.22.2 son los del primer slice. Cambiarlos exige una nueva versión de esta SDD.
+- **R-C317-31 (D-F).** La recuperación del dueño y el sello HMAC no se implementan sin una revisión humana externa registrada.
+
+| Decisión | Requisito | Aceptación observable | Prueba prevista | Estado |
+|---|---|---|---|---|
+| D-A | R-C317-27 | Un cambio a horas con escrow retenido no mueve fondos sin una orden de cambio aceptada; lo liberado no cambia | T-V32 | Aprobada; NO EJECUTADA |
+| D-B | R-C317-28 | Ningún resultado de la conciliación crea factura, escrow ni pago | T-V25 | Aprobada; NO EJECUTADA |
+| D-C | R-C317-29 | Una transición no listada → rechazo y auditoría | T-V33 | Aprobada; NO EJECUTADA |
+| D-E | R-C317-30 | Corte de 16 min → `CUT_EXPIRED`; página de 501 filas → rechazo; turno de 22:00 a 06:00 → día de inicio | T-V34…T-V36 | Aprobada; NO EJECUTADA |
+| D-F | R-C317-31 | Sin registro de revisión externa, las rutas de recuperación y de sello quedan apagadas | T-V37 | Aprobada; NO EJECUTADA |
+
 ## Documentos SDD hermanos (v0.14)
 
 - Plan técnico preparatorio: [`weekly-reconciliation.plan.md`](weekly-reconciliation.plan.md) (DRAFT; no ejecutar).
@@ -1148,11 +1227,11 @@ Esta sección no crea modelos, migraciones ni rutas. Las revisiones y su backfil
 - Checklist: [`weekly-reconciliation.checklist.md`](weekly-reconciliation.checklist.md).
 - Análisis de consistencia: [`weekly-reconciliation.analyze.md`](weekly-reconciliation.analyze.md). Resultado **con gaps**:
   - **A-01**: efecto de un cambio de `TimeEntry` durante el plazo C3-17 — **[v0.15] resuelto: R-C317-21**.
-  - **A-02**: `packages/fsm` no existe, pese a la decisión bloqueada de la constitución — **[v0.15] pendiente del owner de arquitectura**.
-  - **A-03**: eventos sin catalogar.
-  - **A-04**: `TimeEvidence` sin `tenantId`.
-  - **A-05**: confirmar el Art. III frente a Evidence como referencia — **[v0.15] criterio de producto aprobado (R-C317-22); confirmación del owner de Plan 6 pendiente**.
-  - **A-06**: confirmar Payment Governance — **[v0.15] pendiente del owner de Payments; no se declara exento**.
+  - **A-02**: `packages/fsm` no existe, pese a la decisión bloqueada de la constitución — **[v0.15] pendiente del owner de arquitectura**. **[v0.24] decidido: D-C (§10.22).**
+  - **A-03**: eventos sin catalogar. **[v0.24] nombres propuestos en §10.22.3.**
+  - **A-04**: `TimeEvidence` sin `tenantId`. **[v0.24] requisito en §10.22.3.**
+  - **A-05**: confirmar el Art. III frente a Evidence como referencia — **[v0.15] criterio de producto aprobado (R-C317-22); confirmación del owner de Plan 6 pendiente**. **[v0.24] confirmado: D-D (§10.22).**
+  - **A-06**: confirmar Payment Governance — **[v0.15] pendiente del owner de Payments; no se declara exento**. **[v0.24] decidido: D-B (§10.22).**
 
 ## Estado de salida de v0.20
 
@@ -1169,3 +1248,17 @@ Esta sección no crea modelos, migraciones ni rutas. Las revisiones y su backfil
 ## Estado de salida de v0.23 (propuesta)
 
 `DRAFT`. Propuesta documental de T08, publicada el 27-11-2026 en Drive y en un PR en borrador sin fusionar (autorización del dueño del 27-11, 12:42 America/New_York). Las decisiones de producto registradas aquí no aprueban esta SDD. Corrige la ubicación de la regla 3 de `core.crew-supervisor-delegations` §3.1 (solo en la rama del Plan 3), sustituye la nota de discrepancia de §10.20.1 por la regla D4-08 local de Conciliación, y añade §10.17.16 y §10.21. Conserva sin cambios las decisiones B y T3. No hay implementación, migración, prueba ni CI. Para publicarla hace falta la revisión del dueño, la decisión del owner de Plan 4/API sobre D4-08, las decisiones del dueño de T08 (D-01…D-13) y autorización para escribir en una rama con PR en borrador. Después, `pnpm spec:validate:strict`.
+
+## Estado de salida de v0.24
+
+`REVIEW`. Registra las decisiones D-A…D-G del propietario del 30-11-2026 (§10.22), fija los valores V-01…V-08 y cierra A-02…A-06, OPEN-SUP-01 y G46 a nivel de contrato. No hay implementación, migración, prueba funcional ni activación. Para `APPROVED` hace falta el nivel 1 de `DEC-PLATFORM-001` sobre el SHA del PR. Aun aprobada, la recuperación del dueño y el sello HMAC esperan la revisión humana externa (R-C317-31). La puerta global del Plan 13 sigue **CERRADA**.
+
+## Aprobación de v0.24 (nivel 1 de `DEC-PLATFORM-001`)
+
+| Control | Evidencia |
+|---|---|
+| CI verde en el SHA aprobado | PR #1210, `7647eb274254abbd1962797ec7b450e755889fa7`: `quality-gates`, `unit-coverage`, `e2e`, `Analyze (javascript-typescript)`, `Analyze (python)`, `dependency-audit` y `secret-scan` en success (30-11-2026, 05:45–05:56 UTC) |
+| Revisión automática sin hallazgos bloqueantes | Codex Code Review sobre `7647eb2`: completada sin hallazgos (30-11-2026, 06:00 UTC) |
+| Comentario del propietario con SHA, fecha y alcance | Cuenta `Samuelcastella`, comentario 7270466003 en #1210 (30-11-2026, 01:15 America/New_York (06:15 UTC)): «Apruebo labor.weekly-reconciliation v0.24 (nivel 1 DEC-PLATFORM-001) sobre el SHA 7647eb27…, 30-11-2026. Alcance: solo documentación (spec + SPEC_INDEX); no autoriza código, migraciones, flags ni activación.» |
+
+Es una revisión de la misma cuenta, no independiente, como admite `DEC-PLATFORM-001` para el nivel 1. El commit de aprobación solo cambió `status` y añadió esta sección. A raíz de la revisión de Codex sobre ese commit, el mismo PR incorpora además los 13 eventos de §10.22.3 a `EVENT_CATALOG.md`. Ese cambio requiere la confirmación del propietario sobre el SHA final del PR antes de fusionar. La implementación sigue sujeta a la puerta del Plan 13, al nivel 2 por bloque y a R-C317-31.

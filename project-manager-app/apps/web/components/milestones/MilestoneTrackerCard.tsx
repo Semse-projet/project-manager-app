@@ -57,75 +57,69 @@ type Props = {
 };
 
 const STATUS_META: Record<MilestoneStatus, { label: string; color: string; icon: React.ReactNode }> = {
-  DRAFT:           { label: "Draft",        color: "text-slate-400 bg-slate-900 border-slate-700",  icon: <Clock size={12} /> },
-  AWAITING_REVIEW: { label: "In Review",    color: "text-yellow-300 bg-yellow-950/40 border-yellow-700", icon: <Eye size={12} /> },
-  SUBMITTED:       { label: "Submitted",    color: "text-blue-300 bg-blue-950/40 border-blue-700",  icon: <Eye size={12} /> },
-  APPROVED:        { label: "Approved",     color: "text-green-300 bg-green-950/40 border-green-700", icon: <CheckCircle size={12} /> },
-  REJECTED:        { label: "Rejected",     color: "text-red-300 bg-red-950/40 border-red-700",     icon: <XCircle size={12} /> },
-  PAID:            { label: "Paid",         color: "text-emerald-300 bg-emerald-950/40 border-emerald-700", icon: <DollarSign size={12} /> },
+  DRAFT:           { label: "Pendiente de entrega", color: "text-muted bg-raised border-border",        icon: <Clock size={12} aria-hidden="true" /> },
+  AWAITING_REVIEW: { label: "En revisión",          color: "text-warn bg-warn/10 border-warn/40",       icon: <Eye size={12} aria-hidden="true" /> },
+  SUBMITTED:       { label: "Entregado",            color: "text-brand bg-brand/10 border-brand/40",    icon: <Eye size={12} aria-hidden="true" /> },
+  APPROVED:        { label: "Aprobado",             color: "text-ok bg-ok/10 border-ok/40",             icon: <CheckCircle size={12} aria-hidden="true" /> },
+  REJECTED:        { label: "Rechazado",            color: "text-error bg-error/10 border-error/40",    icon: <XCircle size={12} aria-hidden="true" /> },
+  PAID:            { label: "Pagado",               color: "text-ok bg-ok/10 border-ok/40",             icon: <DollarSign size={12} aria-hidden="true" /> },
 };
 
-const EVIDENCE_STATUS_META: Record<EvidenceStatus, { label: string; color: string }> = {
-  missing:   { label: "Required",  color: "text-slate-500" },
-  submitted: { label: "Submitted", color: "text-yellow-400" },
-  approved:  { label: "Approved",  color: "text-green-400"  },
-  rejected:  { label: "Rejected",  color: "text-red-400"    },
+const EVIDENCE_STATUS_META: Record<EvidenceStatus, { label: string; color: string; badge: string; mark: string }> = {
+  missing:   { label: "Falta",     color: "text-muted", badge: "border-border text-muted",     mark: "□" },
+  submitted: { label: "Enviada",   color: "text-warn",  badge: "border-warn/40 text-warn",     mark: "○" },
+  approved:  { label: "Aprobada",  color: "text-ok",    badge: "border-ok/40 text-ok",         mark: "✓" },
+  rejected:  { label: "Rechazada", color: "text-error", badge: "border-error/40 text-error",   mark: "✗" },
 };
 
 const KIND_ICON: Record<string, React.ReactNode> = {
-  PHOTO:    <Camera size={12} />,
-  VIDEO:    <Camera size={12} />,
-  DOCUMENT: <FileText size={12} />,
+  PHOTO:    <Camera size={12} aria-hidden="true" />,
+  VIDEO:    <Camera size={12} aria-hidden="true" />,
+  DOCUMENT: <FileText size={12} aria-hidden="true" />,
 };
+
+function money(amount: number) {
+  return `$${amount.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
 
 function EvidenceChecklist({ items, required }: { items?: EvidenceItem[]; required?: string[] }) {
   if (!items?.length && !required?.length) return null;
 
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4">
-      <div className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">Evidence checklist</div>
-      <div className="space-y-2">
-        {/* Structured evidence items */}
+    <div className="rounded-xl border border-border bg-raised/40 p-4">
+      <div className="text-xs font-semibold uppercase tracking-wide text-muted mb-3">Evidencia del hito</div>
+      <ul className="space-y-2">
         {items?.map(item => {
-          const meta = EVIDENCE_STATUS_META[item.status];
-          const check = item.status === "approved" ? "✓" :
-                        item.status === "submitted" ? "○" :
-                        item.status === "rejected"  ? "✗" : "□";
+          const meta = EVIDENCE_STATUS_META[item.status] ?? EVIDENCE_STATUS_META.missing;
           return (
-            <div key={item.id} className="flex items-start gap-3">
-              <span className={`mt-0.5 flex-shrink-0 font-mono text-sm ${meta.color}`}>{check}</span>
+            <li key={item.id} className="flex items-start gap-3">
+              <span aria-hidden="true" className={`mt-0.5 flex-shrink-0 font-mono text-sm ${meta.color}`}>{meta.mark}</span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className={`text-xs ${meta.color}`}>{KIND_ICON[item.kind]}</span>
-                  <span className="text-xs text-ink">{item.label}</span>
-                  <span className={`text-xs px-1.5 py-0.5 rounded border ${
-                    item.status === "approved"  ? "border-green-700/50 text-green-400" :
-                    item.status === "submitted" ? "border-yellow-700/50 text-yellow-400" :
-                    item.status === "rejected"  ? "border-red-700/50 text-red-400" :
-                    "border-slate-700 text-slate-500"
-                  }`}>{meta.label}</span>
-                  {!item.required && <span className="text-xs text-slate-600">optional</span>}
+                  <span className="text-sm text-ink">{item.label}</span>
+                  <span className={`text-xs px-1.5 py-0.5 rounded border ${meta.badge}`}>{meta.label}</span>
+                  {!item.required && <span className="text-xs text-muted">opcional</span>}
                 </div>
                 {item.description && <p className="text-xs text-muted mt-0.5">{item.description}</p>}
                 {item.reviewNote && (
-                  <p className="text-xs text-orange-300 mt-0.5 flex items-center gap-1">
-                    <MessageSquare size={10} /> {item.reviewNote}
+                  <p className="text-xs text-warn mt-0.5 flex items-center gap-1">
+                    <MessageSquare size={10} aria-hidden="true" /> {item.reviewNote}
                   </p>
                 )}
               </div>
-            </div>
+            </li>
           );
         })}
 
-        {/* Simple required evidence strings (from engine output) */}
         {required?.map((req, i) => (
-          <div key={i} className="flex items-center gap-3 text-xs text-slate-400">
-            <span className="font-mono text-slate-600">□</span>
-            <Camera size={10} className="flex-shrink-0 text-slate-600" />
+          <li key={i} className="flex items-center gap-3 text-xs text-muted">
+            <span aria-hidden="true" className="font-mono">□</span>
+            <Camera size={10} className="flex-shrink-0" aria-hidden="true" />
             <span>{req}</span>
-          </div>
+          </li>
         ))}
-      </div>
+      </ul>
     </div>
   );
 }
@@ -133,16 +127,16 @@ function EvidenceChecklist({ items, required }: { items?: EvidenceItem[]; requir
 function PaymentReadinessBar({ readiness }: { readiness?: PaymentReadiness }) {
   if (!readiness || readiness === "not_ready") return null;
   const colors = {
-    ready_to_release: "border-green-500/30 bg-green-950/20 text-green-300",
-    released:         "border-emerald-500/30 bg-emerald-950/20 text-emerald-300",
-    held:             "border-orange-500/30 bg-orange-950/20 text-orange-300",
-    disputed:         "border-red-500/30 bg-red-950/20 text-red-300",
+    ready_to_release: "border-ok/40 bg-ok/10 text-ok",
+    released:         "border-ok/40 bg-ok/10 text-ok",
+    held:             "border-warn/40 bg-warn/10 text-warn",
+    disputed:         "border-error/40 bg-error/10 text-error",
   };
   const labels = {
-    ready_to_release: "✓ Payment ready to release",
-    released:         "✓ Payment released",
-    held:             "⚠ Payment on hold",
-    disputed:         "⚠ Payment disputed",
+    ready_to_release: "✓ Pago listo para liberar",
+    released:         "✓ Pago liberado",
+    held:             "⚠ Pago retenido",
+    disputed:         "⚠ Pago en disputa",
   };
   return (
     <div className={`rounded-lg border px-3 py-2 text-xs font-semibold ${colors[readiness]}`}>
@@ -152,14 +146,25 @@ function PaymentReadinessBar({ readiness }: { readiness?: PaymentReadiness }) {
 }
 
 export function MilestoneTrackerCard({ milestone, role, onAction, className = "" }: Props) {
-  const [expanded, setExpanded] = useState(false);
+  // What actions are available based on role + status
+  const inReview         = milestone.status === "SUBMITTED" || milestone.status === "AWAITING_REVIEW";
+  const canSubmit        = role === "professional" && milestone.status === "DRAFT";
+  const canApprove       = role === "client" && inReview;
+  const canReject        = role === "client" && inReview;
+  const canRequestChange = role === "client" && inReview;
+  const hasActions = canSubmit || canApprove || canReject || canRequestChange;
+
+  // Un hito que espera una decisión se muestra abierto: antes los botones
+  // quedaban escondidos detrás de la flecha y el cliente no sabía que debía actuar.
+  const [expanded, setExpanded] = useState(hasActions);
   const [loading, setLoading] = useState(false);
   const [comment, setComment] = useState("");
-  const [showComment, setShowComment] = useState(false);
   const [pendingAction, setPendingAction] = useState<MilestoneAction | null>(null);
+  const [confirmApprove, setConfirmApprove] = useState(false);
 
   const statusMeta = STATUS_META[milestone.status] ?? STATUS_META.DRAFT;
   const hasEvidence = (milestone.evidenceItems?.length ?? 0) > 0 || (milestone.requiredEvidence?.length ?? 0) > 0;
+  const showComment = pendingAction === "reject" || pendingAction === "request-changes";
 
   const evidenceComplete = milestone.evidenceItems
     ? milestone.evidenceItems.filter(e => e.required).every(e => e.status === "approved" || e.status === "submitted")
@@ -168,36 +173,40 @@ export function MilestoneTrackerCard({ milestone, role, onAction, className = ""
   async function runAction(action: MilestoneAction) {
     if (!onAction) return;
     setLoading(true);
+    setPendingAction(action);
     try {
-      await onAction(milestone.id, action, comment ? { comment } : undefined);
+      await onAction(milestone.id, action, comment.trim() ? { comment: comment.trim() } : undefined);
       setComment("");
-      setShowComment(false);
       setPendingAction(null);
+      setConfirmApprove(false);
+    } catch {
+      // La página muestra el error; aquí se conserva el comentario para reintentar.
     } finally {
       setLoading(false);
     }
   }
 
-  // What actions are available based on role + status
-  const canSubmit        = role === "professional" && milestone.status === "DRAFT";
-  const canApprove       = role === "client" && (milestone.status === "SUBMITTED" || milestone.status === "AWAITING_REVIEW");
-  const canReject        = role === "client" && (milestone.status === "SUBMITTED" || milestone.status === "AWAITING_REVIEW");
-  const canRequestChange = role === "client" && (milestone.status === "SUBMITTED" || milestone.status === "AWAITING_REVIEW");
-  const hasActions = canSubmit || canApprove || canReject || canRequestChange;
+  function cancel() {
+    setComment("");
+    setPendingAction(null);
+    setConfirmApprove(false);
+  }
+
+  const commentId = `milestone-comment-${milestone.id}`;
 
   return (
-    <div className={`rounded-2xl border border-white/[0.08] bg-white/[0.02] overflow-hidden ${className}`}>
+    <div data-testid={`milestone-card-${milestone.id}`} className={`rounded-2xl border border-border bg-surface overflow-hidden ${className}`}>
       {/* Header */}
-      <div className="flex items-center gap-4 px-5 py-4">
-        {/* Sequence number */}
-        <div className="flex-shrink-0 w-8 h-8 rounded-full bg-white/[0.06] border border-white/[0.08] flex items-center justify-center text-sm font-bold text-muted">
+      <div className="flex items-center gap-3 px-4 py-4 sm:gap-4 sm:px-5">
+        <div aria-hidden="true" className="flex-shrink-0 w-8 h-8 rounded-full bg-raised border border-border flex items-center justify-center text-sm font-bold text-muted">
           {milestone.sequence}
         </div>
 
-        {/* Title + status */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="text-sm font-semibold text-ink">{milestone.title}</h3>
+            <h3 className="text-sm font-semibold text-ink">
+              <span className="sr-only">Hito {milestone.sequence}: </span>{milestone.title}
+            </h3>
             <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${statusMeta.color}`}>
               {statusMeta.icon}
               {statusMeta.label}
@@ -208,127 +217,135 @@ export function MilestoneTrackerCard({ milestone, role, onAction, className = ""
           )}
         </div>
 
-        {/* Amount */}
         <div className="flex-shrink-0 text-right">
-          <div className="text-sm font-bold text-ink">${milestone.amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}</div>
+          <div className="text-sm font-bold text-ink">{money(milestone.amount)}</div>
           {milestone.paymentReadiness === "ready_to_release" && (
-            <div className="text-xs text-green-400">Ready to pay</div>
+            <div className="text-xs text-ok">Listo para pagar</div>
           )}
         </div>
 
-        {/* Expand toggle */}
         {(hasEvidence || hasActions || milestone.clientNote) && (
           <button
             type="button"
             onClick={() => setExpanded(e => !e)}
             aria-label={expanded ? "Contraer hito" : "Expandir hito"}
             aria-expanded={expanded}
-            className="flex-shrink-0 rounded-lg p-1.5 text-muted hover:text-ink hover:bg-white/[0.05] transition"
+            className="flex-shrink-0 grid h-11 w-11 place-items-center rounded-lg text-muted hover:text-ink hover:bg-raised transition"
           >
-            {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            {expanded ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
           </button>
         )}
       </div>
 
-      {/* Expanded section */}
       {expanded && (
-        <div className="border-t border-white/[0.05] px-5 py-4 space-y-4">
-          {/* Payment readiness */}
+        <div className="border-t border-border px-4 py-4 space-y-4 sm:px-5">
           <PaymentReadinessBar readiness={milestone.paymentReadiness} />
 
-          {/* Evidence checklist */}
-          <EvidenceChecklist
-            items={milestone.evidenceItems}
-            required={milestone.requiredEvidence}
-          />
+          <EvidenceChecklist items={milestone.evidenceItems} required={milestone.requiredEvidence} />
 
-          {/* Evidence warning */}
           {hasEvidence && !evidenceComplete && milestone.status !== "APPROVED" && milestone.status !== "PAID" && (
-            <div className="flex items-center gap-2 rounded-lg border border-orange-500/20 bg-orange-950/15 px-3 py-2 text-xs text-orange-300">
-              <AlertTriangle size={12} className="flex-shrink-0" />
-              Some required evidence is missing or pending review.
+            <div className="flex items-center gap-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
+              <AlertTriangle size={12} className="flex-shrink-0" aria-hidden="true" />
+              Falta evidencia obligatoria o está pendiente de revisión.
             </div>
           )}
 
-          {/* Client note */}
           {milestone.clientNote && (
-            <div className="rounded-lg border border-blue-500/20 bg-blue-950/15 px-3 py-2">
-              <div className="text-xs font-semibold text-blue-400 mb-1">Client note</div>
-              <p className="text-xs text-blue-200">{milestone.clientNote}</p>
+            <div className="rounded-lg border border-brand/30 bg-brand/5 px-3 py-2">
+              <div className="text-xs font-semibold text-brand mb-1">Nota del cliente</div>
+              <p className="text-xs text-ink">{milestone.clientNote}</p>
             </div>
           )}
 
-          {/* Comment input for reject/request-changes */}
           {showComment && (
             <div className="space-y-2">
-              <label className="text-xs font-semibold text-muted">Comment (required)</label>
+              <label htmlFor={commentId} className="block text-xs font-semibold text-muted">
+                {pendingAction === "reject" ? "¿Por qué rechazas este hito? (obligatorio)" : "¿Qué cambios necesitas? (obligatorio)"}
+              </label>
               <textarea
+                id={commentId}
+                data-testid={`milestone-comment-${milestone.id}`}
                 value={comment}
                 onChange={e => setComment(e.target.value)}
-                placeholder="Describe what needs to be changed or why you're rejecting..."
+                placeholder="Explica qué falta o qué hay que corregir. El profesional lo verá."
                 rows={3}
-                className="w-full rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-sm text-ink placeholder:text-muted resize-none focus:outline-none focus:border-white/[0.18]"
+                maxLength={1000}
+                className="w-full rounded-xl border border-border bg-raised px-3 py-2 text-sm text-ink placeholder:text-muted resize-y focus:outline-none focus:border-brand"
               />
             </div>
           )}
 
-          {/* Action buttons */}
+          {confirmApprove && (
+            <div role="alertdialog" aria-labelledby={`milestone-approve-title-${milestone.id}`} data-testid={`milestone-approve-confirm-panel-${milestone.id}`} className="rounded-xl border border-ok/40 bg-ok/10 p-4 space-y-2">
+              <p id={`milestone-approve-title-${milestone.id}`} className="text-sm font-semibold text-ink">
+                ¿Aprobar «{milestone.title}» por {money(milestone.amount)}?
+              </p>
+              <p className="text-xs text-muted">
+                Confirmas que el trabajo de este hito está terminado. Con la aprobación, el pago queda habilitado para liberarse al profesional y no se puede deshacer desde aquí.
+              </p>
+              {hasEvidence && !evidenceComplete && (
+                <p className="text-xs font-semibold text-warn">Ojo: todavía falta evidencia obligatoria. Si tienes dudas, pide cambios en lugar de aprobar.</p>
+              )}
+            </div>
+          )}
+
           {hasActions && (
             <div className="flex flex-wrap gap-2">
               {canSubmit && (
                 <button
-                  onClick={() => runAction("submit")}
+                  type="button"
+                  onClick={() => void runAction("submit")}
                   disabled={loading}
-                  className="rounded-xl bg-cyan-400 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-cyan-300 disabled:opacity-60 transition"
+                  className="min-h-11 rounded-xl bg-brand px-4 py-2 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60 transition"
                 >
-                  {loading ? "Submitting…" : "Submit milestone"}
+                  {loading ? "Enviando…" : "Entregar hito"}
                 </button>
               )}
 
-              {canApprove && (
+              {canApprove && !showComment && (
                 <button
-                  onClick={() => runAction("approve")}
+                  type="button"
+                  data-testid={confirmApprove ? `milestone-approve-confirm-${milestone.id}` : `milestone-approve-${milestone.id}`}
+                  onClick={() => (confirmApprove ? void runAction("approve") : setConfirmApprove(true))}
                   disabled={loading}
-                  className="rounded-xl bg-green-600 px-4 py-2 text-sm font-bold text-white hover:bg-green-500 disabled:opacity-60 transition"
+                  className="min-h-11 rounded-xl bg-ok px-4 py-2 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60 transition"
                 >
-                  {loading && pendingAction === "approve" ? "Approving…" : "✓ Approve"}
+                  {loading && pendingAction === "approve" ? "Aprobando…" : confirmApprove ? "Sí, aprobar hito" : "Aprobar hito"}
                 </button>
               )}
 
-              {canRequestChange && (
+              {canRequestChange && !confirmApprove && pendingAction !== "reject" && (
                 <button
-                  onClick={() => {
-                    if (!showComment) { setShowComment(true); setPendingAction("request-changes"); return; }
-                    if (!comment.trim()) return;
-                    runAction("request-changes");
-                  }}
-                  disabled={loading}
-                  className="rounded-xl border border-yellow-600/50 bg-yellow-950/30 px-4 py-2 text-sm font-semibold text-yellow-300 hover:border-yellow-500 disabled:opacity-60 transition"
+                  type="button"
+                  data-testid={`milestone-request-changes-${milestone.id}`}
+                  onClick={() => (showComment ? void runAction("request-changes") : setPendingAction("request-changes"))}
+                  disabled={loading || (showComment && !comment.trim())}
+                  className="min-h-11 rounded-xl border border-warn/50 bg-warn/10 px-4 py-2 text-sm font-semibold text-warn hover:border-warn disabled:opacity-60 transition"
                 >
-                  {loading && pendingAction === "request-changes" ? "Sending…" : "Request changes"}
+                  {loading && pendingAction === "request-changes" ? "Enviando…" : showComment ? "Enviar solicitud de cambios" : "Pedir cambios"}
                 </button>
               )}
 
-              {canReject && (
+              {canReject && !confirmApprove && pendingAction !== "request-changes" && (
                 <button
-                  onClick={() => {
-                    if (!showComment) { setShowComment(true); setPendingAction("reject"); return; }
-                    if (!comment.trim()) return;
-                    runAction("reject");
-                  }}
-                  disabled={loading}
-                  className="rounded-xl border border-red-700/50 bg-red-950/30 px-4 py-2 text-sm font-semibold text-red-400 hover:border-red-600 disabled:opacity-60 transition"
+                  type="button"
+                  data-testid={`milestone-reject-${milestone.id}`}
+                  onClick={() => (showComment ? void runAction("reject") : setPendingAction("reject"))}
+                  disabled={loading || (showComment && !comment.trim())}
+                  className="min-h-11 rounded-xl border border-error/50 bg-error/10 px-4 py-2 text-sm font-semibold text-error hover:border-error disabled:opacity-60 transition"
                 >
-                  {loading && pendingAction === "reject" ? "Rejecting…" : "✗ Reject"}
+                  {loading && pendingAction === "reject" ? "Rechazando…" : showComment ? "Confirmar rechazo" : "Rechazar"}
                 </button>
               )}
 
-              {showComment && (
+              {(showComment || confirmApprove) && (
                 <button
-                  onClick={() => { setShowComment(false); setComment(""); setPendingAction(null); }}
-                  className="rounded-xl border border-white/[0.08] px-4 py-2 text-sm text-muted hover:text-ink transition"
+                  type="button"
+                  onClick={cancel}
+                  disabled={loading}
+                  className="min-h-11 rounded-xl border border-border px-4 py-2 text-sm text-ink hover:bg-raised transition"
                 >
-                  Cancel
+                  Cancelar
                 </button>
               )}
             </div>
