@@ -3,11 +3,11 @@ id: "operations.weather-provider-chain"
 title: "Proveedores de clima: NWS principal, Google de respaldo, sin datos simulados en producción"
 domain: "operations"
 sdd_version: "2.0"
-version: "0.1"
-status: "REVIEW"
+version: "0.2"
+status: "APPROVED"
 owner: "semse-core"
 risk: "medium"
-code_status: "NOT_STARTED"
+code_status: "COMPLETE"
 ci_status: "NOT_RUN"
 merge_status: "UNMERGED"
 deploy_status: "NOT_DEPLOYED"
@@ -21,12 +21,21 @@ feature_flags:
 production_evidence: []
 related_files:
   - "apps/api/src/integrations/tomorrow-weather.ts"
+  - "apps/api/src/integrations/weather/provider.ts"
+  - "apps/api/src/integrations/weather/nws.provider.ts"
+  - "apps/api/src/integrations/weather/google.provider.ts"
+  - "apps/api/src/integrations/weather/chain.ts"
+  - "apps/api/src/integrations/weather/config.ts"
+  - "apps/api/.env.example"
   - "apps/api/src/modules/weather/weather.module.ts"
   - "apps/api/src/modules/weather/weather.service.ts"
   - "apps/api/src/modules/weather/weather-trade-matrix.ts"
   - "apps/worker/src/main.mjs"
   - "docs/specs/tools/fase-2/m2.3-weather.spec.md"
 related_tests:
+  - "apps/api/test/weather-provider-nws.test.ts"
+  - "apps/api/test/weather-provider-google.test.ts"
+  - "apps/api/test/weather-provider-chain.test.ts"
   - "apps/api/test/weather-service.test.ts"
   - "apps/api/test/weather-admin-check.test.ts"
   - "apps/api/test/weather-scope.test.ts"
@@ -50,8 +59,9 @@ last_verified: "2026-12-02"
 > separado.
 
 **Decisiones del owner (2026-12-02):** estrategia "NWS + Google de
-respaldo"; las obras de SEMSE están solo en EE. UU. Pendiente: aprobar este
-texto (`status: APPROVED`) antes de implementar.
+respaldo"; las obras de SEMSE están solo en EE. UU. El owner aprobó este
+texto el 2026-12-02 («Si lo apruebo») y dio el contacto para
+`NWS_USER_AGENT`, que se configura en Railway y no se guarda en el repo.
 
 ## 1. Problema y resultado
 
@@ -303,9 +313,9 @@ Los de §9.
 
 ## 12. Gates de cierre
 
-- [ ] Spec `APPROVED` por el owner.
-- [ ] Tests de §9 escritos primero y en rojo; en verde con el cambio.
-- [ ] `pnpm spec:validate:strict` sin errores.
+- [x] Spec `APPROVED` por el owner (2026-12-02).
+- [x] Tests de §9 escritos primero y en rojo; en verde con el cambio (69/69 de clima; suite API 4205 tests, 0 fallos).
+- [x] `pnpm spec:validate:strict` sin errores.
 - [ ] CI del PR en verde; merge con autorización del owner.
 - [ ] Deploy verificado en `semse-API` (commit servido = commit fusionado).
 - [ ] Activación §8 pasos 1 y 2 con evidencia (`source = "nws"`).
