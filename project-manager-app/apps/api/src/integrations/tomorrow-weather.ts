@@ -58,7 +58,8 @@ export class TomorrowWeatherClient {
     for (let attempt = 0; attempt < this.maxRetries; attempt++) {
       try {
         const response = await axios.get(
-          `${this.apiUrl}?location=${lat},${lon}&apikey=${apiKey}&timesteps=1h,1d`
+          `${this.apiUrl}?location=${lat},${lon}&apikey=${apiKey}&timesteps=1h,1d`,
+          { timeout: 10_000 }
         );
 
         const forecast = this.parseResponse(response.data);
@@ -197,17 +198,4 @@ export class MockTomorrowWeatherClient {
   }
 
   clearCache(): void {}
-}
-
-/**
- * Factory para crear cliente real o mock.
- */
-export function createTomorrowWeatherClient(
-  apiKey: string,
-  useMock = false
-): TomorrowWeatherClient | MockTomorrowWeatherClient {
-  if (useMock || !apiKey) {
-    return new MockTomorrowWeatherClient();
-  }
-  return new TomorrowWeatherClient();
 }
