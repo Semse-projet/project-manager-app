@@ -22,7 +22,7 @@ export default function ProjectTwin2D({ model, selectedId, onSelect }: Props) {
   const height = BASE + model.levels.length * (LEVEL_H + GAP) + 24;
 
   const onKey = (event: KeyboardEvent<SVGGElement>, index: number) => {
-    let next = index;
+    let next: number;
     if (event.key === "ArrowUp") next = Math.min(model.levels.length - 1, index + 1);
     else if (event.key === "ArrowDown") next = Math.max(0, index - 1);
     else if (event.key === "Enter" || event.key === " ") {
