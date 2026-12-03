@@ -204,6 +204,13 @@ Tiempo validator estricto:          ~2.1 s (antes ~106 s)
       actual. Se dejaron así a propósito: son snapshots fechados, y esta
       pasada no re-verificó producción para reescribirlos.
 
+11. **Corrección de avance (2026-09-08):** el estado «sin merge» de PR #598
+    en la fila móvil y §10 es histórico: GitHub confirma merge `a42600ec`.
+    No implica release ni canary en device. F4 admite canary mediante la
+    allowlist con flag global false/unset (`isMissionControlV2Enabled`);
+    no se debe encender globalmente para comprobar `tenant_default`.
+    El gate pendiente es evidencia funcional autenticada de producción.
+
 ## Protocolo de actualización
 
 Cada cambio de estado registra spec/test, SHA, CI, merge, deployment, flags,
