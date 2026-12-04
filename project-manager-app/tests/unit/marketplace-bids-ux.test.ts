@@ -24,6 +24,13 @@ test("both pages follow the theme instead of fixed dark-theme colors", () => {
   }
 });
 
+test("solid buttons with white text use the contrast-safe fill token", () => {
+  for (const src of [marketplace, bids]) {
+    assert.doesNotMatch(src, /background: "var\(--brand\)"[^}]*color: "white"/);
+    assert.match(src, /background: "var\(--brand-fill\)"[^}]*color: "white"/);
+  }
+});
+
 test("My proposals reads the fields the BFF actually returns and shows the offered amount", () => {
   for (const field of ["id: bid.id", "jobCategory: bid.jobCategory", "jobLocation: bid.jobLocation", "jobBudgetMin: bid.jobBudgetMin", "amount: bid.amount", "etaDays: bid.etaDays"]) {
     assert.ok(bff.includes(field), `BFF no longer returns ${field}; update the page type`);

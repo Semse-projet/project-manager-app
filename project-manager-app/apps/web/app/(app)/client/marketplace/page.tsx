@@ -147,7 +147,7 @@ function BidModal({ form, onClose, onRetry, onSubmit, submitting, result }: {
                 <div style={{ fontSize: 16, fontWeight: 800, color: "var(--ok)", marginBottom: 8 }}>{t("mp.sent")}</div>
                 <div style={{ fontSize: 13, color: "var(--muted)", marginBottom: 20 }}>{renderMessage(result.message, t)}</div>
                 <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
-                  <Link href="/client/bids" data-testid="bid-view-mine" style={{ display: "inline-flex", alignItems: "center", minHeight: 44, padding: "10px 20px", borderRadius: 10, background: "var(--brand)", color: "white", fontWeight: 700, textDecoration: "none" }}>
+                  <Link href="/client/bids" data-testid="bid-view-mine" style={{ display: "inline-flex", alignItems: "center", minHeight: 44, padding: "10px 20px", borderRadius: 10, background: "var(--brand-fill)", color: "white", fontWeight: 700, textDecoration: "none" }}>
                     {t("mp.viewMyBids")}
                   </Link>
                   <button type="button" onClick={onClose} style={{ minHeight: 44, padding: "10px 20px", borderRadius: 10, background: "transparent", border: "1px solid var(--border)", color: "var(--muted)", fontWeight: 700, cursor: "pointer" }}>
@@ -210,7 +210,7 @@ function BidModal({ form, onClose, onRetry, onSubmit, submitting, result }: {
             </div>
 
             <button type="submit" disabled={submitting} aria-busy={submitting} data-testid="bid-submit"
-              style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 48, padding: "12px", borderRadius: 12, background: "var(--brand)", border: "none", cursor: submitting ? "default" : "pointer", fontSize: 14, fontWeight: 800, color: "white", opacity: submitting ? 0.7 : 1 }}>
+              style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 48, padding: "12px", borderRadius: 12, background: "var(--brand-fill)", border: "none", cursor: submitting ? "default" : "pointer", fontSize: 14, fontWeight: 800, color: "white", opacity: submitting ? 0.7 : 1 }}>
               {submitting ? t("mp.sending") : <><Send size={15} aria-hidden="true" /> {t("mp.sendBid")}</>}
             </button>
           </form>
@@ -249,7 +249,7 @@ function JobCard({ listing, onApply }: { listing: Listing; onApply: (id: string,
         </div>
         <button type="button" onClick={() => onApply(listing.id, listing.title)} data-testid={`apply-${listing.id}`}
           aria-label={`${t("mp.apply")}: ${listing.title}`}
-          style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 44, padding: "10px 16px", borderRadius: 10, background: "var(--brand)", border: "none", cursor: "pointer", fontSize: 13, fontWeight: 700, color: "white", flexShrink: 0 }}>
+          style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 44, padding: "10px 16px", borderRadius: 10, background: "var(--brand-fill)", border: "none", cursor: "pointer", fontSize: 13, fontWeight: 700, color: "white", flexShrink: 0 }}>
           {t("mp.apply")} <ChevronRight size={14} aria-hidden="true" />
         </button>
       </div>

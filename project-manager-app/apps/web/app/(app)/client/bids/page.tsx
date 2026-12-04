@@ -143,7 +143,7 @@ export default function MyBidsPage() {
               <Send size={32} color="var(--muted)" aria-hidden="true" style={{ marginBottom: 12 }} />
               <div style={{ fontSize: 15, fontWeight: 700, color: "var(--ink)", marginBottom: 6 }}>{t("bids.emptyTitle")}</div>
               <div style={{ fontSize: 13, color: "var(--muted)", marginBottom: 16 }}>{t("bids.emptyBody")}</div>
-              <Link href="/client/marketplace" style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 44, padding: "10px 20px", borderRadius: 10, background: "var(--brand)", color: "white", fontWeight: 700, fontSize: 13, textDecoration: "none" }}>
+              <Link href="/client/marketplace" style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 44, padding: "10px 20px", borderRadius: 10, background: "var(--brand-fill)", color: "white", fontWeight: 700, fontSize: 13, textDecoration: "none" }}>
                 <Briefcase size={14} aria-hidden="true" /> {t("bids.findWork")}
               </Link>
             </div>
