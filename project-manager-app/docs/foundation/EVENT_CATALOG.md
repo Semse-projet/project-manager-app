@@ -543,6 +543,24 @@ Crear eventos por cambios de dominio o de consecuencia operativa real.
 - `labor_correction.approved`
 - `labor_correction.rejected`
 
+## Labor — conciliación semanal (`labor.weekly-reconciliation`)
+
+Spec: `docs/specs/labor/weekly-reconciliation.spec.md` (v0.24, §10.22.3). Están catalogados, pero ninguno se emite todavía (`code_status: NOT_STARTED`). Ningún payload lleva `notes`, tarifas ni ubicación.
+
+- `labor_correction.stale`
+- `labor_correction.accepted_by_worker`
+- `labor_correction.disputed`
+- `labor_reconciliation_cut.created`
+- `labor_reconciliation_cut.expired`
+- `labor_reconciliation_report.sealed`
+- `labor_reconciliation_case.notified`
+- `labor_reconciliation_case.decided`
+- `labor_reconciliation_case.auto_adjusted`
+- `labor_reconciliation_case.reopened`
+- `labor_reconciliation_case.stale`
+- `labor_hours.final_approved`
+- `labor_hours.client_confirmed`
+
 ## Business OS — cuadrillas y obras (BO-07)
 
 - `worksite.created`
@@ -550,6 +568,18 @@ Crear eventos por cambios de dominio o de consecuencia operativa real.
 - `crew.member_added`
 - `crew.member_removed`
 - `crew.archived`
+
+## Business OS — preferencia de ubicación (BO-09)
+
+- `location_preference.changed` — ya emitido por `GeofenceService.setPreference`; faltaba en el catálogo (registrado con OPEN-18).
+
+## Business OS — ubicación de obra y vínculos (OPEN-18)
+
+Spec: `docs/specs/core/worksite-location-binding.spec.md`. Ningún evento lleva coordenadas.
+
+- `worksite.location_set` — radio, procedencia y si quedó verificada.
+- `worksite_binding.created` — obra, tipo (`JOB`/`FREE_PROJECT`) y objetivo.
+- `worksite_binding.ended`
 
 ## Business OS — experiencia y atestaciones (BO-12)
 

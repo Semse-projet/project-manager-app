@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { EmptyState, ErrorState, HtmlInCanvasPanel, JobCard, StatCard } from "@semse/ui";
 import { NotificationBanner } from "../../../components/notifications/NotificationBanner";
+import { RetryButton } from "../../../components/feedback/ActionErrorBanner";
 import { WorkerEvidenceSummary } from "../../../../components/semse/WorkerEvidenceSummary";
 import type { Job, JobRecordView } from "@semse/schemas";
 import { useLanguage, type LanguagePreference } from "../../../../lib/language-context";
@@ -77,7 +78,7 @@ function bidToUiJob(bid: MyBidView): Job {
 }
 
 const TRUST_TIER: Record<string, { label: string; color: string }> = {
-  emerging:    { label: "Emergente",    color: "#64748b" },
+  emerging:    { label: "Emergente",    color: "var(--muted)" },
   growing:     { label: "En crecimiento", color: "var(--brand)" },
   established: { label: "Establecido", color: "var(--violet)" },
   trusted:     { label: "De confianza", color: "var(--ok)" },
@@ -98,8 +99,14 @@ export default function WorkerDashboardPage() {
   const [apiError, setApiError] = useState<UiMessage | null>(null);
   const [receivedRatings, setReceivedRatings] = useState<RatingListItem[]>([]);
   const [myBids, setMyBids] = useState<MyBidView[]>([]);
+  // Las métricas salen de "mis propuestas": si esa carga falla, antes se veía
+  // "No tienes trabajos activos" y ceros, como si el trabajador no tuviera nada.
+  const [bidsError, setBidsError] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoading(true);
+    setApiError(null);
+    setBidsError(false);
     void Promise.all([
       fetch("/api/semse/jobs")
         .then((r) => r.json())
@@ -116,9 +123,13 @@ export default function WorkerDashboardPage() {
           setReceivedRatings(items.filter((r) => r.toUser.id === actorUserId));
         })
         .catch(() => undefined),
-      fetchMyBids().then(setMyBids).catch(() => undefined),
+      fetchMyBids().then(setMyBids).catch(() => setBidsError(true)),
     ]).finally(() => setLoading(false));
-  }, [t]);
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const statValue = (value: number | string) => (loading || bidsError ? "—" : value);
 
   const metrics = useMemo(() => {
     const acceptedBids = myBids.filter((b) => b.status === "accepted");
@@ -205,8 +216,8 @@ export default function WorkerDashboardPage() {
               gap: "7px",
               padding: "10px 16px",
               borderRadius: "10px",
-              border: "1px solid rgba(124,58,237,.22)",
-              color: "#c4b5fd",
+              border: "1px solid color-mix(in srgb, var(--violet) 25%, transparent)",
+              color: "var(--violet)",
               textDecoration: "none",
               background: "rgba(124,58,237,.1)",
               fontSize: "13px",
@@ -234,24 +245,32 @@ export default function WorkerDashboardPage() {
         </div>
       </HtmlInCanvasPanel>
 
+      {bidsError && !loading && (
+        <div role="alert" data-testid="worker-dashboard-bids-error" style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", borderRadius: 12, fontSize: 13, fontWeight: 600, color: "var(--error)", background: "color-mix(in srgb, var(--error) 8%, transparent)", border: "1px solid color-mix(in srgb, var(--error) 30%, transparent)" }}>
+          <AlertTriangle size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
+          <span style={{ flex: 1 }}>{t("workerDash.bidsLoadError")}</span>
+          <RetryButton onRetry={load} label={t("workerDash.retry")} />
+        </div>
+      )}
+
       {/* Evidence pending summary */}
       <WorkerEvidenceSummary />
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: "12px" }}>
         <Link href="/worker/jobs?tab=Activos" className="card-lift" style={{ textDecoration: "none", display: "block", borderRadius: "16px" }}>
-          <StatCard label={t("workerDash.activeJobs")} value={loading ? "—" : metrics.active.length} icon={Briefcase} color="blue" loading={loading} />
+          <StatCard label={t("workerDash.activeJobs")} value={statValue(metrics.active.length)} icon={Briefcase} color="blue" loading={loading} />
         </Link>
         <Link href="/worker/jobs?tab=Completados" className="card-lift" style={{ textDecoration: "none", display: "block", borderRadius: "16px" }}>
-          <StatCard label={t("workerDash.completed")} value={loading ? "—" : metrics.completed.length} icon={CheckSquare} color="green" loading={loading} />
+          <StatCard label={t("workerDash.completed")} value={statValue(metrics.completed.length)} icon={CheckSquare} color="green" loading={loading} />
         </Link>
         <Link href="/worker/jobs?tab=Activos" className="card-lift" style={{ textDecoration: "none", display: "block", borderRadius: "16px" }}>
-          <StatCard label={t("workerDash.inReview")} value={loading ? "—" : metrics.review.length} icon={Star} color="amber" loading={loading} />
+          <StatCard label={t("workerDash.inReview")} value={statValue(metrics.review.length)} icon={Star} color="amber" loading={loading} />
         </Link>
         <Link href="/worker/disputes?status=open" className="card-lift" style={{ textDecoration: "none", display: "block", borderRadius: "16px" }}>
-          <StatCard label={t("workerDash.openDisputes")} value={loading ? "—" : metrics.disputes.length} icon={AlertTriangle} color="red" loading={loading} />
+          <StatCard label={t("workerDash.openDisputes")} value={statValue(metrics.disputes.length)} icon={AlertTriangle} color="red" loading={loading} />
         </Link>
         <Link href="/worker/payments" className="card-lift" style={{ textDecoration: "none", display: "block", borderRadius: "16px" }}>
-          <StatCard label={t("workerDash.activeBudget")} value={loading ? "—" : metrics.activeBudget > 0 ? formatMoney(metrics.activeBudget, language) : "—"} icon={DollarSign} color="orange" loading={loading} />
+          <StatCard label={t("workerDash.activeBudget")} value={statValue(metrics.activeBudget > 0 ? formatMoney(metrics.activeBudget, language) : "—")} icon={DollarSign} color="orange" loading={loading} />
         </Link>
         <Link href="/worker/travel" className="card-lift" style={{ textDecoration: "none", display: "block", borderRadius: "16px" }}>
           <StatCard label={t("workerDash.travelExpenses")} value={loading ? "—" : t("workerDash.open")} icon={Wallet} color="violet" loading={loading} />
@@ -279,9 +298,9 @@ export default function WorkerDashboardPage() {
             {[
               {
                 label: t("workerDash.openOpportunities"),
-                value: metrics.opportunities.length,
-                tone: "rgba(59,130,246,.12)",
-                color: "#60a5fa",
+                value: apiError ? "—" : metrics.opportunities.length,
+                tone: "color-mix(in srgb, var(--brand) 12%, transparent)",
+                color: "var(--brand)",
               },
               {
                 label: t("workerDash.acceptedReserved"),
@@ -290,21 +309,21 @@ export default function WorkerDashboardPage() {
                 // of job.jobStatus (the real job lifecycle status) — the KPI
                 // was structurally identical to "Trabajos activos" (2.29 in
                 // docs/AUDIT_REMEDIATION_PLAN.md).
-                value: metrics.active.filter((job) => ["accepted", "reserved"].includes(job.jobStatus)).length,
-                tone: "rgba(16,185,129,.12)",
-                color: "#34d399",
+                value: statValue(metrics.active.filter((job) => ["accepted", "reserved"].includes(job.jobStatus)).length),
+                tone: "color-mix(in srgb, var(--ok) 12%, transparent)",
+                color: "var(--ok)",
               },
               {
                 label: t("workerDash.completionRate"),
-                value: `${metrics.completionRate}%`,
-                tone: "rgba(249,115,22,.12)",
-                color: "#fb923c",
+                value: statValue(`${metrics.completionRate}%`),
+                tone: "color-mix(in srgb, var(--accent) 12%, transparent)",
+                color: "var(--accent)",
               },
               {
                 label: t("workerDash.reviewLoad"),
-                value: `${metrics.reviewRate}%`,
-                tone: "rgba(245,158,11,.12)",
-                color: "#fbbf24",
+                value: statValue(`${metrics.reviewRate}%`),
+                tone: "color-mix(in srgb, var(--warn) 12%, transparent)",
+                color: "var(--warn)",
               },
             ].map((item) => (
               <div
@@ -348,9 +367,9 @@ export default function WorkerDashboardPage() {
               { href: "/worker/materials", label: t("workerDash.materials"), description: t("workerDash.materialsDesc"), icon: Package, color: "var(--warn)" },
               { href: "/worker/incidents", label: t("workerDash.incidents"), description: t("workerDash.incidentsDesc"), icon: AlertTriangle, color: "var(--error)" },
               { href: "/worker/payments", label: t("workerDash.myPayments"), description: t("workerDash.myPaymentsDesc"), icon: Wallet, color: "var(--accent)" },
-              { href: "/worker/field-ops", label: t("nav.fieldOps"), description: t("dash.fieldOpsDesc"), icon: Wrench, color: "#a78bfa" },
-              { href: "/worker/review", label: t("workerDash.rateClients"), description: t("workerDash.rateClientsDesc"), icon: Star, color: "#fbbf24" },
-              { href: "/worker/opportunities", label: t("workerDash.viewOpportunities"), description: t("workerDash.viewOpportunitiesDesc"), icon: Briefcase, color: "#6366f1" },
+              { href: "/worker/field-ops", label: t("nav.fieldOps"), description: t("dash.fieldOpsDesc"), icon: Wrench, color: "var(--violet)" },
+              { href: "/worker/review", label: t("workerDash.rateClients"), description: t("workerDash.rateClientsDesc"), icon: Star, color: "var(--warn)" },
+              { href: "/worker/opportunities", label: t("workerDash.viewOpportunities"), description: t("workerDash.viewOpportunitiesDesc"), icon: Briefcase, color: "var(--brand)" },
             ].map((action) => {
               const Icon = action.icon;
               return (
@@ -364,7 +383,7 @@ export default function WorkerDashboardPage() {
                     padding: "14px",
                     borderRadius: "12px",
                     border: "1px solid var(--border)",
-                    background: "#0d1220",
+                    background: "var(--surface)",
                     textDecoration: "none",
                     color: "var(--ink)",
                   }}
@@ -377,7 +396,7 @@ export default function WorkerDashboardPage() {
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
-                      background: `${action.color}18`,
+                      background: `color-mix(in srgb, ${action.color} 12%, transparent)`,
                       color: action.color,
                       flexShrink: 0,
                     }}
@@ -417,7 +436,7 @@ export default function WorkerDashboardPage() {
               <div style={{ background: "var(--raised)", borderRadius: "12px", padding: "14px 12px", textAlign: "center" }}>
                 <div style={{ display: "flex", gap: "2px", justifyContent: "center", marginBottom: "6px" }}>
                   {[1,2,3,4,5].map((n) => (
-                    <Star key={n} size={14} fill={n <= Math.round(avgScore) ? "#fbbf24" : "none"} color={n <= Math.round(avgScore) ? "#fbbf24" : "var(--border)"} />
+                    <Star key={n} size={14} fill={n <= Math.round(avgScore) ? "var(--warn)" : "none"} color={n <= Math.round(avgScore) ? "var(--warn)" : "var(--border)"} aria-hidden="true" />
                   ))}
                 </div>
                 <p style={{ fontSize: "20px", fontWeight: 800, color: "var(--ink)", margin: "0 0 2px" }}>
@@ -502,8 +521,8 @@ export default function WorkerDashboardPage() {
               <div key={item} style={{ height: "190px", borderRadius: "16px", background: "var(--raised)", animation: "pulse 1.5s ease-in-out infinite" }} />
             ))}
           </div>
-        ) : apiError ? (
-          <ErrorState message={renderMessage(apiError, t) ?? ""} />
+        ) : bidsError ? (
+          <ErrorState message={t("workerDash.bidsLoadError")} action={<RetryButton onRetry={load} label={t("workerDash.retry")} />} />
         ) : metrics.active.length === 0 ? (
           <EmptyState
             title={t("workerDash.noActiveJobs")}
@@ -559,7 +578,9 @@ export default function WorkerDashboardPage() {
           </Link>
         </div>
 
-        {loading ? null : metrics.opportunities.length === 0 ? (
+        {loading ? null : apiError ? (
+          <ErrorState message={renderMessage(apiError, t) ?? ""} action={<RetryButton onRetry={load} label={t("workerDash.retry")} />} />
+        ) : metrics.opportunities.length === 0 ? (
           <EmptyState
             title={t("workerDash.noOpportunities")}
             description={t("workerDash.noOpportunitiesDesc")}

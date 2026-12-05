@@ -117,7 +117,7 @@ function createService(input?: {
     upsertComplianceDoc: async () => null,
   };
   const audit = { append: async () => undefined };
-  const service = new FieldOpsService(repo as never, audit as never);
+  const service = new FieldOpsService(repo as never, audit as never, { assertProjectAccess: async () => undefined } as never);
   return { service, repo, getCreatedSession: () => createdSession };
 }
 
@@ -136,7 +136,10 @@ test("field-ops controller methods declare the expected permissions", () => {
     ["resumeTrackerSession", "field-ops:write"],
     ["stopTrackerSession", "field-ops:write"],
     ["listFacts", "field-ops:read"],
+    ["getFact", "field-ops:read"],
     ["createFact", "field-ops:write"],
+    ["updateFact", "field-ops:write"],
+    ["deleteFact", "field-ops:write"],
     ["listVendors", "field-ops:read"],
     ["createVendor", "field-ops:write"],
     ["upsertCompliance", "field-ops:write"],

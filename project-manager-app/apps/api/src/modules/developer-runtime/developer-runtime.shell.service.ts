@@ -1,13 +1,16 @@
-import { exec } from "node:child_process";
-import { promisify } from "node:util";
 import { Injectable } from "@nestjs/common";
-import type {
-  DeveloperRuntimeRunCommandInput,
-  DeveloperRuntimeRunCommandResult,
-  DeveloperRuntimeToolName,
-} from "@semse/schemas";
+import type { DeveloperRuntimeToolName } from "@semse/schemas";
 
-const execAsync = promisify(exec);
+/**
+ * Catálogo de herramientas del Developer Runtime.
+ *
+ * Auditoría 2026-11-25 (B1): aquí existía un `runCommand` que ejecutaba
+ * `exec(input.command)` con `/bin/bash`, el `process.env` completo y sin
+ * allowlist. No tenía llamadores, pero era RCE por diseño si alguien lo
+ * conectaba. Se eliminó: toda ejecución de comandos debe pasar por
+ * `TechnicalRuntimeService.runCommand` (agents/technical-runtime.service.ts),
+ * que usa `parseAllowedCommand` + `execFile` sin shell y un entorno mínimo.
+ */
 
 @Injectable()
 export class DeveloperRuntimeShellService {
@@ -28,23 +31,5 @@ export class DeveloperRuntimeShellService {
       "inspectEnv",
       "requestApproval",
     ];
-  }
-
-  async runCommand(input: DeveloperRuntimeRunCommandInput): Promise<DeveloperRuntimeRunCommandResult> {
-    const startedAt = Date.now();
-    const result = await execAsync(input.command, {
-      cwd: input.cwd,
-      env: input.env ? { ...process.env, ...input.env } : process.env,
-      timeout: input.timeoutMs ?? 30_000,
-      maxBuffer: 1024 * 1024,
-      shell: "/bin/bash",
-    });
-
-    return {
-      exitCode: 0,
-      stdout: result.stdout,
-      stderr: result.stderr,
-      durationMs: Date.now() - startedAt,
-    };
   }
 }
