@@ -69,10 +69,18 @@ export function parseCsv(text) {
   const [header = [], ...body] = nonEmpty;
   const seen = new Set();
   for (const h of header) {
+    if (h.trim() === '') throw new Error('CSV inválido: la cabecera tiene una columna sin nombre');
     if (seen.has(h)) throw new Error(`CSV inválido: columna duplicada «${h}» en la cabecera (cotejo ambiguo)`);
     seen.add(h);
   }
-  return { header, records: body.map((r) => Object.fromEntries(header.map((h, k) => [h, r[k] ?? '']))) };
+  // Una fila más ancha o más estrecha que la cabecera indica corrupción o un delimitador sin comillas:
+  // no se recortan ni se rellenan celdas en silencio.
+  body.forEach((r, k) => {
+    if (r.length !== header.length) {
+      throw new Error(`CSV inválido: la fila ${k + 2} tiene ${r.length} campos y la cabecera ${header.length}`);
+    }
+  });
+  return { header, records: body.map((r) => Object.fromEntries(header.map((h, k) => [h, r[k]]))) };
 }
 
 export function getPath(obj, dotted) {
@@ -222,7 +230,9 @@ export async function verifyPackage(manifest, { baseDir = process.cwd() } = {}) 
   const compare = { compared: 0, distinctComparedIds: 0, missingCsvIds: 0, duplicateCsvIds: 0, ambiguousJsonIds: 0, ambiguousJsonRows: 0, matched: 0, withinTolerance: 0, mismatched: [], onlyInJson: 0, onlyInCsv: 0, toleranceSeconds: cc?.toleranceSeconds ?? 0 };
   if (cc && rc) {
     const csv = parsed.get(cc.role);
+    const absentColumns = csv?.kind === 'csv' ? [cc.idColumn, cc.durationColumn].filter((c) => !csv.header.includes(c)) : [];
     if (csv?.kind !== 'csv') fail('CSV_MISSING', cc.role);
+    else if (absentColumns.length) fail('CSV_COLUMN_MISSING', `${cc.role}: no existe la columna ${absentColumns.map((c) => `«${c}»`).join(', ')} en la cabecera`);
     else {
       // IDs repetidos en el JSON hacen el cotejo ambiguo: no se elige uno, se falla.
       const jsonIdCount = new Map();

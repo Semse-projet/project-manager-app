@@ -183,6 +183,33 @@ describe('plan2 verify-preservation-package (sintético)', () => {
     assert.throws(() => parseCsv('id,s,s\na,1,2\n'), /columna duplicada/);
   });
 
+  it('PARSE_ERROR si una fila del CSV no tiene tantos campos como la cabecera', async () => {
+    await writeFile(path.join(dir, 'wide.json'), JSON.stringify([{ id: 'a', s: 60 }]));
+    await writeFile(path.join(dir, 'wide.csv'), 'id,s\na,60,999\n');
+    const r = await verifyPackage({
+      files: [{ role: 'j', path: 'wide.json' }, { role: 'c', path: 'wide.csv' }],
+      records: { jsonRole: 'j', idField: 'id', durationField: 's', durationUnit: 'seconds' },
+      csv: { role: 'c', idColumn: 'id', durationColumn: 's', durationUnit: 'seconds' },
+      expect: { comparedIds: 1 },
+    }, { baseDir: dir });
+    assert.equal(r.status, 'FAIL');
+    assert.ok(r.findings.some((f) => f.code === 'PARSE_ERROR' && /fila 2 tiene 3 campos/.test(f.detail)));
+    assert.throws(() => parseCsv('id,s\na\n'), /fila 2 tiene 1 campos y la cabecera 2/);
+    assert.throws(() => parseCsv('id,,s\na,1,2\n'), /columna sin nombre/);
+  });
+
+  it('CSV_COLUMN_MISSING si la columna de ID o de duración no está en la cabecera', async () => {
+    await writeFile(path.join(dir, 'nocol.json'), JSON.stringify([{ id: 'a', s: 60 }]));
+    await writeFile(path.join(dir, 'nocol.csv'), 'id,secs\na,60\n');
+    const r = await verifyPackage({
+      files: [{ role: 'j', path: 'nocol.json' }, { role: 'c', path: 'nocol.csv' }],
+      records: { jsonRole: 'j', idField: 'id', durationField: 's', durationUnit: 'seconds' },
+      csv: { role: 'c', idColumn: 'id', durationColumn: 's', durationUnit: 'seconds' },
+    }, { baseDir: dir });
+    assert.equal(r.status, 'FAIL');
+    assert.ok(r.findings.some((f) => f.code === 'CSV_COLUMN_MISSING' && /«s»/.test(f.detail)));
+  });
+
   it('FAIL si el JSON repite un ID (cotejo ambiguo)', async () => {
     await writeFile(path.join(dir, 'amb.json'), JSON.stringify({ entries: [{ id: 'a', s: 60 }, { id: 'a', s: 120 }] }));
     await writeFile(path.join(dir, 'amb.csv'), 'id,s\na,120\n');
