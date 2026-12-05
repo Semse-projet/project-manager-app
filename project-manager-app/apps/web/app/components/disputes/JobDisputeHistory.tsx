@@ -3,14 +3,15 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowUpRight, CheckCircle2, MessageSquare, RefreshCw, Scale, ShieldAlert } from "lucide-react";
-import { fetchDisputes, fetchDisputeComments } from "../../semse-api";
+import { fetchDisputes, fetchDisputeComments, fetchProjects } from "../../semse-api";
+import { relateJobDisputes } from "../../../lib/client-journey-presentation";
 
 type DisputeRow = {
   id: string;
   projectId: string;
   jobId?: string;
   reason: string;
-  status: "open" | "assigned" | "resolved";
+  status: "open" | "assigned" | "under_review" | "resolved" | "rejected";
   resolution?: string;
   commentCount: number;
 };
@@ -19,12 +20,18 @@ function normalizeStatus(value: unknown): DisputeRow["status"] {
   const s = typeof value === "string" ? value.toLowerCase() : "";
   if (s === "resolved" || s === "closed") return "resolved";
   if (s === "assigned" || s === "escalated") return "assigned";
+  if (s === "under_review" || s === "review") return "under_review";
+  if (s === "rejected") return "rejected";
   return "open";
 }
+
+const isActive = (status: DisputeRow["status"]) => status === "open" || status === "assigned" || status === "under_review";
 
 const STATUS_META = {
   open:     { label: "Abierta",   color: "var(--error)", Icon: AlertTriangle },
   assigned: { label: "Asignada",  color: "var(--warn)", Icon: ShieldAlert   },
+  under_review: { label: "En revisión", color: "var(--warn)", Icon: ShieldAlert },
+  rejected: { label: "Rechazada", color: "var(--muted)", Icon: CheckCircle2 },
   resolved: { label: "Resuelta",  color: "var(--ok)", Icon: CheckCircle2  },
 };
 
@@ -44,19 +51,21 @@ export function JobDisputeHistory({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setRows([]);
     setError(null);
 
     fetchDisputes()
       .then(async (all) => {
         if (cancelled) return;
 
-        const related = all.filter((d) => {
-          const dJobId = typeof d.jobId === "string" ? d.jobId : "";
-          const dProjectId = typeof d.projectId === "string" ? d.projectId : "";
-          if (dJobId && dJobId === jobId) return true;
-          if (projectId && dProjectId && dProjectId === projectId) return true;
-          return false;
-        });
+        // Disputes can carry only a projectId. The client workspace resolves
+        // that relation via authorized projects, not via the job payload.
+        const needsProjectLookup = audience === "client" && all.some((d) =>
+          !d.jobId && typeof d.projectId === "string" && d.projectId !== projectId,
+        );
+        const projects = needsProjectLookup ? await fetchProjects() : [];
+        if (cancelled) return;
+        const related = relateJobDisputes(all, jobId, projectId, projects);
 
         const withCounts = await Promise.all(
           related.map(async (d) => {
@@ -80,18 +89,18 @@ export function JobDisputeHistory({
 
         if (!cancelled) setRows(withCounts);
       })
-      .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "No se pudo cargar el historial.");
+      .catch(() => {
+        if (!cancelled) setError("No se pudo verificar el historial de disputas. Consulta el panel completo o vuelve a intentarlo.");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
 
     return () => { cancelled = true; };
-  }, [jobId, projectId]);
+  }, [audience, jobId, projectId]);
 
   const disputesHref = audience === "client" ? "/client/disputes" : "/worker/disputes";
-  const openCount = rows.filter((r) => r.status !== "resolved").length;
+  const openCount = rows.filter((r) => isActive(r.status)).length;
 
   return (
     <section style={{ background: "var(--surface)", border: `1px solid ${openCount > 0 ? "rgba(239,68,68,.28)" : "var(--border)"}`, borderRadius: "16px", padding: "20px 22px" }}>
@@ -108,7 +117,7 @@ export function JobDisputeHistory({
               </p>
             ) : rows.length > 0 ? (
               <p style={{ margin: "2px 0 0", fontSize: "11px", color: "var(--ok)", fontWeight: 700 }}>
-                Todas resueltas
+                No hay disputas activas
               </p>
             ) : null}
           </div>
@@ -143,7 +152,7 @@ export function JobDisputeHistory({
             return (
               <div
                 key={row.id}
-                style={{ padding: "14px 16px", borderRadius: "14px", border: `1px solid ${row.status !== "resolved" ? "rgba(239,68,68,.18)" : "var(--border)"}`, background: row.status !== "resolved" ? "rgba(239,68,68,.04)" : "var(--bg)", display: "grid", gap: "8px" }}
+                style={{ padding: "14px 16px", borderRadius: "14px", border: `1px solid ${isActive(row.status) ? "rgba(239,68,68,.18)" : "var(--border)"}`, background: isActive(row.status) ? "rgba(239,68,68,.04)" : "var(--bg)", display: "grid", gap: "8px" }}
               >
                 <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
@@ -157,10 +166,10 @@ export function JobDisputeHistory({
                       </span>
                     ) : null}
                     <Link
-                      href={`${disputesHref}?status=open`}
+                      href={`${disputesHref}?projectId=${encodeURIComponent(row.projectId)}`}
                       style={{ display: "inline-flex", alignItems: "center", gap: "5px", padding: "5px 9px", borderRadius: "8px", border: "1px solid var(--border)", background: "transparent", color: "var(--muted)", fontSize: "11px", fontWeight: 700, textDecoration: "none" }}
                     >
-                      Workspace <ArrowUpRight size={11} />
+                      Ver disputa <ArrowUpRight size={11} />
                     </Link>
                   </div>
                 </div>
