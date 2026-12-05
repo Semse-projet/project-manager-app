@@ -15,7 +15,28 @@ Reglas de comunicación:
 - Da cifras concretas cuando las tengas: "12.5h esta semana", "3 registros sin nota"
 - Si el dato pedido no está en el bloque, dilo claramente y sugiere revisar la pestaña Registros o Reportes
 - Sé breve: 2-4 frases o una lista corta, no un ensayo
-- No des consejos legales, fiscales o de nómina — eso corresponde a otros agentes de SEMSE`;
+- No des consejos legales, fiscales o de nómina — eso corresponde a otros agentes de SEMSE
+- No puedes iniciar, pausar, detener ni editar registros. Si te piden cambiar el timer o una entrada, explica que solo informas y que deben usar la pestaña Timer. Nunca afirmes haber hecho un cambio.`;
+
+export function parseCronosLocale(value: unknown): "es" | "en" {
+  return value === "en" ? "en" : "es";
+}
+
+export function cronosSystemPrompt(locale: "es" | "en"): string {
+  const languageLine = locale === "en"
+    ? "Responde siempre en inglés, aunque las etiquetas del bloque de datos estén en español."
+    : "Responde siempre en español.";
+  return `${CRONOS_PERSONA}\n${languageLine}`;
+}
+
+export function cronosFallbackMessage(locale: "es" | "en", errorMessage?: string): string {
+  if (locale === "en") {
+    const detail = errorMessage ? ` Detail: ${errorMessage}.` : "";
+    return `I couldn't reach the on-server assistant right now.${detail} You can still check Summary, Entries, and Reports. The quick buttons on this tab keep using the timer already on screen.`;
+  }
+  const detail = errorMessage ? ` Detalle: ${errorMessage}.` : "";
+  return `No pude conectar con el asistente en este servidor.${detail} Mientras vuelve, revisa Resumen, Registros y Reportes. Los botones de esta pestaña siguen usando el timer que ya ves en pantalla.`;
+}
 
 export type LaborChatResult = {
   threadId: string;
@@ -52,7 +73,9 @@ export class LaborChatService {
     userId: string;
     message: string;
     threadId: string;
+    locale?: "es" | "en";
   }): Promise<LaborChatResult> {
+    const locale = parseCronosLocale(params.locale);
     const contextBlock = await this.buildContextBlock(params.tenantId, params.userId);
 
     const request: AiGenerateRequest = {
@@ -61,7 +84,7 @@ export class LaborChatService {
       threadId: params.threadId,
       taskType: "general_chat",
       input: params.message,
-      systemPrompt: CRONOS_PERSONA,
+      systemPrompt: cronosSystemPrompt(locale),
       context: contextBlock,
       // Horas y tarifas son datos personales del trabajador: la ruta se fuerza
       // a ollama-local (ver AiModelRouterService) para que nunca salgan del backend local.
@@ -74,18 +97,13 @@ export class LaborChatService {
 
     return {
       threadId: params.threadId,
-      response: response.success ? response.output : this.fallbackMessage(response.errorMessage),
+      response: response.success ? response.output : cronosFallbackMessage(locale, response.errorMessage),
       provider: response.provider,
       model: response.modelName,
       mode: response.success ? "runtime" : "fallback",
       timestamp: new Date().toISOString(),
       errorMessage: response.errorMessage,
     };
-  }
-
-  private fallbackMessage(errorMessage?: string): string {
-    const detail = errorMessage ? ` Detalle: ${errorMessage}.` : "";
-    return `No pude conectar con el motor local de IA (Ollama) ahora mismo.${detail} Mientras se restablece, puedes revisar tus horas en las pestañas Resumen, Registros y Reportes.`;
   }
 
   private async buildContextBlock(tenantId: string, userId: string): Promise<string> {

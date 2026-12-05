@@ -230,8 +230,12 @@ export async function fetchMonthlySummary(): Promise<MonthlySummaryView> {
 
 // ── Chat (Cronos, vía Ollama local) ────────────────────────────────────────────
 
-export async function sendLaborChatMessage(message: string, threadId?: string): Promise<LaborChatResponse> {
-  return mutateLabor<LaborChatResponse>("/api/semse/labor/chat", { message, threadId });
+export async function sendLaborChatMessage(
+  message: string,
+  threadId?: string,
+  locale?: "es" | "en",
+): Promise<LaborChatResponse> {
+  return mutateLabor<LaborChatResponse>("/api/semse/labor/chat", { message, threadId, locale });
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
