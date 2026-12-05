@@ -156,6 +156,7 @@ const NAV: Record<NavRole, { labelKey: string; color: string; icon: typeof HardH
       { labelKey: "nav.dashboard", href: "/client/dashboard", icon: LayoutDashboard, section: "section.main" },
       { labelKey: "nav.postJob", href: "/client/jobs/new", icon: Plus, section: "section.buyer" },
       { labelKey: "nav.myProjects", href: "/client/jobs", icon: FolderKanban },
+      { labelKey: "nav.receivedProposals", href: "/client/proposals", icon: FileText },
       { labelKey: "nav.aiCopilot", href: "/client/projects", icon: Bot },
       { labelKey: "nav.milestones", href: "/client/milestones", icon: CheckSquare },
       { labelKey: "nav.professionals", href: "/client/professionals", icon: Users },

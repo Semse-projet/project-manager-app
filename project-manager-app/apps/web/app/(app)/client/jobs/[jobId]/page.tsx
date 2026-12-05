@@ -205,12 +205,18 @@ function resolveEvidenceLinks(item: Record<string, unknown>) {
   };
 }
 
+function presentEscrowStatus(status: string) {
+  const labels: Record<string, string> = { PENDING: "Pendiente", FUNDED: "Fondeado", ACTIVE: "Activo", HELD: "Retenido", PARTIALLY_RELEASED: "Liberado en parte", RELEASED: "Liberado", REFUNDED: "Reembolsado", DISPUTED: "En disputa" };
+  return labels[status] ?? "Estado no disponible";
+}
+
 function presentValidationStatus(value?: string) {
   const normalized = (value ?? "").toLowerCase();
-  if (normalized === "passed") return "approved";
-  if (normalized === "failed") return "rejected";
-  if (normalized === "manual_review") return "under_review";
-  return normalized || "pending";
+  if (normalized === "passed" || normalized === "approved") return "Aprobada";
+  if (normalized === "failed" || normalized === "rejected") return "Rechazada";
+  if (normalized === "manual_review" || normalized === "under_review") return "En revisión";
+  if (!normalized || normalized === "pending") return "Pendiente";
+  return "Estado no disponible";
 }
 
 export default function ClientJobDetailPage() {
@@ -224,6 +230,7 @@ export default function ClientJobDetailPage() {
   const [escrow, setEscrow] = useState<Record<string, unknown> | null>(null);
   const [payments, setPayments] = useState<JobPayment[]>([]);
   const [evidence, setEvidence] = useState<JobEvidence[]>([]);
+  const [evidenceUnavailable, setEvidenceUnavailable] = useState(false);
   const [agentSignals, setAgentSignals] = useState<JobAgentSignal[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -251,7 +258,7 @@ export default function ClientJobDetailPage() {
         fetchJob(jobId),
         fetchJobMilestones(jobId).catch(() => []),
         fetchJobEscrow(jobId).catch(() => null),
-        fetchJobEvidence(jobId).catch(() => []),
+        fetchJobEvidence(jobId).catch(() => null),
         fetchJobPayments(jobId).catch(() => []),
         fetchJobAgentSignals(jobId).catch(() => []),
         fetchJobBids(jobId).catch(() => []),
@@ -260,7 +267,8 @@ export default function ClientJobDetailPage() {
       setBids(bidsResult);
       setMilestones(milestonesResult);
       setEscrow(escrowResult);
-      setEvidence(evidenceResult);
+      setEvidence(evidenceResult ?? []);
+      setEvidenceUnavailable(evidenceResult === null);
       setPayments(paymentsResult);
       setAgentSignals(signalsResult);
     } catch (caught) {
@@ -449,7 +457,7 @@ export default function ClientJobDetailPage() {
     accepted:    escrowStatus === "FUNDED" || escrowStatus === "ACTIVE"
       ? { label: "Escrow fondeado — esperando al profesional", detail: "Los fondos ya están protegidos. El profesional puede iniciar el trabajo en cualquier momento.", tone: "var(--ok)" }
       : { label: "Fondea el escrow", detail: "El trabajo fue aceptado. Fondea el escrow para que el profesional pueda comenzar.", tone: "var(--warn)" },
-    in_progress: { label: "Revisa el avance", detail: "El profesional está trabajando. Revisa milestones y evidencia.", tone: "var(--info)" },
+    in_progress: { label: "Revisa el avance", detail: "El profesional está trabajando. Revisa los hitos y la evidencia.", tone: "var(--info)" },
     review:      { label: "Aprueba o pide cambios", detail: "El profesional envió para revisión. Aprueba el milestone o solicita cambios.", tone: "var(--violet)" },
     dispute:     { label: "Disputa activa", detail: "Hay una disputa abierta. El equipo de ops está revisando. Puedes aportar evidencia.", tone: "var(--error)" },
     completed:   { label: "Trabajo completado", detail: "El trabajo se cerró correctamente. Puedes dejar una calificación.", tone: "var(--ok)" },
@@ -741,11 +749,11 @@ export default function ClientJobDetailPage() {
                   {formatMoney(asNumber(job?.budgetMin))} {asNumber(job?.budgetMax) ? `- ${formatMoney(asNumber(job?.budgetMax))}` : ""}
                 </div>
                 <div style={{ fontSize: "11px", color: "var(--brand)", marginTop: "4px" }}>
-                  {escrowStatus || "PENDING"} · abrir contexto →
+                  {presentEscrowStatus(escrowStatus)} · abrir contexto →
                 </div>
               </button>
               <button type="button" onClick={() => setActiveInsight("milestones")} className="row-hover-glow" style={summaryButtonStyle("var(--accent)", "rgba(255,106,0,.1)")}>
-                <div style={{ fontSize: "11px", color: "var(--muted)", marginBottom: "4px" }}>Milestones</div>
+                <div style={{ fontSize: "11px", color: "var(--muted)", marginBottom: "4px" }}>Hitos</div>
                 <div style={{ fontSize: "18px", fontWeight: 800, color: "var(--ink)" }}>{milestoneSummary.approved}/{milestoneSummary.total}</div>
                 <div style={{ fontSize: "11px", color: "var(--accent)", marginTop: "4px" }}>
                   {asString(job?.urgency) ?? "normal"} · abrir contexto →
@@ -839,7 +847,7 @@ export default function ClientJobDetailPage() {
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "10px", marginBottom: "14px" }}>
               {[
-                { label: "Estado", value: escrowStatus || "PENDING" },
+                { label: "Estado", value: presentEscrowStatus(escrowStatus) },
                 { label: "Total", value: formatMoney(fundedAmount) },
                 { label: "Holdback", value: holdbackPct !== undefined ? `${holdbackPct}%` : "—" },
                 { label: "Retenido", value: formatMoney(holdbackAmount) },
@@ -885,7 +893,7 @@ export default function ClientJobDetailPage() {
           <section id="milestones-section" style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "16px", padding: "20px 22px", scrollMarginTop: "80px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", marginBottom: "16px", flexWrap: "wrap" }}>
               <div>
-                <h2 style={{ fontSize: "16px", fontWeight: 800, color: "var(--ink)", margin: 0 }}>Milestones</h2>
+                <h2 style={{ fontSize: "16px", fontWeight: 800, color: "var(--ink)", margin: 0 }}>Hitos</h2>
                 <p style={{ fontSize: "12px", color: "var(--muted)", margin: "4px 0 0" }}>
                   {milestoneSummary.approved}/{milestoneSummary.total} hitos aprobados
                 </p>
@@ -952,7 +960,7 @@ export default function ClientJobDetailPage() {
                   const status = asString(milestone.status) ?? "DRAFT";
                   const meta = MILESTONE_STATUS_META[status] ?? MILESTONE_STATUS_META.DRAFT;
                   const milestoneId = asString(milestone.id) ?? `milestone-${index}`;
-                  const milestoneTitle = asString(milestone.title) ?? "Milestone";
+                  const milestoneTitle = asString(milestone.title) ?? "Hito";
                   const milestoneAmount = asNumber(milestone.amount) ?? 0;
                   const canReview = status === "SUBMITTED" || status === "AWAITING_REVIEW";
                   const canRelease = status === "APPROVED";
@@ -1016,6 +1024,11 @@ export default function ClientJobDetailPage() {
 
                       {canRelease ? (
                         <div style={{ marginTop: "12px" }}>
+                          {escrowStatus === "PENDING" && (
+                            <p style={{ color: "var(--muted)", fontSize: 12 }}>
+                              El hito está aprobado, pero el fondeo figura pendiente. La aprobación no confirma un pago.
+                            </p>
+                          )}
                           <button
                             data-testid={`client-job-open-release-confirmation-${milestoneId}`}
                             onClick={() => setReleaseCandidate({
@@ -1042,7 +1055,10 @@ export default function ClientJobDetailPage() {
               <ShieldCheck size={16} color="var(--brand)" />
               <h2 style={{ fontSize: "16px", fontWeight: 800, color: "var(--ink)", margin: 0 }}>Evidencias</h2>
             </div>
-            {evidence.length === 0 ? (
+            {evidenceUnavailable ? (
+              <ErrorState message="No se pudieron verificar las evidencias de este trabajo."
+                action={<RetryButton onRetry={() => void loadDetail()} />} />
+            ) : evidence.length === 0 ? (
               <div style={{ padding: "18px 20px", borderRadius: "14px", border: "1px dashed var(--border)", color: "var(--muted)", fontSize: "12px" }}>
                 Aún no hay evidencias registradas para este trabajo.
               </div>
@@ -1051,9 +1067,15 @@ export default function ClientJobDetailPage() {
                 {evidence.map((item, index) => {
                   const kind = asString(item.kind) ?? "DOCUMENT";
                   const links = resolveEvidenceLinks(item);
-                  const key = pickString(item.filename, item.originalFilename, links.sourceKey, item.id) ?? `evidence-${index}`;
+                  const key = asString(item.id) ?? `evidence-${index}`;
+                  const filename = pickString(item.filename, item.originalFilename) ?? `Archivo ${index + 1}`;
                   const validationStatus = presentValidationStatus(asString(item.validationStatus));
                   const accessMode = links.previewUrl || links.downloadUrl ? "direct" : "project";
+                  const evidenceMilestoneId = asString(item.milestoneId);
+                  const evidenceMilestone = evidenceMilestoneId
+                    ? milestones.find((milestone) => asString(milestone.id) === evidenceMilestoneId)
+                    : undefined;
+                  const evidenceDescription = pickString(item.caption, item.description);
                   return (
                     <div key={key} style={{ padding: "14px 16px", borderRadius: "14px", border: "1px solid var(--border)", background: "var(--bg)" }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", marginBottom: "12px" }}>
@@ -1067,17 +1089,17 @@ export default function ClientJobDetailPage() {
                       </div>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "2px", flexWrap: "wrap" }}>
                         <div style={{ fontSize: "12px", fontWeight: 600, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "210px" }}>
-                          {key}
+                          {filename}
                         </div>
                         <span style={{ fontSize: "10px", padding: "2px 6px", borderRadius: "4px", background: accessMode === "direct" ? "rgba(16,185,129,.12)" : "rgba(100,116,139,.12)", color: accessMode === "direct" ? "var(--ok)" : "var(--faint)", fontWeight: 700 }}>
                           {accessMode === "direct" ? "Acceso directo" : "Desde proyecto"}
                         </span>
                       </div>
-                      {links.sourceKey ? (
-                        <div style={{ fontSize: "11px", color: "var(--faint)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {links.sourceKey}
-                        </div>
-                      ) : null}
+                      <p style={{ fontSize: 11, color: "var(--muted)" }}>
+                        {evidenceMilestone ? `Hito: ${asString(evidenceMilestone.title) ?? "Sin título"}`
+                          : evidenceMilestoneId ? "Hito asociado: nombre no disponible" : "Sin hito identificado en esta vista"}
+                      </p>
+                      {evidenceDescription ? <p style={{ fontSize: 12 }}>{evidenceDescription}</p> : null}
                       <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "11px", color: "var(--muted)", marginTop: "6px" }}>
                         <Clock3 size={12} />
                         {formatDate(asString(item.createdAt) ?? asString(item.capturedAt))}
@@ -1195,7 +1217,7 @@ export default function ClientJobDetailPage() {
       >
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "10px" }}>
           {[
-            { label: "Estado", value: escrowStatus || "PENDING" },
+            { label: "Estado", value: presentEscrowStatus(escrowStatus) },
             { label: "Total fondeado", value: formatMoney(fundedAmount) },
             { label: "Retenido", value: formatMoney(holdbackAmount) },
             { label: "Liberado", value: formatMoney(releasedAmount) },
@@ -1309,7 +1331,7 @@ export default function ClientJobDetailPage() {
       >
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "10px" }}>
           {[
-            { label: "Archivos totales", value: String(evidence.length) },
+            { label: "Archivos totales", value: evidenceUnavailable ? "No disponible" : String(evidence.length) },
             { label: "Última carga", value: formatDate(asString(latestEvidence?.createdAt) ?? asString(latestEvidence?.capturedAt)) },
             { label: "Ciudad", value: asString(job?.city) ?? asString(job?.location) ?? "—" },
             { label: "Con validación", value: String(evidence.filter((item) => ["approved", "valid"].includes((asString(item.validationStatus) ?? "").toLowerCase())).length) },
@@ -1352,17 +1374,17 @@ export default function ClientJobDetailPage() {
               })()}
             </>
           ) : (
-            <p style={{ fontSize: "12px", color: "var(--muted)" }}>No hay archivos registrados todavía.</p>
+            <p style={{ fontSize: "12px", color: "var(--muted)" }}>{evidenceUnavailable ? "No se pudo verificar si hay archivos." : "No hay archivos registrados todavía."}</p>
           )}
         </div>
         <div style={drawerCard}>
           <p style={{ fontSize: "12px", fontWeight: 700, color: "var(--ink)", marginBottom: "10px" }}>Señal operativa</p>
           <p style={{ fontSize: "12px", color: "var(--muted)", lineHeight: 1.6 }}>
-            {evidence.length === 0
-              ? "Todavía no tienes respaldo visual o documental. Si el profesional ya dijo que terminó algo, pide evidencia antes de aprobar."
-              : evidence.length < 3
-                ? "Hay algo de material, pero todavía el contexto es corto. Conviene revisar fechas, secuencia y tipos de archivo."
-                : "Ya tienes material suficiente para revisar con mejor criterio. Cruza evidencia con milestone y pagos antes de liberar."}
+            {evidenceUnavailable
+              ? "No se pudo consultar la evidencia. Vuelve a cargar el trabajo antes de aprobar."
+              : evidence.length === 0
+                ? "Todavía no hay respaldo visual o documental. Pide evidencia antes de aprobar."
+                : "Revisa qué corresponde a cada hito y qué sigue pendiente. El número de archivos no confirma que la evidencia sea suficiente."}
           </p>
         </div>
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>

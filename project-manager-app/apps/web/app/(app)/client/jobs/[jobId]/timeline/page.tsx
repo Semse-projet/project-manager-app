@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
   Activity, AlertTriangle, Camera, CheckCircle,
@@ -74,15 +75,18 @@ export default function JobTimelinePage() {
   const [gifError, setGifError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [noPlan, setNoPlan] = useState(false);
   const [tab, setTab] = useState<Tab>("actividad");
 
   const loadActivity = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setNoPlan(false);
+    setEvents([]);
     try {
       const [job, projects] = await Promise.all([
         fetchJob(jobId).catch(() => null),
-        fetchBuildOpsProjects().catch(() => [] as Record<string, unknown>[]),
+        fetchBuildOpsProjects(),
       ]);
       if (job) setJobTitle(String((job as unknown as Record<string, unknown>).title ?? "Trabajo"));
 
@@ -93,7 +97,7 @@ export default function JobTimelinePage() {
       });
 
       if (!bopsProject) {
-        setError("Este trabajo no tiene un plan de construcción activo todavía.");
+        setNoPlan(true);
         return;
       }
       const activity = await fetchProjectActivity(String(bopsProject.id ?? ""), 60);
@@ -185,11 +189,17 @@ export default function JobTimelinePage() {
             )}
             {error && (
               <Panel>
-                <Empty icon={Info} title={error} description="Cuando el plan de obra esté activo verás aquí hitos, cambios y evidencias." />
+                <Empty icon={Info} title={error} description="Intenta actualizar. Si el error continúa, vuelve al detalle del trabajo." />
               </Panel>
             )}
             {loading && !error && <Loading label="Cargando actividad…" />}
-            {!loading && !error && events.length === 0 && (
+            {noPlan && !loading && (
+              <Panel>
+                <Empty icon={Info} title="Aún no hay un plan de construcción activo" description="El detalle del trabajo puede tener hitos y evidencias aunque todavía no haya un plan." />
+                <Link href={`/client/jobs/${encodeURIComponent(jobId)}`}>Ver hitos y evidencias del trabajo</Link>
+              </Panel>
+            )}
+            {!loading && !error && !noPlan && events.length === 0 && (
               <Panel>
                 <Empty icon={Clock} title="Aún no hay actividad registrada para este proyecto." />
               </Panel>
