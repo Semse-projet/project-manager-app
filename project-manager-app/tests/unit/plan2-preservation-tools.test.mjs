@@ -8,7 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { applyTransform, parseCsv, toSeconds, verifyPackage } from '../../scripts/plan2/verify-preservation-package.mjs';
-import { diffCollections } from '../../scripts/plan2/diff-site-collections.mjs';
+import { diffCollections, verdictOf } from '../../scripts/plan2/diff-site-collections.mjs';
 import { isInsideCheckout, runStaticEvidence } from '../../scripts/plan2/static-evidence.mjs';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -210,6 +210,23 @@ describe('plan2 verify-preservation-package (sintético)', () => {
     assert.ok(r.findings.some((f) => f.code === 'CSV_COLUMN_MISSING' && /«s»/.test(f.detail)));
   });
 
+  it('PARSE_ERROR si una comilla está mal colocada (no se normaliza "6"0 a 60)', async () => {
+    await writeFile(path.join(dir, 'q.json'), JSON.stringify([{ id: 'a', s: 60 }]));
+    await writeFile(path.join(dir, 'q.csv'), 'id,s\na,"6"0\n');
+    const r = await verifyPackage({
+      files: [{ role: 'j', path: 'q.json' }, { role: 'c', path: 'q.csv' }],
+      records: { jsonRole: 'j', idField: 'id', durationField: 's', durationUnit: 'seconds' },
+      csv: { role: 'c', idColumn: 'id', durationColumn: 's', durationUnit: 'seconds' },
+      expect: { comparedIds: 1 },
+    }, { baseDir: dir });
+    assert.equal(r.status, 'FAIL');
+    assert.ok(r.findings.some((f) => f.code === 'PARSE_ERROR' && /después de la comilla de cierre/.test(f.detail)));
+    assert.throws(() => parseCsv('id,s\na,6"0"\n'), /comilla en mitad de un campo/);
+    assert.throws(() => parseCsv('id,s\na,""x\n'), /después de la comilla de cierre/);
+    assert.deepEqual(parseCsv('id,s\n"a",""\n').records, [{ id: 'a', s: '' }]);
+    assert.deepEqual(parseCsv('id,note\na,"x\ny"\n').records, [{ id: 'a', note: 'x\ny' }]);
+  });
+
   it('FAIL si el JSON repite un ID (cotejo ambiguo)', async () => {
     await writeFile(path.join(dir, 'amb.json'), JSON.stringify({ entries: [{ id: 'a', s: 60 }, { id: 'a', s: 120 }] }));
     await writeFile(path.join(dir, 'amb.csv'), 'id,s\na,120\n');
@@ -325,6 +342,18 @@ describe('plan2 diff-site-collections (sintético)', () => {
     const r = diffCollections({ C: [{ id: 'a', v: 1 }] }, { C: [{ id: 'b', v: 2 }] });
     assert.equal(r.unresolvedCollisions, 0);
     assert.equal(r.orphansRequiringDecision, 2);
+  });
+
+  it('una colección malformada en un snapshot no se trata como vacía', () => {
+    const r = diffCollections({ data: { entries: [], reviews: {} } }, { data: { entries: 'export failed', reviews: {} } });
+    assert.deepEqual(r.malformedCollections, [{ name: 'entries', side: 'b', valueType: 'string' }]);
+    assert.ok(!r.collections.some((c) => c.name === 'entries'));
+    assert.equal(verdictOf(r), 'MALFORMED_COLLECTIONS_DO_NOT_IMPORT');
+    const n = diffCollections({ C: null, D: [] }, { C: [{ id: 'x' }], D: [] });
+    assert.deepEqual(n.malformedCollections, [{ name: 'C', side: 'a', valueType: 'null' }]);
+    const ok = diffCollections({ exportedAt: 'A', C: [] }, { exportedAt: 'B', C: [] });
+    assert.deepEqual(ok.malformedCollections, [], 'metadatos escalares en ambos lados no son colecciones');
+    assert.equal(verdictOf(ok), 'NO_COLLISIONS');
   });
 
   it('claves duplicadas y registros sin clave cuentan como no resueltos', () => {

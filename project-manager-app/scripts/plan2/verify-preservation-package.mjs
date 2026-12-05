@@ -47,21 +47,28 @@ export function parseCsv(text) {
   let cell = '';
   let i = 0;
   let quoted = false;
+  let fieldStart = true; // aún no se ha leído nada del campo actual
+  let afterQuote = false; // se cerró la comilla: solo puede venir un separador o fin de línea
+  let line = 1;
   if (text.charCodeAt(0) === 0xfeff) i = 1; // BOM
   for (; i < text.length; i++) {
     const ch = text[i];
     if (quoted) {
       if (ch === '"') {
-        if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
-      } else cell += ch;
+        if (text[i + 1] === '"') { cell += '"'; i++; } else { quoted = false; afterQuote = true; }
+      } else { if (ch === '\n') line++; cell += ch; }
       continue;
     }
-    if (ch === '"') quoted = true;
-    else if (ch === ',') { row.push(cell); cell = ''; }
+    if (ch === ',') { row.push(cell); cell = ''; fieldStart = true; afterQuote = false; }
     else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && text[i + 1] === '\n') i++;
-      row.push(cell); rows.push(row); row = []; cell = '';
-    } else cell += ch;
+      row.push(cell); rows.push(row); row = []; cell = ''; fieldStart = true; afterQuote = false; line++;
+    } else if (afterQuote) {
+      throw new Error(`CSV inválido: texto después de la comilla de cierre en la línea ${line}`);
+    } else if (ch === '"') {
+      if (!fieldStart) throw new Error(`CSV inválido: comilla en mitad de un campo sin comillas en la línea ${line}`);
+      quoted = true; fieldStart = false;
+    } else { cell += ch; fieldStart = false; }
   }
   if (quoted) throw new Error('CSV inválido: comillas sin cerrar al final del archivo (posible truncado)');
   if (cell !== '' || row.length) { row.push(cell); rows.push(row); }

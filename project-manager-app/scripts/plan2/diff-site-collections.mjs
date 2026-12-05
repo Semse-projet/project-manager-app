@@ -55,11 +55,23 @@ export function collectionsRoot(doc) {
 /** Arreglos se comparan por `key`; objetos-mapa (p. ej. assignments, reviews) por su clave de mapa. */
 function collectionsOf(doc, key) {
   const out = {};
-  for (const [name, v] of Object.entries(collectionsRoot(doc) ?? {})) {
+  const scalars = {};
+  const root = collectionsRoot(doc);
+  for (const [name, v] of Object.entries(root && typeof root === 'object' ? root : {})) {
     if (Array.isArray(v)) out[name] = v;
     else if (v && typeof v === 'object') out[name] = Object.entries(v).map(([k, value]) => ({ [key]: k, value, __mapEntry: true }));
+    else scalars[name] = v;
   }
-  return out;
+  return { out, scalars };
+}
+
+/** Veredicto del informe. Una colección malformada nunca se equipara a una vacía. */
+export function verdictOf(summary) {
+  if (summary.collectionsFoundA === 0 || summary.collectionsFoundB === 0) return 'NO_COLLECTIONS_FOUND';
+  if (summary.malformedCollections?.length) return 'MALFORMED_COLLECTIONS_DO_NOT_IMPORT';
+  if (summary.unresolvedCollisions > 0) return 'COLLISIONS_UNRESOLVED_DO_NOT_IMPORT';
+  if (summary.orphansRequiringDecision > 0) return 'DIFFERENCES_REQUIRE_DECISION';
+  return 'NO_COLLISIONS';
 }
 
 export const canonicalSha256 = (v) => createHash('sha256').update(canonical(v)).digest('hex');
@@ -75,9 +87,15 @@ export function parseCountSpec(spec) {
 }
 
 export function diffCollections(docA, docB, { key = 'id', counts = [] } = {}) {
-  const A = collectionsOf(docA, key);
-  const B = collectionsOf(docB, key);
-  const names = [...new Set([...Object.keys(A), ...Object.keys(B)])].sort();
+  const { out: A, scalars: sa } = collectionsOf(docA, key);
+  const { out: B, scalars: sb } = collectionsOf(docB, key);
+  // Un nombre que es colección en un snapshot y valor no colección en el otro
+  // (p. ej. "export failed" o null) es un snapshot corrupto, no una colección vacía.
+  const malformedCollections = [
+    ...Object.keys(B).filter((n) => n in sa).map((n) => ({ name: n, side: 'a', valueType: sa[n] === null ? 'null' : typeof sa[n] })),
+    ...Object.keys(A).filter((n) => n in sb).map((n) => ({ name: n, side: 'b', valueType: sb[n] === null ? 'null' : typeof sb[n] })),
+  ].sort((x, y) => x.name.localeCompare(y.name) || x.side.localeCompare(y.side));
+  const names = [...new Set([...Object.keys(A), ...Object.keys(B)])].filter((n) => !malformedCollections.some((m) => m.name === n)).sort();
   const collections = [];
   const bodies = [];
   for (const name of names) {
@@ -154,7 +172,7 @@ export function diffCollections(docA, docB, { key = 'id', counts = [] } = {}) {
   const totalCollisions = collections.reduce((s, c) => s + c.classification.conflictos + c.classification.sinClave + c.classification.candidatos, 0);
   // Registros presentes en un solo snapshot también requieren decisión (Plan 2 §8.2).
   const orphans = collections.reduce((s, c) => s + c.classification.huerfanosA + c.classification.huerfanosB, 0);
-  return { collectionsFound: names.length, collectionsFoundA: Object.keys(A).length, collectionsFoundB: Object.keys(B).length, collections, counts: countResults, unresolvedCollisions: totalCollisions, orphansRequiringDecision: orphans, bodies };
+  return { collectionsFound: names.length, collectionsFoundA: Object.keys(A).length, collectionsFoundB: Object.keys(B).length, malformedCollections, collections, counts: countResults, unresolvedCollisions: totalCollisions, orphansRequiringDecision: orphans, bodies };
 }
 
 async function main() {
@@ -174,10 +192,7 @@ async function main() {
     },
     canonicalization: 'claves ordenadas recursivamente, sin espacios, JSON.stringify de JS; puede diferir de otra implementación en escapes no ASCII o formato numérico: cotejar antes de equiparar hashes',
     // Cada snapshot debe aportar colecciones reconocidas por sí mismo.
-    verdict: summary.collectionsFoundA === 0 || summary.collectionsFoundB === 0 ? 'NO_COLLECTIONS_FOUND'
-      : summary.unresolvedCollisions > 0 ? 'COLLISIONS_UNRESOLVED_DO_NOT_IMPORT'
-      : summary.orphansRequiringDecision > 0 ? 'DIFFERENCES_REQUIRE_DECISION'
-      : 'NO_COLLISIONS',
+    verdict: verdictOf(summary),
     ...summary,
   };
   await writeFile(path.resolve(out), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
