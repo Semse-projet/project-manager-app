@@ -12,7 +12,7 @@ date: "2026-10-30"
 > Documento maestro de la spec `api-cost-engine` (v0.3). **Se ha seleccionado la política de diseño comercial y fiscal, NO la aprobación de valores ni tratamiento fiscal de cotizaciones reales.**
 > Decisión y evidencia: [política comercial/fiscal 2026-11-05](./cost-engine.commercial-fiscal-policy-2026-11-05.md).
 > Los expedientes siguen exigiendo validación con datos históricos, especialistas, Legal y asesor fiscal antes de pasar a `DECIDIDA/APPROVED`.
-> **No contiene valores económicos inventados** ni autoriza fusionar #1075, cambiar precios en producción ni activar el motor.
+> **No contiene valores económicos inventados** ni autoriza cambiar precios en producción ni activar el motor (el PR #1075 ya se fusionó el 2026-11-11; la fusión no autoriza ninguna de las dos cosas).
 
 ## Selección de política comercial y fiscal — 2026-11-05
 
