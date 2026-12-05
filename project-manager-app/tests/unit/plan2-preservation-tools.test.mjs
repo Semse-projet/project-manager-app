@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { applyTransform, parseCsv, verifyPackage } from '../../scripts/plan2/verify-preservation-package.mjs';
+import { applyTransform, parseCsv, toSeconds, verifyPackage } from '../../scripts/plan2/verify-preservation-package.mjs';
 import { diffCollections } from '../../scripts/plan2/diff-site-collections.mjs';
 import { isInsideCheckout, runStaticEvidence } from '../../scripts/plan2/static-evidence.mjs';
 
@@ -140,6 +140,47 @@ describe('plan2 verify-preservation-package (sintético)', () => {
     assert.equal(r.status, 'FAIL');
     assert.ok(r.findings.some((f) => f.code === 'INVALID_DURATION'));
     assert.equal(r.summary.invalidDurations, 1);
+  });
+
+  it('FAIL si una duración es solo espacios: no cuenta como cero medido (JSON y CSV)', async () => {
+    await writeFile(path.join(dir, 'blank.json'), JSON.stringify([{ id: 'a', s: '   ' }]));
+    await writeFile(path.join(dir, 'blank.csv'), 'id,s\na,   \n');
+    const r = await verifyPackage({
+      files: [{ role: 'j', path: 'blank.json' }, { role: 'c', path: 'blank.csv' }],
+      records: { jsonRole: 'j', idField: 'id', durationField: 's', durationUnit: 'seconds' },
+      csv: { role: 'c', idColumn: 'id', durationColumn: 's', durationUnit: 'seconds' },
+      expect: { comparedIds: 1 },
+    }, { baseDir: dir });
+    assert.equal(r.status, 'FAIL');
+    assert.ok(r.findings.some((f) => f.code === 'INVALID_DURATION'));
+    assert.equal(r.summary.invalidDurations, 1);
+    assert.ok(r.findings.some((f) => f.code === 'CSV_JSON_MISMATCH'));
+    assert.equal(r.csvComparison.matched, 0);
+  });
+
+  it('toSeconds solo acepta números finitos o texto numérico no vacío', () => {
+    assert.equal(toSeconds('  ', 'seconds'), null);
+    assert.equal(toSeconds(true, 'seconds'), null);
+    assert.equal(toSeconds([60], 'seconds'), null);
+    assert.equal(toSeconds({}, 'seconds'), null);
+    assert.equal(toSeconds('0x10', 'seconds'), null);
+    assert.equal(toSeconds(0, 'seconds'), 0);
+    assert.equal(toSeconds(' 60 ', 'seconds'), 60);
+    assert.equal(toSeconds('1.5', 'minutes'), 90);
+  });
+
+  it('PARSE_ERROR si el CSV repite un nombre de columna (no se elige una en silencio)', async () => {
+    await writeFile(path.join(dir, 'dh.json'), JSON.stringify([{ id: 'a', s: 60 }]));
+    await writeFile(path.join(dir, 'dh.csv'), 'id,s,s\na,999,60\n');
+    const r = await verifyPackage({
+      files: [{ role: 'j', path: 'dh.json' }, { role: 'c', path: 'dh.csv' }],
+      records: { jsonRole: 'j', idField: 'id', durationField: 's', durationUnit: 'seconds' },
+      csv: { role: 'c', idColumn: 'id', durationColumn: 's', durationUnit: 'seconds' },
+      expect: { comparedIds: 1 },
+    }, { baseDir: dir });
+    assert.equal(r.status, 'FAIL');
+    assert.ok(r.findings.some((f) => f.code === 'PARSE_ERROR' && /duplicad/.test(f.message ?? f.detail ?? JSON.stringify(f))));
+    assert.throws(() => parseCsv('id,s,s\na,1,2\n'), /columna duplicada/);
   });
 
   it('FAIL si el JSON repite un ID (cotejo ambiguo)', async () => {

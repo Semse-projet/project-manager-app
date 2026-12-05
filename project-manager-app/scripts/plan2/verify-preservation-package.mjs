@@ -67,6 +67,11 @@ export function parseCsv(text) {
   if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
   const nonEmpty = rows.filter((r) => !(r.length === 1 && r[0] === ''));
   const [header = [], ...body] = nonEmpty;
+  const seen = new Set();
+  for (const h of header) {
+    if (seen.has(h)) throw new Error(`CSV inválido: columna duplicada «${h}» en la cabecera (cotejo ambiguo)`);
+    seen.add(h);
+  }
   return { header, records: body.map((r) => Object.fromEntries(header.map((h, k) => [h, r[k] ?? '']))) };
 }
 
@@ -82,9 +87,14 @@ export function idOf(value) {
   return id.trim() === '' ? null : id;
 }
 
+const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/** Solo números finitos o texto decimal no vacío: espacios, booleanos, arreglos u objetos no son una medida. */
 export function toSeconds(value, unit) {
-  if (value === null || value === undefined || value === '') return null;
-  const n = Number(value);
+  let n;
+  if (typeof value === 'number') n = value;
+  else if (typeof value === 'string' && DECIMAL.test(value.trim())) n = Number(value.trim());
+  else return null;
   if (!Number.isFinite(n)) return null;
   if (unit === 'minutes') return n * 60;
   if (unit === 'hours') return n * 3600;
