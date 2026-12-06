@@ -11,7 +11,7 @@ const SECTIONS = [
     title: "1. Aceptación de los Términos",
     content: `Al acceder o usar la plataforma SEMSE Project (el "Servicio"), ya sea como cliente o como contratista, aceptas quedar vinculado por estas Condiciones del Servicio. Si no estás de acuerdo con alguno de los términos aquí establecidos, no debes utilizar el Servicio.
 
-Estos términos constituyen un acuerdo legal entre tú y SEMSE Project LLC ("SEMSE", "nosotros", "nuestro"). Nos reservamos el derecho de modificar estos términos en cualquier momento, con notificación previa a los usuarios registrados.`,
+Estos términos constituyen un acuerdo legal entre tú y SEMSEPROJET L.L.C., sociedad de responsabilidad limitada de Florida (Florida document number L25000413368) que opera con el nombre comercial SEMSE Project ("SEMSE", "nosotros", "nuestro"). Nos reservamos el derecho de modificar estos términos en cualquier momento, con notificación previa a los usuarios registrados.`,
   },
   {
     id: "descripcion",
@@ -22,7 +22,7 @@ El Servicio incluye:
 • Publicación y búsqueda de proyectos
 • Sistema de propuestas y licitaciones
 • Herramientas de gestión de proyectos por hitos
-• Sistema de escrow para protección de pagos
+• Herramientas de operación en campo para empresas: cuadrillas, tareas, registro de horas y parte diario
 • Módulo de evidencias y documentación
 • Asistente de IA "Prometeo" para análisis y soporte
 • Herramientas profesionales para contratistas (ProTools)`,
@@ -35,24 +35,22 @@ El Servicio incluye:
 3.2 Registro: Debes proporcionar información exacta, completa y actualizada al crear tu cuenta. Eres responsable de mantener la confidencialidad de tus credenciales de acceso.
 
 3.3 Tipos de cuenta:
-• Cliente: Puede publicar proyectos, recibir propuestas, gestionar hitos y liberar pagos.
-• Contratista: Puede enviar propuestas, completar proyectos, subir evidencias y recibir pagos.
+• Cliente: Puede publicar proyectos, recibir propuestas y gestionar hitos.
+• Contratista: Puede enviar propuestas, completar proyectos y subir evidencias.
 • Administrador: Cuenta interna con acceso extendido para gestión de la plataforma.
 
 3.4 Una cuenta no puede ser transferida a terceros sin autorización expresa de SEMSE.`,
   },
   {
     id: "pagos",
-    title: "4. Pagos, Escrow y Comisiones",
-    content: `4.1 Escrow: Los pagos del cliente quedan protegidos en escrow y se liberan únicamente cuando el cliente aprueba un hito como completado. SEMSE actúa como intermediario neutral.
+    title: "4. Pagos",
+    content: `4.1 SEMSE no procesa, recibe, custodia ni retiene pagos entre clientes y contratistas, ni ofrece servicios de escrow, depósito en garantía o protección de fondos. Los pagos de cada proyecto se acuerdan y realizan directamente entre las partes, fuera del Servicio.
 
-4.2 Comisión de plataforma: SEMSE retiene un porcentaje del pago por cada transacción completada. La tarifa vigente se indica al momento de crear el acuerdo.
+4.2 SEMSE no cobra comisiones por transacciones. Si en el futuro el Servicio incorpora pagos, suscripciones o comisiones, se publicarán condiciones específicas y se pedirá tu aceptación antes de aplicarlas.
 
-4.3 Disputas: En caso de disputa, SEMSE puede mediar para determinar si un hito fue completado según lo acordado. La decisión de SEMSE es vinculante para ambas partes.
+4.3 Los hitos, aprobaciones y registros del Servicio son herramientas de organización y evidencia; no constituyen por sí solos una obligación de pago ni una liberación de fondos.
 
-4.4 Reembolsos: Los reembolsos se procesan únicamente en los casos previstos en la política de disputas. Los pagos ya liberados al contratista no son reembolsables salvo orden judicial.
-
-4.5 Impuestos: Cada usuario es responsable de declarar y pagar los impuestos que correspondan a sus ingresos obtenidos a través de la plataforma.`,
+4.4 Impuestos: Cada usuario es responsable de declarar y pagar los impuestos que correspondan a sus ingresos.`,
   },
   {
     id: "contratistas",
@@ -70,11 +68,9 @@ El Servicio incluye:
     title: "6. Obligaciones del Cliente",
     content: `6.1 Información veraz: El cliente debe describir el proyecto de forma honesta y completa para facilitar propuestas precisas.
 
-6.2 Pagos oportunos: El cliente debe depositar los fondos en escrow antes del inicio de cada hito. La demora en el pago puede resultar en suspensión del proyecto.
+6.2 Revisión de hitos: El cliente revisa y aprueba o rechaza los hitos dentro del Servicio. La aprobación registra la conformidad del cliente; las condiciones de pago se rigen por el acuerdo entre las partes.
 
-6.3 Revisión de hitos: El cliente tiene 5 días hábiles para aprobar o rechazar un hito completado. La falta de respuesta dentro de ese plazo se considera aprobación automática.
-
-6.4 Buena fe: El cliente no puede rechazar hitos completados satisfactoriamente de forma injustificada para evadir el pago.`,
+6.3 Buena fe: El cliente no debe rechazar hitos completados satisfactoriamente de forma injustificada.`,
   },
   {
     id: "ia",
@@ -88,7 +84,7 @@ El Servicio incluye:
   {
     id: "propiedad",
     title: "8. Propiedad Intelectual",
-    content: `8.1 El software, diseño, marca y contenido de SEMSE Project son propiedad exclusiva de SEMSE Project LLC y están protegidos por leyes de propiedad intelectual.
+    content: `8.1 El software, diseño, marca y contenido de SEMSE Project son propiedad exclusiva de SEMSEPROJET L.L.C. y están protegidos por leyes de propiedad intelectual.
 
 8.2 Los usuarios conservan la propiedad de los contenidos que publican (fotos, descripiciones de proyectos, documentos), pero otorgan a SEMSE una licencia no exclusiva para usar ese contenido con el propósito de operar y mejorar el Servicio.
 
@@ -101,7 +97,7 @@ El Servicio incluye:
 
 Tus datos son utilizados para:
 • Verificar identidad y prevenir fraudes
-• Procesar pagos y transacciones
+• Registrar la operación de proyectos y equipos de trabajo (horas, tareas, evidencias y partes diarios)
 • Mejorar el Servicio mediante aprendizaje automático
 • Comunicaciones operativas sobre tus proyectos`,
   },
@@ -110,7 +106,6 @@ Tus datos son utilizados para:
     title: "10. Conductas Prohibidas",
     content: `Está prohibido en la plataforma:
 • Publicar información falsa o engañosa
-• Evadir el sistema de pagos acordando transacciones fuera de la plataforma
 • Crear múltiples cuentas para manipular valoraciones o el sistema de reputación
 • Acosar, amenazar o discriminar a otros usuarios
 • Violar leyes locales, estatales o federales aplicables
@@ -130,7 +125,7 @@ En la medida máxima permitida por la ley, SEMSE no será responsable por:
 • Errores en estimaciones generadas por IA
 • Interrupciones del Servicio fuera de nuestro control
 
-La responsabilidad total de SEMSE ante cualquier reclamación no excederá el monto de las comisiones pagadas en los 12 meses anteriores al evento que origina la reclamación.`,
+La responsabilidad total de SEMSE ante cualquier reclamación no excederá el monto que hayas pagado a SEMSE por el Servicio en los 12 meses anteriores al evento que origina la reclamación.`,
   },
   {
     id: "terminacion",
@@ -151,14 +146,14 @@ Cualquier disputa relacionada con el Servicio se resolverá mediante arbitraje v
     title: "14. Contacto",
     content: `Si tienes preguntas sobre estas Condiciones del Servicio puedes contactarnos en:
 
-SEMSE Project LLC
+SEMSEPROJET L.L.C. (SEMSE Project)
 Email: legal@semseproject.com
 Web: semseproject.com`,
   },
 ];
 
 export default function TermsPage() {
-  const lastUpdated = "28 de mayo de 2026";
+  const lastUpdated = "6 de diciembre de 2026";
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "48px 24px 80px" }}>
