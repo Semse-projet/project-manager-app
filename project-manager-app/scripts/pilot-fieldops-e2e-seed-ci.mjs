@@ -74,7 +74,7 @@ try {
   const personal = await org("newhire", "pro");
 
   const boss = await user("boss", company.id, "CLIENT"); // dueño: invita, gestiona y revisa
-  const sup = await user("sup", company.id, "WORKER"); // supervisor (trabajador de la empresa): genera el parte diario
+  await user("sup", company.id, "WORKER"); // supervisor (trabajador de la empresa): genera el parte diario
   const worker = await user("worker", company.id, "WORKER"); // ver cabecera: resultado de BO-03
   await user("newhire", personal.id, "PRO"); // cuenta existente que acepta una invitación
   await user("outsider", other.id, "CLIENT"); // otra empresa del mismo tenant
