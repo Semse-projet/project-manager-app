@@ -22,8 +22,9 @@ El Servicio incluye:
 • Publicación y búsqueda de proyectos
 • Sistema de propuestas y licitaciones
 • Herramientas de gestión de proyectos por hitos
-• Herramientas de operación en campo para empresas: cuadrillas, tareas, registro de horas y parte diario
+• Sistema de escrow para protección de pagos
 • Módulo de evidencias y documentación
+• Herramientas de operación en campo para empresas: cuadrillas, tareas, registro de horas y parte diario
 • Asistente de IA "Prometeo" para análisis y soporte
 • Herramientas profesionales para contratistas (ProTools)`,
   },
@@ -35,22 +36,26 @@ El Servicio incluye:
 3.2 Registro: Debes proporcionar información exacta, completa y actualizada al crear tu cuenta. Eres responsable de mantener la confidencialidad de tus credenciales de acceso.
 
 3.3 Tipos de cuenta:
-• Cliente: Puede publicar proyectos, recibir propuestas y gestionar hitos.
-• Contratista: Puede enviar propuestas, completar proyectos y subir evidencias.
+• Cliente: Puede publicar proyectos, recibir propuestas, gestionar hitos y liberar pagos.
+• Contratista: Puede enviar propuestas, completar proyectos, subir evidencias y recibir pagos.
 • Administrador: Cuenta interna con acceso extendido para gestión de la plataforma.
 
 3.4 Una cuenta no puede ser transferida a terceros sin autorización expresa de SEMSE.`,
   },
   {
     id: "pagos",
-    title: "4. Pagos",
-    content: `4.1 SEMSE no procesa, recibe, custodia ni retiene pagos entre clientes y contratistas, ni ofrece servicios de escrow, depósito en garantía o protección de fondos. Los pagos de cada proyecto se acuerdan y realizan directamente entre las partes, fuera del Servicio.
+    title: "4. Pagos, Escrow y Comisiones",
+    content: `4.1 Escrow: Los pagos del cliente quedan protegidos en escrow y se liberan únicamente cuando el cliente aprueba un hito como completado. SEMSE actúa como intermediario neutral.
 
-4.2 SEMSE no cobra comisiones por transacciones. Si en el futuro el Servicio incorpora pagos, suscripciones o comisiones, se publicarán condiciones específicas y se pedirá tu aceptación antes de aplicarlas.
+4.2 Comisión de plataforma: SEMSE retiene un porcentaje del pago por cada transacción completada. La tarifa vigente se indica al momento de crear el acuerdo.
 
-4.3 Los hitos, aprobaciones y registros del Servicio son herramientas de organización y evidencia; no constituyen por sí solos una obligación de pago ni una liberación de fondos.
+4.3 Disputas: En caso de disputa, SEMSE puede mediar para determinar si un hito fue completado según lo acordado. La decisión de SEMSE es vinculante para ambas partes.
 
-4.4 Impuestos: Cada usuario es responsable de declarar y pagar los impuestos que correspondan a sus ingresos.`,
+4.4 Reembolsos: Los reembolsos se procesan únicamente en los casos previstos en la política de disputas. Los pagos ya liberados al contratista no son reembolsables salvo orden judicial.
+
+4.5 Impuestos: Cada usuario es responsable de declarar y pagar los impuestos que correspondan a sus ingresos obtenidos a través de la plataforma.
+
+4.6 Pagos entre una empresa y sus trabajadores: El escrow descrito en este apartado aplica a la contratación entre clientes y profesionales dentro del Servicio. Cuando una empresa usa SEMSE para organizar a sus trabajadores o cuadrillas (tareas, registro de horas y parte diario), SEMSE no paga salarios ni honorarios, no retiene ni custodia esos fondos y no interviene en ellos. La empresa paga a sus trabajadores por los medios que acuerde con ellos (por ejemplo, cheque, transferencia bancaria, Zelle, Cash App o efectivo), y es la única responsable de esos pagos, de su cálculo y de sus obligaciones laborales y fiscales. Las horas y los partes diarios registrados en SEMSE son información de apoyo para la empresa y no constituyen una nómina ni una orden de pago.`,
   },
   {
     id: "contratistas",
@@ -68,9 +73,11 @@ El Servicio incluye:
     title: "6. Obligaciones del Cliente",
     content: `6.1 Información veraz: El cliente debe describir el proyecto de forma honesta y completa para facilitar propuestas precisas.
 
-6.2 Revisión de hitos: El cliente revisa y aprueba o rechaza los hitos dentro del Servicio. La aprobación registra la conformidad del cliente; las condiciones de pago se rigen por el acuerdo entre las partes.
+6.2 Pagos oportunos: El cliente debe depositar los fondos en escrow antes del inicio de cada hito. La demora en el pago puede resultar en suspensión del proyecto.
 
-6.3 Buena fe: El cliente no debe rechazar hitos completados satisfactoriamente de forma injustificada.`,
+6.3 Revisión de hitos: El cliente tiene 5 días hábiles para aprobar o rechazar un hito completado. La falta de respuesta dentro de ese plazo se considera aprobación automática.
+
+6.4 Buena fe: El cliente no puede rechazar hitos completados satisfactoriamente de forma injustificada para evadir el pago.`,
   },
   {
     id: "ia",
@@ -97,7 +104,7 @@ El Servicio incluye:
 
 Tus datos son utilizados para:
 • Verificar identidad y prevenir fraudes
-• Registrar la operación de proyectos y equipos de trabajo (horas, tareas, evidencias y partes diarios)
+• Procesar pagos y transacciones
 • Mejorar el Servicio mediante aprendizaje automático
 • Comunicaciones operativas sobre tus proyectos`,
   },
@@ -106,6 +113,7 @@ Tus datos son utilizados para:
     title: "10. Conductas Prohibidas",
     content: `Está prohibido en la plataforma:
 • Publicar información falsa o engañosa
+• Evadir el sistema de pagos acordando transacciones fuera de la plataforma
 • Crear múltiples cuentas para manipular valoraciones o el sistema de reputación
 • Acosar, amenazar o discriminar a otros usuarios
 • Violar leyes locales, estatales o federales aplicables
@@ -125,7 +133,7 @@ En la medida máxima permitida por la ley, SEMSE no será responsable por:
 • Errores en estimaciones generadas por IA
 • Interrupciones del Servicio fuera de nuestro control
 
-La responsabilidad total de SEMSE ante cualquier reclamación no excederá el monto que hayas pagado a SEMSE por el Servicio en los 12 meses anteriores al evento que origina la reclamación.`,
+La responsabilidad total de SEMSE ante cualquier reclamación no excederá el monto de las comisiones pagadas en los 12 meses anteriores al evento que origina la reclamación.`,
   },
   {
     id: "terminacion",
