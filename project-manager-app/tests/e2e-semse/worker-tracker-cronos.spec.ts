@@ -1,0 +1,84 @@
+import { test, expect } from "@playwright/test";
+import { loginAs } from "./utils/auth";
+
+test.describe("Time Tracker — Cronos", () => {
+  test("preguntas rápidas, Enter y reintento sin tocar el timer", async ({ page }) => {
+    test.setTimeout(60_000);
+    await loginAs(page, "worker");
+    await page.goto("/worker/tracker");
+
+    await page.getByTestId("tracker-tab-asistente").click();
+    await expect(page.getByTestId("cronos-welcome")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("cronos-read-only")).toContainText(/No inicia, pausa ni edita/);
+    await expect(page.getByTestId("cronos-prompt-today")).toBeVisible();
+    await expect(page.getByTestId("cronos-prompt-week")).toContainText("Resumen de la semana");
+
+    const timerMutations: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() !== "POST" && request.method() !== "PATCH") return;
+      if (/\/labor\/timer|\/time-tracker\/sessions|\/labor\/entries/.test(request.url())) {
+        timerMutations.push(`${request.method()} ${request.url()}`);
+      }
+    });
+
+    await page.getByTestId("cronos-prompt-today").click();
+    const direct = page.getByTestId("labor-chat-assistant-message").last();
+    await expect(direct).toContainText(/Hoy llevas|Todavía no tengo las horas de hoy/);
+    await expect(direct).toContainText("Del tracker");
+
+    let calls = 0;
+    await page.route("**/api/semse/labor/chat", async (route) => {
+      calls += 1;
+      const body = route.request().postDataJSON() as { message?: string; locale?: string };
+      expect(body.locale).toBe("es");
+      if (calls === 1) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { message: "down" } }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          requestId: "e2e-cronos",
+          data: {
+            threadId: "thread-e2e",
+            response: "Tu proyecto con más horas es **Obra Norte** con 12.5h.",
+            provider: "ollama",
+            model: "qwen",
+            mode: "runtime",
+            timestamp: new Date().toISOString(),
+          },
+        }),
+      });
+    });
+
+    const input = page.getByTestId("labor-chat-input");
+    await input.fill("¿Qué proyecto tiene más horas?");
+    await input.press("Enter");
+    await expect(page.getByTestId("cronos-error")).toBeVisible();
+    await expect(page.getByTestId("labor-chat-user-message").last()).toContainText("¿Qué proyecto tiene más horas?");
+    await expect(page.getByTestId("cronos-thinking")).toHaveCount(0);
+
+    await page.getByTestId("cronos-retry").click();
+    await expect(page.getByTestId("labor-chat-assistant-message").last()).toContainText("12.5h");
+    await expect(page.getByTestId("labor-chat-user-message").filter({ hasText: "¿Qué proyecto tiene más horas?" })).toHaveCount(1);
+    expect(calls).toBe(2);
+    expect(timerMutations).toEqual([]);
+  });
+
+  test("el mismo tab habla inglés cuando la preferencia es en", async ({ page, baseURL }) => {
+    test.setTimeout(60_000);
+    await loginAs(page, "worker");
+    const url = baseURL ?? "http://localhost:3000";
+    await page.context().addCookies([{ name: "semse-language", value: "en", url }]);
+    await page.goto("/worker/tracker");
+    await page.getByTestId("tracker-tab-asistente").click();
+    await expect(page.getByTestId("cronos-welcome")).toContainText("Hi, I'm Cronos", { timeout: 20_000 });
+    await expect(page.getByTestId("cronos-prompt-week")).toContainText("Week summary");
+    await expect(page.getByTestId("cronos-read-only")).toContainText("does not start, pause, or edit");
+  });
+});
