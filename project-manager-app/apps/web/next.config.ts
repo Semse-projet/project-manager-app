@@ -107,7 +107,8 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   eslint: {
-    ignoreDuringBuilds: true,
+    // Auditoría 2026-11-25 (B6): el build ya no ignora errores de lint.
+    ignoreDuringBuilds: false,
   },
   transpilePackages: ["@semse/ui", "@semse/schemas", "@semse/agents"],
   experimental: {

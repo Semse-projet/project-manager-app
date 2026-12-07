@@ -1,0 +1,40 @@
+title = "SEMSE gitleaks allowlist"
+
+[extend]
+useDefault = true
+
+# The signed-file-access unit test already uses this string as its SECRET
+# constant. A later commit repeated it as a literal, which generic-api-key
+# treats as a new leak. It is a fixture, not a credential.
+[[allowlists]]
+description = "signed-file-access test fixture"
+paths = ['''project-manager-app/apps/api/test/signed-file-access\.test\.ts''']
+regexTarget = "secret"
+regexes = ['''primary-secret-0123456789''']
+
+# Triage 2026-12-07 (secret-scan de #1211 y #989). Todos los hallazgos venían
+# del diff first-parent de los merges de main en esas ramas: contenido que ya
+# estaba en main. Ninguno es credencial: fixtures de pruebas, IDs públicos de
+# Railway, un SHA de git, un flag de grep y prosa de specs.
+# Se permiten por VALOR EXACTO y sin `paths`: un allowlist global con `paths`
+# hace que gitleaks salte el archivo entero (aun con condition = "AND"), y eso
+# ocultaría un secreto real que se agregue después en esos archivos.
+[[allowlists]]
+description = "valores no secretos confirmados en el triage 2026-12-07"
+regexTarget = "secret"
+regexes = [
+  # fixtures de pruebas (apps/api/test/*)
+  '''^dec-r1-private-test-signing-secret-32-chars$''',
+  '''^ephemeral-mcp-s1-test-signing-secret-$''',
+  '''^Otra-clave-123$''',
+  '''^sk_live_SECRETVALUE$''',
+  '''^mk_1U9uuSECRETISH$''',
+  # IDs de Railway (deployment API y servicio API) y SHA de git en evidencias
+  '''^f55ce430-764b-46bc-8d59-bf984e344462$''',
+  '''^2bd1bd3f-9aa1-4fc3-a714-4cf90c52c770$''',
+  '''^8163825c87d06288aa4faa31057361257f29ec44$''',
+  # flag de grep en agents/technical-runtime.service.ts
+  '''^--exclude-dir=\.git$''',
+  # prosa en specs universal-connector-trust ("secret leak, Policy/Approval bypass")
+  '''^Policy/Approval$''',
+]

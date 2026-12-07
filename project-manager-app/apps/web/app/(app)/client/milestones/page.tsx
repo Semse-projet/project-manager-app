@@ -5,15 +5,15 @@
  * Vista de todos los hitos de pago por proyecto activo
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useLanguage } from "../../../../lib/language-context";
 import { CheckSquare, Clock, DollarSign, ChevronDown, ChevronRight, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { ErrorState, HtmlInCanvasPanel } from "@semse/ui";
+import { ActionErrorBanner, RetryButton } from "../../../components/feedback/ActionErrorBanner";
 import { fetchJobMilestones, fetchJobs, mutateMilestone } from "../../../semse-api";
 import { ClientPageHeader } from "../../../components/client/ClientPageHeader";
 import { NotificationBanner } from "../../../components/notifications/NotificationBanner";
-import { CLIENT_ROUTES } from "../../../lib/client-routes";
 import { MilestoneTrackerCard } from "@/components/milestones/MilestoneTrackerCard";
 import { MilestoneGovernancePanel } from "@/components/milestones/MilestoneGovernancePanel";
 import { MilestoneEvidenceUploader } from "@/components/milestones/MilestoneEvidenceUploader";
@@ -39,6 +39,10 @@ export default function ClientMilestonesPage() {
   }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Errores de aprobar/rechazar: no reemplazan la lista, se muestran arriba.
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [failedJobs, setFailedJobs] = useState(0);
 
   const toggle = (id: string) => setExpanded(e => ({ ...e, [id]: !e[id] }));
 
@@ -48,14 +52,15 @@ export default function ClientMilestonesPage() {
     try {
       const jobs = await fetchJobs();
       const activeJobs = jobs.filter((job) => ["in_progress", "review", "accepted"].includes(job.status));
-      const milestoneRows = await Promise.all(
+      // Si fallan los hitos de un trabajo, se muestran los demás y se avisa.
+      const settled = await Promise.allSettled(
         activeJobs.map(async (job) => ({
           job,
           milestones: (await fetchJobMilestones(job.id)).map((item) => {
             const record = item as Record<string, unknown>;
             return {
               id: String(record.id),
-              title: String(record.title ?? "Milestone"),
+              title: typeof record.title === "string" && record.title.trim() ? record.title.trim() : "Hito sin título",
               amount: typeof record.amount === "number" ? record.amount : Number(record.amount ?? 0),
               status: typeof record.status === "string" ? record.status : "DRAFT",
               sequence: typeof record.sequence === "number" ? record.sequence : Number(record.sequence ?? 0),
@@ -64,6 +69,8 @@ export default function ClientMilestonesPage() {
           })
         }))
       );
+      const milestoneRows = settled.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+      setFailedJobs(settled.length - milestoneRows.length);
 
       const nextGroups = milestoneRows
         .filter((entry) => entry.milestones.length > 0)
@@ -77,7 +84,7 @@ export default function ClientMilestonesPage() {
       setGroups(nextGroups);
       setExpanded(Object.fromEntries(nextGroups.map((group) => [group.jobId, true])));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudieron cargar los milestones.");
+      setError("No se pudieron cargar tus hitos de pago. Revisa tu conexión e inténtalo de nuevo.");
     } finally {
       setLoading(false);
     }
@@ -91,7 +98,8 @@ export default function ClientMilestonesPage() {
     const allMilestones = groups.flatMap((group) => group.milestones);
     const completed = allMilestones.filter((item) => item.status === "APPROVED" || item.status === "PAID").length;
     const inProgress = allMilestones.filter((item) => item.status === "SUBMITTED" || item.status === "AWAITING_REVIEW").length;
-    const escrow = allMilestones.reduce((sum, item) => sum + (item.amount ?? 0), 0);
+    // Solo lo que aún no se ha pagado: antes sumaba también los hitos ya pagados.
+    const escrow = allMilestones.filter((item) => item.status !== "PAID").reduce((sum, item) => sum + (item.amount ?? 0), 0);
     return { completed, inProgress, escrow };
   }, [groups]);
 
@@ -160,17 +168,34 @@ export default function ClientMilestonesPage() {
   }, [openMilestoneIds, milestoneDetails, loadMilestoneDetail]);
 
   async function handleTrackerAction(milestoneId: string, action: "submit" | "approve" | "reject" | "request-changes", payload?: { comment?: string }) {
+    setActionError(null);
+    setNotice(null);
     try {
       await mutateMilestone(milestoneId, action as any, payload?.comment ? { reason: payload.comment } : undefined);
-      await loadMilestones();
-      // Reload detail
-      setMilestoneDetails(prev => { const next = { ...prev }; delete next[milestoneId]; return next; });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudo actualizar el milestone.");
+      setActionError(
+        action === "approve"
+          ? "No se pudo aprobar el hito. Revisa tu conexión e inténtalo de nuevo."
+          : "No se pudo enviar tu respuesta sobre el hito. Revisa tu conexión e inténtalo de nuevo; tu comentario se conserva.",
+      );
+      // La tarjeta conserva el comentario solo si la acción falla.
+      throw caught;
     }
+    const title = groups.flatMap((group) => group.milestones).find((item) => item.id === milestoneId)?.title ?? "El hito";
+    setNotice(
+      action === "approve"
+        ? `«${title}» aprobado. El pago queda habilitado para liberarse al profesional.`
+        : action === "reject"
+          ? `«${title}» rechazado. El profesional verá tu motivo.`
+          : action === "request-changes"
+            ? `Pediste cambios en «${title}». El profesional verá tu comentario.`
+            : `«${title}» actualizado.`,
+    );
+    setMilestoneDetails(prev => { const next = { ...prev }; delete next[milestoneId]; return next; });
+    await loadMilestones();
   }
 
-  const card: React.CSSProperties = {
+  const card: CSSProperties = {
     background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "12px", overflow: "hidden",
   };
 
@@ -185,17 +210,17 @@ export default function ClientMilestonesPage() {
       />
 
       {/* Summary */}
-      <HtmlInCanvasPanel as="section" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "10px", marginBottom: "24px" }} canvasClassName="rounded-2xl" minHeight={120}>
+      <HtmlInCanvasPanel as="section" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))", gap: "10px", marginBottom: "24px" }} canvasClassName="rounded-2xl" minHeight={120}>
         {[
           { label: "Hitos completados", value: String(summary.completed), color: "var(--ok)", icon: CheckSquare },
           { label: "En progreso", value: String(summary.inProgress), color: "var(--brand)", icon: Clock },
-          { label: "Fondos en escrow", value: `$${summary.escrow.toLocaleString()}`, color: "var(--accent)", icon: DollarSign },
+          { label: "Pendiente de pagar", value: `$${summary.escrow.toLocaleString("es-MX")}`, color: "var(--accent)", icon: DollarSign },
         ].map(s => {
           const Icon = s.icon;
           return (
             <div key={s.label} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "12px", padding: "14px 16px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
-                <Icon size={15} color={s.color} />
+                <Icon size={15} color={s.color} aria-hidden="true" />
                 <p style={{ fontSize: "11px", color: "var(--muted)", fontWeight: 600 }}>{s.label.toUpperCase()}</p>
               </div>
               <p style={{ fontSize: "22px", fontWeight: 800, color: s.color }}>{s.value}</p>
@@ -203,6 +228,21 @@ export default function ClientMilestonesPage() {
           );
         })}
       </HtmlInCanvasPanel>
+
+      <div style={{ display: "grid", gap: "10px", marginBottom: actionError || notice || (!loading && !error && failedJobs > 0) ? "16px" : 0 }}>
+        <ActionErrorBanner message={actionError} onDismiss={() => setActionError(null)} />
+        {notice ? (
+          <div role="status" data-testid="client-milestones-notice" style={{ padding: "12px 14px", borderRadius: "12px", border: "1px solid color-mix(in srgb, var(--ok) 30%, transparent)", background: "color-mix(in srgb, var(--ok) 8%, transparent)", color: "var(--ok)", fontSize: "13px", fontWeight: 600 }}>
+            {notice}
+          </div>
+        ) : null}
+        {!loading && !error && failedJobs > 0 ? (
+          <div role="status" data-testid="client-milestones-partial" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexWrap: "wrap", padding: "12px 14px", borderRadius: "12px", border: "1px solid color-mix(in srgb, var(--warn) 35%, transparent)", background: "color-mix(in srgb, var(--warn) 8%, transparent)", color: "var(--ink)", fontSize: "13px" }}>
+            <span>No se pudieron cargar los hitos de {failedJobs === 1 ? "1 trabajo" : `${failedJobs} trabajos`}. Lo demás está al día.</span>
+            <RetryButton onRetry={() => void loadMilestones()} />
+          </div>
+        ) : null}
+      </div>
 
       {/* Milestone Groups */}
       {loading ? (
@@ -212,50 +252,18 @@ export default function ClientMilestonesPage() {
           ))}
         </div>
       ) : error ? (
-        <ErrorState message={error} />
-      ) : groups.length === 0 ? (
-        <div style={{ textAlign: "center", padding: "48px 24px", borderRadius: "12px", border: "1px dashed var(--border)", background: "var(--bg)" }}>
-          <p style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)", marginBottom: "8px" }}>No tienes hitos de pago activos</p>
-          <p style={{ fontSize: "13px", color: "var(--muted)", marginBottom: "20px" }}>Cuando tengas trabajos en curso, sus hitos aparecerán aquí.</p>
-          <Link
-            href={CLIENT_ROUTES.jobs}
-            style={{
-              display: "inline-flex", alignItems: "center", gap: "6px",
-              padding: "10px 16px", borderRadius: "9px",
-              background: "linear-gradient(135deg, var(--brand), var(--brand-dark))",
-              color: "#fff", textDecoration: "none", fontSize: "13px", fontWeight: 700,
-            }}
-          >
-            Ver mis trabajos
-          </Link>
-        </div>
-      ) : groups.length === 0 ? (
+        <ErrorState message={error} action={<RetryButton onRetry={() => void loadMilestones()} />} />
+      ) : groups.length === 0 && failedJobs === 0 ? (
         <HtmlInCanvasPanel
           as="section"
-          style={{
-            minHeight: "260px",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "10px",
-            padding: "32px",
-            textAlign: "center",
-          }}
+          data-testid="client-milestones-empty"
+          style={{ minHeight: "260px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "10px", padding: "32px", textAlign: "center" }}
           canvasClassName="rounded-2xl"
           minHeight={260}
         >
           <div
             aria-hidden="true"
-            style={{
-              width: "44px",
-              height: "44px",
-              display: "grid",
-              placeItems: "center",
-              borderRadius: "12px",
-              background: "color-mix(in srgb, var(--brand) 12%, transparent)",
-              color: "var(--brand)",
-            }}
+            style={{ width: "44px", height: "44px", display: "grid", placeItems: "center", borderRadius: "12px", background: "color-mix(in srgb, var(--brand) 12%, transparent)", color: "var(--brand)" }}
           >
             <CheckSquare size={22} />
           </div>
@@ -267,7 +275,7 @@ export default function ClientMilestonesPage() {
           </p>
           <Link
             href="/client/jobs"
-            style={{ marginTop: "4px", color: "var(--brand)", fontSize: "13px", fontWeight: 700, textDecoration: "none" }}
+            style={{ marginTop: "4px", display: "inline-flex", alignItems: "center", minHeight: "40px", color: "var(--brand)", fontSize: "13px", fontWeight: 700, textDecoration: "none" }}
           >
             Ver mis proyectos
           </Link>
@@ -282,45 +290,45 @@ export default function ClientMilestonesPage() {
 
           return (
             <div key={group.jobId} style={card}>
-              {/* Group Header */}
-              <button
-                onClick={() => toggle(group.jobId)}
-                style={{
-                  width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between",
-                  padding: "16px 18px", border: "none", background: "transparent", cursor: "pointer",
-                  borderBottom: isOpen ? "1px solid var(--border)" : "none",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                  {isOpen ? <ChevronDown size={15} color="var(--muted)" /> : <ChevronRight size={15} color="var(--muted)" />}
-                  <div style={{ textAlign: "left" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <p style={{ fontSize: "14px", fontWeight: 700, color: "var(--ink)" }}>{group.jobTitle}</p>
-                      <Link
-                        href={`/client/jobs/${group.jobId}`}
-                        onClick={e => e.stopPropagation()}
-                        style={{ display: "inline-flex", alignItems: "center", color: "var(--brand)", opacity: 0.7, textDecoration: "none" }}
-                        title="Ver detalle del trabajo"
-                      >
-                        <ArrowUpRight size={13} />
-                      </Link>
-                    </div>
-                    <p style={{ fontSize: "11px", color: "var(--muted)", marginTop: "2px" }}>
-                      {done}/{total} hitos · ${group.totalBudget.toLocaleString()} total
-                    </p>
-                  </div>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                  <div style={{ width: "80px", height: "4px", borderRadius: "2px", background: "var(--border)", overflow: "hidden" }}>
-                    <div style={{ height: "100%", width: `${pct}%`, background: "var(--brand)", borderRadius: "2px" }} />
-                  </div>
-                  <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--brand)", minWidth: "32px" }}>{pct}%</span>
-                </div>
-              </button>
+              {/* Group Header: el enlace ya no va dentro del botón (HTML inválido para lectores de pantalla). */}
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "0 12px 0 0", borderBottom: isOpen ? "1px solid var(--border)" : "none", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  aria-expanded={isOpen}
+                  aria-controls={`milestones-${group.jobId}`}
+                  onClick={() => toggle(group.jobId)}
+                  style={{
+                    flex: "1 1 240px", minWidth: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px",
+                    padding: "16px 18px", border: "none", background: "transparent", cursor: "pointer", textAlign: "left",
+                  }}
+                >
+                  <span style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
+                    {isOpen ? <ChevronDown size={15} color="var(--muted)" aria-hidden="true" /> : <ChevronRight size={15} color="var(--muted)" aria-hidden="true" />}
+                    <span style={{ minWidth: 0 }}>
+                      <span style={{ display: "block", fontSize: "14px", fontWeight: 700, color: "var(--ink)", overflowWrap: "anywhere" }}>{group.jobTitle}</span>
+                      <span style={{ display: "block", fontSize: "11px", color: "var(--muted)", marginTop: "2px" }}>
+                        {done}/{total} hitos aprobados · ${group.totalBudget.toLocaleString("es-MX")} total
+                      </span>
+                    </span>
+                  </span>
+                  <span style={{ display: "flex", alignItems: "center", gap: "10px", flexShrink: 0 }}>
+                    <span aria-hidden="true" style={{ width: "64px", height: "4px", borderRadius: "2px", background: "var(--border)", overflow: "hidden" }}>
+                      <span style={{ display: "block", height: "100%", width: `${pct}%`, background: "var(--brand)", borderRadius: "2px" }} />
+                    </span>
+                    <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--brand)", minWidth: "32px" }}>{pct}%</span>
+                  </span>
+                </button>
+                <Link
+                  href={`/client/jobs/${group.jobId}`}
+                  style={{ display: "inline-flex", alignItems: "center", gap: "4px", minHeight: "40px", padding: "0 10px", borderRadius: "8px", color: "var(--brand)", fontSize: "12px", fontWeight: 700, textDecoration: "none" }}
+                >
+                  Ver trabajo <ArrowUpRight size={13} aria-hidden="true" />
+                </Link>
+              </div>
 
               {/* Milestones — use MilestoneTrackerCard for evidence + approval flow */}
               {isOpen && (
-                <div style={{ padding: "8px 12px", display: "grid", gap: "8px" }}>
+                <div id={`milestones-${group.jobId}`} style={{ padding: "8px 12px", display: "grid", gap: "8px" }}>
                   {group.milestones.map((m, i) => {
                     const detail = milestoneDetails[m.id];
                     const showGovernance = ["SUBMITTED", "AWAITING_REVIEW", "APPROVED"].includes(m.status ?? "");

@@ -65,3 +65,11 @@ Thumbs.db
 /semse-mobile-app/
 /semse-storage/
 /semse/
+
+# Python bytecode (auditoría 2026-11-25, B6)
+__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# Scripts temporales de humo sueltos (auditoría 2026-11-25, B6)
+tmp-*.mjs

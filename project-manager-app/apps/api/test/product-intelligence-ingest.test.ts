@@ -27,18 +27,22 @@ function makeBatch(overrides: Partial<ProductEventBatch> = {}): ProductEventBatc
 
 type Call = { model: string; op: string; args: unknown };
 
-function makeFakePrisma(state: { existingBatch?: boolean } = {}) {
+function makeFakePrisma(state: { existingBatch?: boolean; duplicateInsert?: boolean } = {}) {
   const calls: Call[] = [];
   const record = (model: string, op: string) => async (args: unknown) => {
     calls.push({ model, op, args });
     if (model === "productIngestBatch" && op === "findUnique") {
       return state.existingBatch ? { batchId: "x" } : null;
     }
+    if (model === "productIngestBatch" && op === "createMany") {
+      return { count: state.duplicateInsert ? 0 : 1 };
+    }
     if (op === "deleteMany") return { count: 3 };
+    if (op === "createMany") return { count: 1 };
     return {};
   };
   const tx = {
-    productIngestBatch: { create: record("productIngestBatch", "create") },
+    productIngestBatch: { createMany: record("productIngestBatch", "createMany") },
     productSession: { upsert: record("productSession", "upsert") },
     productEvent: { createMany: record("productEvent", "createMany") },
   };
@@ -50,7 +54,7 @@ function makeFakePrisma(state: { existingBatch?: boolean } = {}) {
     productEvent: { deleteMany: record("productEvent", "deleteMany") },
     productSession: { deleteMany: record("productSession", "deleteMany") },
     frictionSignal: { deleteMany: record("frictionSignal", "deleteMany") },
-    $transaction: async (fn: (t: typeof tx) => Promise<void>) => fn(tx),
+    $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
   };
   return { prisma, calls };
 }
@@ -61,9 +65,21 @@ test("ingest inserta batch, sesión y eventos", async () => {
   const result = await service.ingest("tenant_default", makeBatch());
   assert.deepEqual(result, { accepted: 1, duplicated: false });
   const ops = calls.map((c) => `${c.model}.${c.op}`);
-  assert.ok(ops.includes("productIngestBatch.create"));
+  assert.ok(ops.includes("productIngestBatch.createMany"));
   assert.ok(ops.includes("productSession.upsert"));
   assert.ok(ops.includes("productEvent.createMany"));
+  const ledger = calls.find((c) => c.model === "productIngestBatch" && c.op === "createMany");
+  assert.deepEqual(ledger?.args, {
+    data: [
+      {
+        batchId: "0b0e6f0a-1111-4d6e-9a10-6f1a2b3c4d5e",
+        tenantId: "tenant_default",
+        acceptedCount: 1,
+        consentClass: "STANDARD",
+      },
+    ],
+    skipDuplicates: true,
+  });
 });
 
 test("ingest con batchId ya procesado devuelve duplicated sin escribir", async () => {
@@ -92,7 +108,7 @@ test("ingest re-redacta PII server-side (defensa en profundidad) — email, tel�
       ],
     }),
   );
-  const createMany = calls.find((c) => c.op === "createMany");
+  const createMany = calls.find((c) => c.model === "productEvent" && c.op === "createMany");
   const data = (createMany?.args as { data: Array<{ propsJson: Record<string, unknown> }> }).data;
   const target = String(data[0].propsJson.target);
   assert.ok(!target.includes("maria@ejemplo.com"), target);
@@ -101,7 +117,19 @@ test("ingest re-redacta PII server-side (defensa en profundidad) — email, tel�
 });
 
 test("carrera P2002 en el ledger se trata como duplicado", async () => {
-  const { prisma } = makeFakePrisma();
+  const { prisma, calls } = makeFakePrisma({ duplicateInsert: true });
+  const service = new ProductIntelligenceService(prisma as never);
+  const result = await service.ingest("tenant_default", makeBatch());
+  assert.deepEqual(result, { accepted: 0, duplicated: true });
+  const ops = calls.map((c) => `${c.model}.${c.op}`);
+  assert.ok(ops.includes("productIngestBatch.findUnique"));
+  assert.ok(ops.includes("productIngestBatch.createMany"));
+  assert.equal(ops.includes("productSession.upsert"), false);
+  assert.equal(ops.includes("productEvent.createMany"), false);
+});
+
+test("P2002 residual dentro de la transacción sigue siendo duplicado", async () => {
+  const { prisma, calls } = makeFakePrisma();
   (prisma as { $transaction: unknown }).$transaction = async () => {
     const err = new Error("unique") as Error & { code: string };
     err.code = "P2002";
@@ -110,6 +138,7 @@ test("carrera P2002 en el ledger se trata como duplicado", async () => {
   const service = new ProductIntelligenceService(prisma as never);
   const result = await service.ingest("tenant_default", makeBatch());
   assert.deepEqual(result, { accepted: 0, duplicated: true });
+  assert.equal(calls.some((c) => c.model === "productSession" || c.model === "productEvent"), false);
 });
 
 test("runRetention borra por ventanas 30/90 días", async () => {

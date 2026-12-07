@@ -256,6 +256,8 @@ model Org {
   worksites                     Worksite[]
   crews                         Crew[]
   businessEngagements           BusinessEngagement[]
+  vendors                       Vendor[]
+  knowledgeFacts                KnowledgeFact[]
   createdAt                     DateTime                       @default(now())
   updatedAt                     DateTime                       @updatedAt
 
@@ -2059,6 +2061,10 @@ model LaborSheet {
 model KnowledgeFact {
   id         String         @id @default(cuid())
   tenantId   String
+  /// Owning organization from the creator's session. Null only for rows that
+  /// could not be assigned during the org backfill; those stay visible to
+  /// OPS_ADMIN until an operator sets the organization.
+  orgId      String?
   subject    String // e.g. "FieldUnit:110", "Vendor:ABC"
   predicate  String // e.g. "status", "blocked_by", "pending"
   object     String // human-readable or JSON string
@@ -2069,12 +2075,14 @@ model KnowledgeFact {
   createdAt  DateTime       @default(now())
 
   tenant    Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  org       Org?          @relation(fields: [orgId], references: [id], onDelete: SetNull)
   worklog   WorklogEntry? @relation(fields: [worklogId], references: [id], onDelete: SetNull)
   linksFrom FactLink[]    @relation("FactLinkFrom")
   linksTo   FactLink[]    @relation("FactLinkTo")
 
   @@index([tenantId, subject, predicate])
   @@index([tenantId, createdAt])
+  @@index([tenantId, orgId])
 }
 
 model WorkspaceMemoryEntry {
@@ -2163,6 +2171,9 @@ model FieldMilestone {
 model Vendor {
   id        String   @id @default(cuid())
   tenantId  String
+  /// Owning organization. Null only for rows created before org scoping; those
+  /// stay visible to OPS_ADMIN until an operator assigns them.
+  orgId     String?
   name      String
   phone     String?
   email     String?
@@ -2170,10 +2181,12 @@ model Vendor {
   createdAt DateTime @default(now())
 
   tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  org        Org?            @relation(fields: [orgId], references: [id], onDelete: SetNull)
   compliance ComplianceDoc[]
 
   @@unique([tenantId, name])
   @@index([tenantId])
+  @@index([tenantId, orgId])
 }
 
 /// Formal multi-step work plan created by the copilot during plan mode.

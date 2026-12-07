@@ -10,6 +10,9 @@ import { RecommendationsPanel } from "@/components/semse/RecommendationsPanel";
 import { SimulationPanel } from "@/components/semse/SimulationPanel";
 import { SemseDigitalTwin } from "@/components/semse/digital-twin/SemseDigitalTwin";
 
+// ui.ecosystem-twin-runtime-overlay — AC-EO-07: sin el flag no se pide la observación.
+const ECOSYSTEM_TWIN_RUNTIME_ENABLED = process.env.NEXT_PUBLIC_SEMSE_ECOSYSTEM_TWIN_RUNTIME_ENABLED === "true";
+
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 type ModuleStatus = "mature" | "functional" | "partial" | "minimal" | "missing";
@@ -143,10 +146,18 @@ export default function ConsciousnessPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError]     = useState<string | null>(null);
   const [lastAt, setLastAt]   = useState<string | null>(null);
+  const [observation, setObservation] = useState<unknown>(undefined);
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
     try {
+      if (ECOSYSTEM_TWIN_RUNTIME_ENABLED) {
+        // La observación es opcional: si falla, el gemelo sigue como antes (AC-EO-06).
+        void fetch("/api/semse/ops/observer/latest", { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((body: { data?: unknown } | null) => setObservation(body?.data ?? "unavailable"))
+          .catch(() => setObservation("unavailable"));
+      }
       const res = await fetch("/api/semse/ops/consciousness");
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json() as { data: ConsciousnessIndex };
@@ -198,7 +209,7 @@ export default function ConsciousnessPage() {
       {data && (
         <div style={{ display: "grid", gap: 20 }}>
 
-          <SemseDigitalTwin source={data} />
+          <SemseDigitalTwin source={data} observation={ECOSYSTEM_TWIN_RUNTIME_ENABLED ? observation : undefined} />
 
           {/* Row 1: Maturity + Live Observation */}
           <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 20, alignItems: "start" }}>

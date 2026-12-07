@@ -779,11 +779,12 @@ export function DisputeResolutionWorkspace({
           <p style={{ margin: 0, fontSize: 13, color: "var(--muted)", lineHeight: 1.6 }}>
             Sube un archivo real (foto, documento o export) como evidencia de esta disputa — queda registrado en el trabajo vinculado.
           </p>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 10, alignItems: "center" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
             <input
               type="file"
+              aria-label="Archivo de evidencia"
               onChange={(event) => setPackageFile(event.target.files?.[0] ?? null)}
-              style={{ fontSize: 13, color: "var(--ink)" }}
+              style={{ fontSize: 13, color: "var(--ink)", maxWidth: "100%", minWidth: 0, flex: "1 1 200px" }}
             />
             <button
               onClick={() => void handleUploadEvidencePackage()}
@@ -827,7 +828,7 @@ export function DisputeResolutionWorkspace({
 
           {dispute.jobId ? (
             <>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 130px minmax(160px, 220px) auto", gap: 10, alignItems: "start" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 160px), 1fr))", gap: 10, alignItems: "start" }}>
                 <input
                   value={evidenceKey}
                   onChange={(event) => setEvidenceKey(event.target.value)}
