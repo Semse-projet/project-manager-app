@@ -9,7 +9,7 @@ owner: "semse-core"
 risk: "high"
 code_status: "NOT_STARTED"
 ci_status: "NOT_RUN"
-merge_status: "UNMERGED"
+merge_status: "MERGED"
 deploy_status: "NOT_DEPLOYED"
 activation_status: "INACTIVE"
 migration_status: "PENDING"
@@ -49,6 +49,8 @@ last_verified: "NOT_VERIFIED"
 # Spec: Motor de costos unificado
 
 > Spec SDD 2.0 **DRAFT v0.3**. No autoriza implementación hasta pasar a `APPROVED`.
+> **Estado de fusión (2026-12-05):** el PR #1075 se fusionó en `main` el 2026-11-11 (commit `18c121ee`; 9 revisiones, todas `COMMENTED`, ninguna `APPROVED`). `merge_status: MERGED` solo registra ese hecho: **no** implica aprobación de la spec, código, activación ni validación legal o fiscal. `status` sigue `DRAFT`.
+>
 > Riesgo **alto**: los parámetros del motor (comisión SEMSE, impuestos, márgenes) afectan lo que se cotiza,
 > se contrata y se paga en escrow.
 >

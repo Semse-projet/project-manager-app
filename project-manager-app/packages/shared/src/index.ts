@@ -107,6 +107,14 @@ export function assertNever(value: never, label = "Unexpected value"): never {
 
 const nonEmptyString = z.string().trim().min(1);
 
+// Auditoría 2026-11-25 (B5): el token BFF→API permite emitir sesiones
+// (`POST /v1/auth/token`), así que exige la misma longitud mínima que AUTH_SECRET.
+export const BOOTSTRAP_TOKEN_MIN_LENGTH = 32;
+const bootstrapTokenSchema = z
+  .string()
+  .trim()
+  .min(BOOTSTRAP_TOKEN_MIN_LENGTH, `SEMSE_BOOTSTRAP_TOKEN must be at least ${BOOTSTRAP_TOKEN_MIN_LENGTH} characters`);
+
 const nodeEnvSchema = z.enum(["development", "test", "production"]).default("development");
 
 export const apiEnvSchema = z
@@ -114,6 +122,7 @@ export const apiEnvSchema = z
     NODE_ENV: nodeEnvSchema,
     DATABASE_URL: nonEmptyString,
     AUTH_SECRET: z.string().min(32).optional(),
+    SEMSE_BOOTSTRAP_TOKEN: bootstrapTokenSchema.optional(),
     REDIS_URL: nonEmptyString.default("redis://127.0.0.1:6379"),
     SEMSE_EVENT_OUTBOX_DISPATCH_ENABLED: z.enum(["true", "false"]).default("false"),
     SEMSE_EVENT_OUTBOX_POLL_MS: z.coerce.number().int().min(250).max(60_000).default(1_000),
@@ -210,7 +219,7 @@ export const workerEnvSchema = z.object({
   SEMSE_API_URL: nonEmptyString.url().default("http://localhost:4000"),
   REDIS_URL: nonEmptyString.default("redis://127.0.0.1:6379"),
   AUTH_SECRET: z.string().min(32).optional(),
-  SEMSE_BOOTSTRAP_TOKEN: nonEmptyString.optional(),
+  SEMSE_BOOTSTRAP_TOKEN: bootstrapTokenSchema.optional(),
   SEMSE_WORKER_ID: nonEmptyString.optional(),
   SEMSE_TENANT_ID: nonEmptyString.default("tnt_demo"),
   SEMSE_USER_ID: nonEmptyString.default("usr_worker_001"),

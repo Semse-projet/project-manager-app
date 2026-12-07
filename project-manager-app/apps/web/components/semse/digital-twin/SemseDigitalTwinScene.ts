@@ -291,6 +291,33 @@ export class SemseDigitalTwinScene {
     return halo;
   }
 
+  // ui.ecosystem-twin-runtime-overlay: un halo por módulo con alerta del observador.
+  private alertHalos: THREE.Mesh[] = [];
+  private alertHaloGeometry: THREE.TorusGeometry | null = null;
+  private readonly alertMaterials = new Map<string, THREE.MeshBasicMaterial>();
+
+  setRuntimeAlerts(levels: Record<string, "critical" | "high" | "medium">) {
+    for (const halo of this.alertHalos) this.scene.remove(halo);
+    this.alertHalos = [];
+    const colors = { critical: "#F87171", high: "#FBBF24", medium: "#60A5FA" } as const;
+    for (const [nodeId, level] of Object.entries(levels)) {
+      const position = this.positions[nodeId];
+      if (!position) continue;
+      this.alertHaloGeometry ??= this.track(new THREE.TorusGeometry(1.02, 0.06, 6, 48));
+      let material = this.alertMaterials.get(level);
+      if (!material) {
+        material = this.track(new THREE.MeshBasicMaterial({ color: colors[level], transparent: true, opacity: 0.9 }));
+        this.alertMaterials.set(level, material);
+      }
+      const halo = new THREE.Mesh(this.alertHaloGeometry, material);
+      halo.rotation.x = Math.PI / 2;
+      halo.position.set(position.x, position.y, position.z);
+      this.scene.add(halo);
+      this.alertHalos.push(halo);
+    }
+    this.requestRender();
+  }
+
   setVisualState(state: VisualState) {
     this.visualState = state;
     const emphasized = new Set(state.emphasisKey.split(",").filter(Boolean));

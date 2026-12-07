@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, AlertTriangle, ArrowRight, Box, Database, Eye, EyeOff, Network, ShieldCheck } from "lucide-react";
 import { mergeConsciousnessIntoSnapshot, type ConsciousnessDigitalTwinSource } from "@/lib/digital-twin/consciousness-adapter";
 import { createStaticDigitalTwinSnapshot } from "@/lib/digital-twin/topology-adapter";
+import { buildObserverOverlay, RUNTIME_STATE_LABEL } from "@/lib/digital-twin/observer-adapter";
 import {
   CANONICAL_DOMAINS,
   DOMAIN_BY_ID,
@@ -32,6 +33,8 @@ const SemseDigitalTwin3D = dynamic(() => import("./SemseDigitalTwin3D"), {
 interface Props {
   source?: ConsciousnessDigitalTwinSource | null;
   variant?: "admin" | "legacy";
+  /** ui.ecosystem-twin-runtime-overlay: snapshot del observador; `undefined` = función apagada. */
+  observation?: unknown;
 }
 
 function useReducedMotion() {
@@ -55,13 +58,23 @@ const LAYER_LABELS = {
   "mission-control": "Mission Control",
 };
 
-export function SemseDigitalTwin({ source = null, variant = "admin" }: Props) {
+export function SemseDigitalTwin({ source = null, variant = "admin", observation }: Props) {
   const reducedMotion = useReducedMotion();
   const staticSnapshot = useMemo(() => createStaticDigitalTwinSnapshot(), []);
   const snapshot = useMemo(
     () => mergeConsciousnessIntoSnapshot(staticSnapshot, source),
     [staticSnapshot, source],
   );
+  const overlay = useMemo(
+    () => (observation === undefined ? null : buildObserverOverlay(observation, snapshot.nodes.map((n) => n.id), Date.now())),
+    [observation, snapshot.nodes],
+  );
+  const runtime = overlay?.kind === "ready" ? overlay.byNode : undefined;
+  const runtimeLevels = useMemo(() => {
+    const levels: Record<string, "critical" | "high" | "medium"> = {};
+    for (const [id, node] of Object.entries(runtime ?? {})) if (node.alerts[0]) levels[id] = node.alerts[0].level;
+    return levels;
+  }, [runtime]);
   const [viewMode, setViewMode] = useState<DigitalTwinViewMode>("3d");
   const [perspective, setPerspective] = useState<DigitalTwinPerspective>("architecture");
   const [selectedId, setSelectedId] = useState<string | null>("smart_intake");
@@ -169,6 +182,20 @@ export function SemseDigitalTwin({ source = null, variant = "admin" }: Props) {
           <button type="button" onClick={() => { setWebglUnavailable(false); setViewMode("3d"); }} className="ml-auto min-h-11 px-2 font-bold text-amber-200 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-amber-300">Reintentar 3D</button>
         </div>
       )}
+      {overlay && (
+        <div role="status" data-testid="digital-twin-observation" className={`flex flex-wrap items-center gap-2 border-b border-white/5 px-4 py-2 text-[11px] ${overlay.kind === "ready" && !overlay.stale ? "bg-cyan-300/[0.04] text-slate-300" : "bg-amber-300/[0.05] text-amber-200/80"}`}>
+          <Activity size={12} aria-hidden="true" />
+          {overlay.kind === "unavailable"
+            ? "Observación no disponible: el gemelo muestra solo topología y registro."
+            : `Observación del observador: ${new Date(overlay.observedAt).toLocaleString("es-MX")}${overlay.stale ? " · desactualizada (más de 30 min)" : ""} · ${Object.values(overlay.byNode).filter((n) => n.alerts.length > 0).length} módulos con alertas`}
+          {overlay.kind === "ready" && overlay.unmapped.length > 0 && (
+            <details className="w-full text-slate-400">
+              <summary className="cursor-pointer">{overlay.unmapped.length} alertas sin módulo asignado</summary>
+              <ul className="mt-1 list-disc pl-5">{overlay.unmapped.map((a, i) => <li key={i}>{a.area}: {a.message}</li>)}</ul>
+            </details>
+          )}
+        </div>
+      )}
       {snapshot.degradedSources.length > 0 && (
         <div role="status" className="flex items-start gap-2 border-b border-white/5 bg-white/[0.02] px-4 py-2 text-[11px] text-slate-400">
           <EyeOff size={12} className="mt-0.5 shrink-0 text-slate-500" aria-hidden="true" />
@@ -190,16 +217,16 @@ export function SemseDigitalTwin({ source = null, variant = "admin" }: Props) {
               activeFlowId={activeFlowId} emphasisKey={emphasisKey} playback={playback}
               reducedMotion={reducedMotion} resetToken={resetToken}
               onSelect={setSelectedId} onUnavailable={handleUnavailable}
-            />
+            runtimeLevels={runtimeLevels} />
           )}
           {viewMode === "2d" && (
             <SemseDigitalTwin2D
               snapshot={snapshot} selectedId={selectedId} perspective={perspective}
               activeFlowId={activeFlowId} emphasisKey={emphasisKey} playback={playback}
-              reducedMotion={reducedMotion} onSelect={setSelectedId}
+              reducedMotion={reducedMotion} onSelect={setSelectedId} runtime={runtime}
             />
           )}
-          {viewMode === "list" && <SemseDigitalTwinList nodes={visibleNodes} selectedId={selectedId} onSelect={setSelectedId} />}
+          {viewMode === "list" && <SemseDigitalTwinList nodes={visibleNodes} selectedId={selectedId} onSelect={setSelectedId} runtime={runtime} />}
           {viewMode !== "list" && (
             <div className="pointer-events-none absolute bottom-4 right-4 max-w-[270px] rounded-md border border-white/[0.08] bg-[#08101B]/85 px-3 py-2 text-[10px] leading-relaxed text-slate-400 backdrop-blur-md">
               {perspective === "architecture" && "Color = dominio canónico · arrastra para orbitar"}
@@ -228,9 +255,24 @@ export function SemseDigitalTwin({ source = null, variant = "admin" }: Props) {
                 </div>
                 <div className="border-l border-white/[0.07] pl-4">
                   <div className="font-mono text-[9px] uppercase tracking-wider text-slate-600">Runtime por nodo</div>
-                  <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-400"><EyeOff size={11} /> Sin observación</div>
+                  {runtime?.[selectedNode.id] ? (
+                    <div className="mt-1.5 text-xs font-semibold text-slate-200">{RUNTIME_STATE_LABEL[runtime[selectedNode.id].state]}</div>
+                  ) : (
+                    <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-400"><EyeOff size={11} /> Sin observación</div>
+                  )}
                 </div>
               </div>
+              {runtime?.[selectedNode.id]?.alerts.length ? (
+                <ul className="mt-4 grid gap-2" aria-label="Alertas del observador">
+                  {runtime[selectedNode.id].alerts.map((a, i) => (
+                    <li key={i} className="rounded-md border border-amber-300/20 bg-amber-300/[0.05] p-2.5 text-[11px] leading-relaxed">
+                      <div className="font-bold uppercase tracking-wider text-amber-200">⚠ {a.level}</div>
+                      <div className="mt-1 text-slate-200">{a.message}</div>
+                      <div className="mt-1 text-slate-400">{a.recommendation}</div>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               <dl className="text-[11px]">
                 <div className="border-b border-white/[0.055] py-3"><dt className="font-mono text-[9px] uppercase tracking-wider text-slate-600">Capa de ejecución</dt><dd className="mt-1.5 text-slate-300">{LAYER_LABELS[selectedNode.executionLayer]}</dd></div>
                 <div className="border-b border-white/[0.055] py-3"><dt className="font-mono text-[9px] uppercase tracking-wider text-slate-600">Madurez de registro</dt><dd className="mt-1.5 text-slate-300">{selectedNode.maturity === null ? "No disponible" : `${selectedNode.maturity}/100 · registro estático backend`}</dd></div>
