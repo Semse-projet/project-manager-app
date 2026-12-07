@@ -27,6 +27,7 @@ production_evidence:
   - prod:canary-read-check:2026-10-11:ops-admin-session:runbooks-200:exceptions-200:enabled-true:tenant_default:partial-no-cross-tenant-404-no-effectful-flow
   - "local:canary-walkthrough:2026-08-12:flag-off,allowlist=tenant_default-only — NOT production evidence, see §8-canary-note below"
 related_files:
+  - scripts/mission-control-preflight.mjs
   - apps/api/src/modules/ops/ops.controller.ts
   - apps/api/src/modules/ops/ops.service.ts
   - apps/api/src/modules/ops/mission-control/mission-control.controller.ts
@@ -48,6 +49,7 @@ related_files:
   - packages/db/prisma/migrations/20260731033000_mission_control_2/migration.sql
   - docs/runbooks/MISSION_CONTROL_2.md
 related_tests:
+  - tests/unit/mission-control-preflight.test.mjs
   - apps/api/test/mission-control-2.test.ts
   - apps/api/test/ops-mission-control.test.ts
   - apps/api/test/operational-intelligence.controller.test.ts
@@ -459,9 +461,12 @@ RUNNING --lease vencido--> RUNNING (reclaim auditado)
   2026-08-12).
 - [ ] Canary `tenant_default` verificado **en producción**, separado de
   health. `SEMSE_MISSION_CONTROL_V2_ENABLED` confirmado **unset** en
-  Railway producción (2026-08-12) — AGENTS.md prohíbe a los agentes tocar
-  variables de entorno de producción (regla NUNCA), así que activar el
-  flag ahí requiere una acción humana explícita, no de un agente.
+  Railway producción (2026-08-12). Corrección de interpretación (2026-09-08):
+  `isMissionControlV2Enabled` permite el tenant cuando está en la allowlist
+  aunque el flag global esté ausente o en `false`. Por tanto, esa ausencia
+  no demuestra inactividad del canary ni exige encender el flag global.
+  La allowlist histórica debe revalidarse con acceso autenticado; no se
+  convierte esa configuración histórica en evidencia de ejecución actual.
 
   En su lugar se ejecutó el flujo completo de la sección 8 **contra el
   stack local** (Postgres/Redis reales vía Docker, sin mocks;
@@ -492,8 +497,10 @@ RUNNING --lease vencido--> RUNNING (reclaim auditado)
   Esto es evidencia funcional real, no simulada — pero es **local**, no
   producción. La aislación cross-tenant a nivel de target individual (no
   sólo el flag) se cubre por los tests existentes, no se re-probó
-  manualmente. El gate de canary de producción sigue abierto hasta que un
-  humano habilite el flag en Railway y se repita el flujo ahí.
+  manualmente. El gate de canary de producción sigue abierto hasta verificar
+  configuración vigente y repetir el flujo ahí. Mantener el flag global
+  apagado y la allowlist exacta `tenant_default`; cualquier cambio de
+  configuración de producción sigue sujeto a la autoridad de AGENTS.md.
 - [x] `production_evidence`, `last_verified` actualizados en este spec
   (2026-08-12); `SPEC_INDEX.md` regenerado (`pnpm spec:index`),
   `pnpm spec:validate:strict` en 0 errores. Matriz y roadmap ya estaban
