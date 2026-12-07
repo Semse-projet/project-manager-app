@@ -72,8 +72,8 @@ const semseDomainEventV2ObjectSchema = z
     idempotencyKey: z.string().trim().min(1).max(512),
     schemaRef: z.string().trim().min(1).max(512),
     traceContext: semseTraceContextSchema.optional(),
-    payload: z.record(z.unknown()),
-    metadata: z.record(z.unknown()).optional(),
+    payload: z.record(z.string(), z.unknown()),
+    metadata: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 

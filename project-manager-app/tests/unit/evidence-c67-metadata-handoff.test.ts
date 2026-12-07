@@ -8,8 +8,8 @@ const read = (file: string) => readFileSync(path.join(repoRoot, file), "utf8");
 
 test("Evidence v1 schema allows client annotations without creating a second owner", () => {
   const schema = read("packages/schemas/src/evidence.schema.ts");
-  assert.match(schema, /export const registerEvidenceSchema[\s\S]*?metadata: z\.record\(z\.unknown\(\)\)\.optional\(\)/);
-  assert.match(schema, /export const evidenceRecordSchema[\s\S]*?metadata: z\.record\(z\.unknown\(\)\)\.optional\(\)/);
+  assert.match(schema, /export const registerEvidenceSchema[\s\S]*?metadata: z\.record\(z\.string\(\), z\.unknown\(\)\)\.optional\(\)/);
+  assert.match(schema, /export const evidenceRecordSchema[\s\S]*?metadata: z\.record\(z\.string\(\), z\.unknown\(\)\)\.optional\(\)/);
   assert.match(schema, /projectId: z\.string\(\)\.min\(1\)\.optional\(\)/);
   assert.match(schema, /jobId: z\.string\(\)\.min\(1\)\.optional\(\)/);
 });

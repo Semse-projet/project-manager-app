@@ -33,7 +33,7 @@ const chatSchema = z.object({
   message:  z.string().min(1),
   agentId:  z.string().optional(),
   threadId: z.string().optional(),
-  context:  z.record(z.unknown()).optional(),
+  context:  z.record(z.string(), z.unknown()).optional(),
 });
 
 const createAgentRunSchema = z.object({
@@ -44,7 +44,7 @@ const createAgentRunSchema = z.object({
   workspaceId: z.string().min(1).max(120).optional(),
   repoId: z.string().min(1).max(200).optional(),
   taskId: z.string().min(1).max(200).optional(),
-  input: z.record(z.unknown()).optional(),
+  input: z.record(z.string(), z.unknown()).optional(),
   inputSummary: z.string().min(1).max(500).optional()
 });
 
@@ -71,7 +71,7 @@ const reclaimSchema = z.object({
 });
 
 const completeRunSchema = z.object({
-  output: z.record(z.unknown()).optional(),
+  output: z.record(z.string(), z.unknown()).optional(),
   workerId: z.string().min(1).optional(),
   expectedAttempts: z.number().int().nonnegative().optional(),
   claimToken: z.string().optional()
@@ -79,7 +79,7 @@ const completeRunSchema = z.object({
 
 const failRunSchema = z.object({
   error: z.string().min(1, "error message is required"),
-  details: z.record(z.unknown()).optional(),
+  details: z.record(z.string(), z.unknown()).optional(),
   workerId: z.string().min(1).optional(),
   expectedAttempts: z.number().int().nonnegative().optional(),
   claimToken: z.string().optional()
@@ -133,7 +133,7 @@ export function assertAgentRunClaimAuthority(roles: readonly string[]): void {
 const copilotInputSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("chat"),    projectId: z.string(), message: z.string().min(1), threadId: z.string().optional() }),
   z.object({ kind: z.literal("search"),  projectId: z.string(), query: z.string().min(1), topK: z.number().int().positive().max(50).optional() }),
-  z.object({ kind: z.literal("action"),  projectId: z.string(), actionType: z.string(), payload: z.record(z.unknown()).optional().default({}) }),
+  z.object({ kind: z.literal("action"),  projectId: z.string(), actionType: z.string(), payload: z.record(z.string(), z.unknown()).optional().default({}) }),
   z.object({ kind: z.literal("refresh"), projectId: z.string() }),
 ]);
 
