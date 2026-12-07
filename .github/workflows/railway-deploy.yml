@@ -14,16 +14,15 @@ name: Railway Deploy
 #   con CI verde que desciende del candidato, no solo el del evento.
 #
 # Realidad verificada 2026-12-05 (Railway, solo lectura; AUT-P12-T5R-01): los 4
-# servicios (semse-API, semse-web, semse-worker, semse-vision) NO tienen rama
-# conectada (`source.branch` vacío), así que la integración nativa GitHub→Railway
-# no despliega nada al hacer push. Este workflow ES la única vía de despliegue:
-# tras un CI verde fuerza un build del SHA exacto y verifica que producción lo
-# sirve. `production-unvalidated-deploy-alarm.yml` sigue activa como detector
-# por si alguien vuelve a conectar una rama (ocurrió sin registro ~30-nov).
-# Historial: 2026-11-12 los 4 tenían `checkSuites: false` (deploy en cada push
-# sin esperar CI); 2026-12-02 Web/Vision con `checkSuites: true`; T5 definitivo
-# 2026-12-05 ~01:57 UTC. Un redeploy manual desde el panel de Railway también
-# esquiva este gate: usar workflow_dispatch de este workflow.
+# servicios (API, Web, Worker, Vision) están SIN rama conectada → la integración
+# nativa GitHub→Railway ya no despliega pushes. Este workflow es el ÚNICO camino
+# a producción: despliega el SHA exacto tras CI verde y lo verifica.
+# Historia: el 12-11 los 4 tenían `checkSuites: false` y desplegaban cada push
+# sin esperar a CI; T5 (28-11) los desconectó; ~30-11 Web y Vision se
+# reconectaron sin registro y Web sirvió 7 SHAs antes de CI (30-11 13:39 a 1-12
+# 14:16 UTC). Si alguien reconecta una rama, lo detecta
+# `production-unvalidated-deploy-alarm.yml`. Un redeploy manual desde el panel
+# de Railway también esquiva este gate: usar workflow_dispatch de este workflow.
 #
 # serviceInstanceDeployV2(commitSha: SHA), SIN latestCommit, construye el SHA
 # exacto. QA (G-R02, 27-nov-2026): serviceInstanceDeploy(latestCommit: true,
