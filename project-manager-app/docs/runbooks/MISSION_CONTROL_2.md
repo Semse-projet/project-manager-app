@@ -19,6 +19,31 @@ or accept arbitrary runbook instructions.
 Every mutation requires a 10–500 character reason, an approved runbook,
 idempotency key, target owned by the session tenant, and a durable receipt.
 
+### Read-only preflight
+
+`isMissionControlV2Enabled` uses **global flag OR exact tenant allowlist**.
+An unset/false global flag does not disable an allowlisted tenant. Setting the
+global flag to true enables every tenant; it is not the canary prerequisite.
+
+With `SEMSE_API_URL` set to the intended API origin and an existing OPS_ADMIN
+access token provided securely through `SEMSE_OPS_ACCESS_TOKEN`, run:
+
+```sh
+node scripts/mission-control-preflight.mjs
+```
+
+The script only calls GET health, auth/me, runbooks and exceptions. It requires
+the authenticated tenant to be `tenant_default`, rejects degraded sources,
+blocks redirects and uses HTTPS except for local loopback. Output omits tokens
+and operational payloads. Exit codes: 0 = read preflight passed, 1 = check
+failed, 2 = missing/invalid configuration. A 404 may indicate disabled F4 or a
+missing route; investigate authenticated configuration before changing flags.
+
+`canaryVerified` remains false even on success: this does not prove action
+idempotency, cross-tenant isolation, SSE, migrations, deployment SHA or SLOs.
+Follow the complete production canary below for those gates. Supply credentials
+through the local environment; do not paste them into reports or command lines.
+
 ## signal-triage-v1
 
 Targets: `OperationalSignal` and its normalized exception.
