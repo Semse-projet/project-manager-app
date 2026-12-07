@@ -508,7 +508,11 @@ function LeadCard({
 }) {
   const uid = useId();
   const [generatingMsg, setGeneratingMsg] = useState(false);
-  const [generatedMsg, setGeneratedMsg] = useState<string | null>(null);
+  // El mensaje se guarda con los datos que lo generaron; si el lead cambia
+  // (nombre, trabajo, estado o idioma), deja de mostrarse para no copiar un texto viejo.
+  const msgInputs = [lead.name, lead.jobType ?? "", lead.description ?? "", lead.status, language].join("\u0000");
+  const [generated, setGenerated] = useState<{ text: string; inputs: string } | null>(null);
+  const generatedMsg = generated && generated.inputs === msgInputs ? generated.text : null;
   const [msgError, setMsgError] = useState(false);
   const [copied, setCopied] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -516,8 +520,9 @@ function LeadCard({
 
   async function handleGenerateMessage() {
     setGeneratingMsg(true);
-    setGeneratedMsg(null);
+    setGenerated(null);
     setMsgError(false);
+    const inputs = msgInputs;
     try {
       const job = lead.jobType ?? lead.description ?? (language === "en" ? "a construction job" : "trabajo de construcción");
       const prompt = language === "en"
@@ -525,7 +530,7 @@ function LeadCard({
         : `Redacta un mensaje de WhatsApp profesional en español para el cliente ${lead.name}. El trabajo es: ${job}. El estado del lead es: ${statusLabel(lead.status, t)}. Incluye un saludo, el asunto del mensaje y un próximo paso claro. Máximo 3 párrafos cortos. Solo el texto del mensaje, sin explicaciones adicionales.`;
       const res = await chatWithPrometeo({ message: prompt, agentId: "assistant" });
       if (!res.response) throw new Error("empty");
-      setGeneratedMsg(res.response);
+      setGenerated({ text: res.response, inputs });
     } catch {
       // Antes el aviso de error se mostraba como si fuera el mensaje generado, con botón Copiar.
       setMsgError(true);

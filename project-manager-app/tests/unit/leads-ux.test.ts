@@ -78,3 +78,9 @@ test("every translation key used by leads exists in Spanish and English", () => 
 test("leads: delete confirm button keeps AA contrast with white text", () => {
   assert.match(page, /color-mix\(in srgb, var\(--error\) 80%, black\)/);
 });
+
+test("leads: a generated message is hidden once the lead details it used change", () => {
+  assert.match(page, /const msgInputs = \[lead\.name, lead\.jobType \?\? "", lead\.description \?\? "", lead\.status, language\]/);
+  assert.match(page, /generated\.inputs === msgInputs \? generated\.text : null/);
+  assert.match(page, /setGenerated\(\{ text: res\.response, inputs \}\)/);
+});
