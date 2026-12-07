@@ -13,11 +13,14 @@ name: Railway Deploy
 #   ANTIGUO. Por eso, bajo el lock, se despliega el SHA más avanzado de main
 #   con CI verde que desciende del candidato, no solo el del evento.
 #
-# Realidad verificada 2026-11-12 (Railway, solo lectura): los 4 servicios tienen
-# `checkSuites: false` → la integración nativa GitHub→Railway despliega CADA
-# push a main SIN esperar a CI. Este workflow NO es lo que decide qué corre en
-# producción: lo VERIFICA después de un CI verde y, si RAILWAY_TOKEN funciona,
-# además fuerza un fresh build del SHA exacto. Un SHA cuyo CI falla lo vigila
+# Realidad verificada 2026-12-05 (Railway, solo lectura; AUT-P12-T5R-01): los 4
+# servicios (API, Web, Worker, Vision) están SIN rama conectada → la integración
+# nativa GitHub→Railway ya no despliega pushes. Este workflow es el ÚNICO camino
+# a producción: despliega el SHA exacto tras CI verde y lo verifica.
+# Historia: el 12-11 los 4 tenían `checkSuites: false` y desplegaban cada push
+# sin esperar a CI; T5 (28-11) los desconectó; ~30-11 Web y Vision se
+# reconectaron sin registro y Web sirvió 7 SHAs antes de CI (30-11 13:39 a 1-12
+# 14:16 UTC). Si alguien reconecta una rama, lo detecta
 # `production-unvalidated-deploy-alarm.yml`.
 #
 # serviceInstanceDeployV2(commitSha: SHA), SIN latestCommit, construye el SHA
