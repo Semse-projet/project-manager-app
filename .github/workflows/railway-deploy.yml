@@ -21,7 +21,8 @@ name: Railway Deploy
 # sin esperar a CI; T5 (28-11) los desconectó; ~30-11 Web y Vision se
 # reconectaron sin registro y Web sirvió 7 SHAs antes de CI (30-11 13:39 a 1-12
 # 14:16 UTC). Si alguien reconecta una rama, lo detecta
-# `production-unvalidated-deploy-alarm.yml`.
+# `production-unvalidated-deploy-alarm.yml`. Un redeploy manual desde el panel
+# de Railway también esquiva este gate: usar workflow_dispatch de este workflow.
 #
 # serviceInstanceDeployV2(commitSha: SHA), SIN latestCommit, construye el SHA
 # exacto. QA (G-R02, 27-nov-2026): serviceInstanceDeploy(latestCommit: true,
@@ -345,10 +346,9 @@ jobs:
             echo "superseded=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # API/Web/Worker usan watchPatterns ["project-manager-app/**"]: un commit
-      # que solo toca .github/ o la raíz NO se reconstruye por la vía nativa y
-      # producción sigue sirviendo el último commit que tocó esa ruta. Con el
-      # token, serviceInstanceDeployV2(commitSha) fuerza el build del SHA exacto.
+      # API/Web/Worker tienen watchPatterns ["project-manager-app/**"], que solo
+      # afectaban a la vía nativa (hoy desconectada). serviceInstanceDeployV2(commitSha)
+      # fuerza el build del SHA exacto aunque el commit solo toque .github/ o la raíz.
       - name: Resolve SHA production must serve
         id: expected
         if: steps.superseded.outputs.superseded != 'true'
@@ -506,5 +506,5 @@ jobs:
             echo "- Worker: deployment del SHA exacto en SUCCESS y, en runtime, su log de arranque (gitSha + deploymentId, bloqueante)."
             echo "- Vision: deployment del SHA exacto en SUCCESS vía API de Railway (metadata, no runtime)."
             echo "- imageDigest: tolerado como desconocido; requiere excepción formal hasta inyectar un digest verificable."
-            echo "- Mientras la vía nativa siga conectada (checkSuites:false), Railway puede servir main ANTES de este gate; ver la alarma."
+            echo "- Vía nativa GitHub→Railway desconectada en los 4 servicios (2026-12-05); si alguien reconecta una rama, la alarma served-before-ci lo detecta."
           } >> "$GITHUB_STEP_SUMMARY"
