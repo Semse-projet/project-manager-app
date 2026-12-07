@@ -36,8 +36,9 @@ function statusLabel(status: LeadStatus, t: T) {
   return t(`leads.status.${status}`);
 }
 
-function friendlyError(err: unknown, t: T) {
-  return err instanceof TypeError ? t("mp.networkError") : t("leads.actionError");
+// Guarda la clave, no el texto traducido: así el mensaje sigue un cambio de idioma.
+function errorKey(err: unknown, fallbackKey: string) {
+  return err instanceof TypeError ? "mp.networkError" : fallbackKey;
 }
 
 function StatusBadge({ status, t }: { status: LeadStatus; t: T }) {
@@ -176,7 +177,7 @@ export default function LeadsPage() {
       await load();
     } catch (err) {
       // El formulario queda abierto con lo escrito para poder reintentar.
-      setFormError(err instanceof TypeError ? t("mp.networkError") : t("leads.saveError"));
+      setFormError(errorKey(err, "leads.saveError"));
     } finally {
       setSaving(false);
     }
@@ -188,7 +189,7 @@ export default function LeadsPage() {
       await updateLead(lead.id, { status: newStatus });
       await load();
     } catch (err) {
-      setActionError(friendlyError(err, t));
+      setActionError(errorKey(err, "leads.actionError"));
     }
   }
 
@@ -198,7 +199,7 @@ export default function LeadsPage() {
       await deleteLead(lead.id);
       await load();
     } catch (err) {
-      setActionError(friendlyError(err, t));
+      setActionError(errorKey(err, "leads.actionError"));
     }
   }
 
@@ -233,7 +234,7 @@ export default function LeadsPage() {
         </div>
       </div>
 
-      <ActionErrorBanner message={actionError} onDismiss={() => setActionError(null)} />
+      <ActionErrorBanner message={actionError ? t(actionError) : null} onDismiss={() => setActionError(null)} />
 
       {loadError ? (
         <ErrorState message={t("leads.loadError")} action={<RetryButton onRetry={() => void load()} label={t("mp.retry")} />} />
@@ -320,7 +321,7 @@ export default function LeadsPage() {
           form={form}
           setForm={setForm}
           saving={saving}
-          error={formError}
+          error={formError ? t(formError) : null}
           nameTouched={nameTouched}
           onNameBlur={() => setNameTouched(true)}
           onDismissError={() => setFormError(null)}

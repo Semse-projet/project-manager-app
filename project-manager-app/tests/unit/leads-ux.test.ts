@@ -27,8 +27,10 @@ test("a failed load shows a retry instead of 'no leads yet'", () => {
 });
 
 test("save, status and delete failures are reported, and the form keeps what was typed", () => {
-  assert.match(page, /setFormError\(err instanceof TypeError \? t\("mp\.networkError"\) : t\("leads\.saveError"\)\)/);
-  assert.match(page, /setActionError\(friendlyError\(err, t\)\)/);
+  // Se guarda la clave y se traduce al mostrar, para que siga un cambio de idioma.
+  assert.match(page, /setFormError\(errorKey\(err, "leads\.saveError"\)\)/);
+  assert.match(page, /setActionError\(errorKey\(err, "leads\.actionError"\)\)/);
+  assert.match(page, /error=\{formError \? t\(formError\) : null\}/);
   assert.match(page, /<ActionErrorBanner message=\{error\}/);
 });
 
