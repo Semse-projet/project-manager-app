@@ -11,6 +11,7 @@ import { AgentsSimulator } from "../../components/landing/agents-simulator";
 import { RolesDashboard } from "../../components/landing/roles-dashboard";
 import { AnimatedCounter } from "../../components/landing/animated-counter";
 import { PricingEstimator } from "../../components/landing/pricing-estimator";
+import { CotizadorAnchor } from "../../components/landing/cotizador-anchor";
 import { EcosystemModules } from "../../components/landing/ecosystem-modules";
 import { OperationalRoutesGrid } from "../../components/landing/operational-routes-grid";
 import { PersonaSelector } from "../../components/landing/persona-selector";
@@ -702,7 +703,8 @@ export default async function LandingPage({ searchParams }: LandingPageProps) {
       </section>
 
       {/* ── PRICING ESTIMATOR ── */}
-      <section id="cotizador" className="relative z-10 py-24 border-t border-slate-200/50 dark:border-slate-900/50">
+      <section id="cotizador" className="relative z-10 scroll-mt-[65px] py-24 border-t border-slate-200/50 dark:border-slate-900/50">
+        <CotizadorAnchor />
         <ScrollReveal>
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <PricingEstimator />
