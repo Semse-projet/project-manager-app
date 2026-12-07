@@ -13,7 +13,7 @@ const syncEventSchema = z.object({
   clientEventId: z.string().min(1),
   farmId:        z.string().min(1),
   action:        z.string().min(1),
-  payload:       z.record(z.unknown()),
+  payload:       z.record(z.string(), z.unknown()),
   occurredAt:    z.string(),
 });
 
