@@ -34,6 +34,8 @@ export type CronosFacts = {
   monthKnown: boolean;
   weekKnown: boolean;
   liveTimer: CronosLiveTimer | null;
+  /** False while the tracker has not confirmed whether a timer exists. */
+  timerKnown: boolean;
   pendingManual: CronosPendingManual[];
 };
 
@@ -53,6 +55,7 @@ export type CronosSnapshot = {
   weekChangePercent: number | null;
   monthEntries: number | null;
   timer: CronosLiveTimer | null;
+  timerKnown: boolean;
   weekKnown: boolean;
   monthKnown: boolean;
 };
@@ -191,6 +194,17 @@ export function shouldAppendUserTurn(
   return true;
 }
 
+/** Keep turns typed before history finished loading; stored history stays first. */
+export function mergeHydratedMessages(
+  stored: CronosChatMessage[],
+  pending: CronosChatMessage[],
+): CronosChatMessage[] {
+  if (pending.length === 0) return stored;
+  const storedIds = new Set(stored.map((message) => message.id));
+  const extras = pending.filter((message) => !storedIds.has(message.id));
+  return [...stored, ...extras].slice(-60);
+}
+
 export function matchCronosPrompt(
   text: string,
   prompts: { id: CronosPromptId; label: string }[],
@@ -251,6 +265,7 @@ export function buildCronosSnapshot(facts: CronosFacts, now = new Date()): Crono
     weekChangePercent: facts.weekChangePercent,
     monthEntries: facts.monthEntries,
     timer,
+    timerKnown: facts.timerKnown || timer != null,
     weekKnown: facts.weekKnown,
     monthKnown: facts.monthKnown,
   };
@@ -400,6 +415,11 @@ function answerMonth(locale: CronosLocale, snapshot: CronosSnapshot): string {
 }
 
 function answerActive(locale: CronosLocale, snapshot: CronosSnapshot): string {
+  if (!snapshot.timer && !snapshot.timerKnown) {
+    return locale === "en"
+      ? "I can't confirm whether a timer is running yet. Check the Timer tab or ask again in a moment."
+      : "Todavía no puedo confirmar si hay un timer en curso. Revisa la pestaña Timer o pregunta de nuevo en un momento.";
+  }
   if (!snapshot.timer) {
     return locale === "en"
       ? "You don't have an active timer right now."

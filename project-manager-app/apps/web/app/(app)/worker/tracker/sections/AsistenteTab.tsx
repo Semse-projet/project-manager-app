@@ -13,6 +13,7 @@ import {
   cronosStorageKeys,
   isNearBottom,
   matchCronosPrompt,
+  mergeHydratedMessages,
   parseCronosMessage,
   parseStoredCronosMessages,
   removeLegacyCronosKeys,
@@ -41,6 +42,7 @@ const EMPTY_FACTS: CronosFacts = {
   monthKnown: false,
   weekKnown: false,
   liveTimer: null,
+  timerKnown: false,
   pendingManual: [],
 };
 
@@ -60,7 +62,12 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const mountedRef = useRef(true);
-  const snapshot = useMemo(() => buildCronosSnapshot(facts), [facts]);
+  const factsRef = useRef(facts);
+  const hydratedRef = useRef(false);
+  const loadedOwnerRef = useRef<string | undefined>(undefined);
+  factsRef.current = facts;
+  hydratedRef.current = hydrated;
+  const snapshot = useMemo(() => buildCronosSnapshot(facts, new Date()), [facts]);
 
   const prompts = useMemo(() => ([
     { id: "today" as const, label: t("cronos.prompt.today") },
@@ -81,6 +88,8 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
 
   useEffect(() => {
     if (userLoading) return;
+    const ownerId = user?.id ?? "";
+    const switchingAccount = loadedOwnerRef.current !== undefined && loadedOwnerRef.current !== ownerId;
     const keys = cronosStorageKeys(user?.id);
     try {
       removeLegacyCronosKeys(window.localStorage);
@@ -88,19 +97,26 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
       // localStorage no disponible: la conversación sigue en memoria.
     }
     if (!keys) {
-      setMessages([]);
-      setThreadId(createCronosThreadId());
+      setMessages((current) => (switchingAccount ? [] : mergeHydratedMessages([], current)));
+      setThreadId((current) => (switchingAccount ? createCronosThreadId() : current || createCronosThreadId()));
+      loadedOwnerRef.current = ownerId;
       setHydrated(true);
       return;
     }
     try {
-      setMessages(parseStoredCronosMessages(window.localStorage.getItem(keys.messages)));
+      const stored = parseStoredCronosMessages(window.localStorage.getItem(keys.messages));
+      setMessages((current) => (switchingAccount ? stored : mergeHydratedMessages(stored, current)));
       const storedThread = window.localStorage.getItem(keys.thread);
-      setThreadId(storedThread && storedThread.trim() ? storedThread : createCronosThreadId());
+      setThreadId((current) => {
+        if (storedThread && storedThread.trim()) return storedThread;
+        if (switchingAccount) return createCronosThreadId();
+        return current || createCronosThreadId();
+      });
     } catch {
-      setMessages([]);
-      setThreadId(createCronosThreadId());
+      if (switchingAccount) setMessages([]);
+      setThreadId((current) => (switchingAccount ? createCronosThreadId() : current || createCronosThreadId()));
     }
+    loadedOwnerRef.current = ownerId;
     setHydrated(true);
   }, [user?.id, userLoading]);
 
@@ -136,12 +152,14 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
   }
 
   const appendDirectAnswer = useCallback((promptId: CronosPromptId, label: string) => {
+    if (!hydratedRef.current) return;
     const now = Date.now();
+    const fresh = buildCronosSnapshot(factsRef.current, new Date(now));
     const userMessage: CronosChatMessage = { id: `user-${now}`, role: "user", content: label, timestamp: now };
     const assistantMessage: CronosChatMessage = {
       id: `assistant-tracker-${now}`,
       role: "assistant",
-      content: answerCronosPrompt(promptId, locale, snapshot),
+      content: answerCronosPrompt(promptId, locale, fresh),
       timestamp: now + 1,
       source: "tracker",
     };
@@ -150,11 +168,11 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
     setErrorText(null);
     setInput("");
     setMessages((prev) => [...prev, userMessage, assistantMessage]);
-  }, [locale, snapshot]);
+  }, [locale]);
 
   const handleSend = useCallback(async (text: string, retry = false) => {
     const trimmed = text.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sending || !hydrated) return;
     const direct = matchCronosPrompt(trimmed, prompts);
     if (direct && !retry) {
       appendDirectAnswer(direct, prompts.find((prompt) => prompt.id === direct)?.label ?? trimmed);
@@ -187,7 +205,7 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
     } finally {
       if (mountedRef.current) setSending(false);
     }
-  }, [appendDirectAnswer, locale, messages, prompts, sending, threadId]);
+  }, [appendDirectAnswer, hydrated, locale, messages, prompts, sending, threadId]);
 
   function handleClear() {
     setMessages([]);
@@ -259,7 +277,11 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
           onScroll={syncStick}
           style={{ flex: 1, overflowY: "auto", padding: "16px", display: "grid", gap: "14px", alignContent: "start" }}
         >
-          {messages.length === 0 ? (
+          {!hydrated && messages.length === 0 ? (
+            <p data-testid="cronos-loading" style={{ margin: 0, color: "var(--muted)", fontSize: "13px" }}>{t("cronos.loading")}</p>
+          ) : null}
+
+          {hydrated && messages.length === 0 ? (
             <div data-testid="cronos-welcome" style={{ display: "grid", gap: "14px", alignContent: "start", padding: "8px 4px 4px" }}>
               <div style={{ display: "flex", gap: "10px", alignItems: "flex-start" }}>
                 <div style={avatarStyle("rgba(139,92,246,.14)", 32)}>
@@ -274,7 +296,7 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
                 <p style={{ margin: "0 0 8px", fontSize: "11px", fontWeight: 800, letterSpacing: "0.04em", textTransform: "uppercase", color: "var(--muted)" }}>{t("cronos.suggestions")}</p>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
                   {prompts.map((prompt) => (
-                    <button key={prompt.id} type="button" data-testid={`cronos-prompt-${prompt.id}`} onClick={() => appendDirectAnswer(prompt.id, prompt.label)} style={suggestionChip(true)}>
+                    <button key={prompt.id} type="button" data-testid={`cronos-prompt-${prompt.id}`} disabled={!hydrated} onClick={() => appendDirectAnswer(prompt.id, prompt.label)} style={suggestionChip(true)}>
                       <Sparkles size={13} aria-hidden="true" /> {prompt.label}
                     </button>
                   ))}
@@ -349,7 +371,7 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
         {errorText ? (
           <div data-testid="cronos-error" role="alert" style={{ margin: "0 16px 8px", padding: "10px 12px", borderRadius: "10px", background: "rgba(239,68,68,.08)", border: "1px solid rgba(239,68,68,.28)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
             <p style={{ margin: 0, fontSize: "13px", lineHeight: 1.4, color: "var(--error)" }}>{t("cronos.error")}</p>
-            <button type="button" data-testid="cronos-retry" onClick={() => void handleSend(errorText, true)} disabled={sending} style={retryButton()}>
+            <button type="button" data-testid="cronos-retry" onClick={() => void handleSend(errorText, true)} disabled={!hydrated || sending} style={retryButton()}>
               <RotateCcw size={14} aria-hidden="true" /> {t("cronos.retry")}
             </button>
           </div>
@@ -358,7 +380,7 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
           {hydrated && messages.length > 0 ? (
           <div style={{ padding: "0 16px 10px", display: "flex", gap: "8px", overflowX: "auto" }}>
             {prompts.map((prompt) => (
-              <button key={prompt.id} type="button" data-testid={`cronos-prompt-${prompt.id}`} onClick={() => appendDirectAnswer(prompt.id, prompt.label)} style={suggestionChip(false)}>
+              <button key={prompt.id} type="button" data-testid={`cronos-prompt-${prompt.id}`} disabled={!hydrated} onClick={() => appendDirectAnswer(prompt.id, prompt.label)} style={suggestionChip(false)}>
                 {prompt.label}
               </button>
             ))}
@@ -387,14 +409,14 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
             onKeyDown={onInputKeyDown}
             placeholder={t("cronos.placeholder")}
             maxLength={2000}
-            disabled={sending}
+            disabled={!hydrated || sending}
             style={{ ...fieldInput(), flex: 1, fontSize: "16px", lineHeight: 1.4, minHeight: "44px", maxHeight: "120px", resize: "none", padding: "10px 12px" }}
           />
           <button
             type="submit"
             data-testid="labor-chat-send"
             aria-label={t("cronos.send")}
-            disabled={sending || !input.trim()}
+            disabled={!hydrated || sending || !input.trim()}
             style={sendButton(sending || !input.trim())}
           >
             <Send size={16} aria-hidden="true" />

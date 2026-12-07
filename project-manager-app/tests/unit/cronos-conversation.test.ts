@@ -9,6 +9,7 @@ import {
   formatTrackedDuration,
   isNearBottom,
   matchCronosPrompt,
+  mergeHydratedMessages,
   parseCronosMessage,
   parseStoredCronosMessages,
   removeLegacyCronosKeys,
@@ -37,6 +38,7 @@ const FACTS: CronosFacts = {
     elapsedSeconds: 3900,
     startedAt: "2026-12-05T15:00:00.000Z",
   },
+  timerKnown: true,
   pendingManual: [{ startedAt: "2026-12-05T08:00:00", seconds: 1800 }],
 };
 
@@ -104,6 +106,36 @@ test("missing summaries stay honest and an idle timer is explicit", () => {
   assert.match(answerCronosPrompt("today", "es", snapshot), /Todavía no tengo las horas de hoy/);
   assert.match(answerCronosPrompt("week", "en", snapshot), /don't have the weekly summary/);
   assert.match(answerCronosPrompt("active", "es", snapshot), /No tienes un timer activo/);
+});
+
+test("today follows the clock passed in, so a stale memo cannot keep yesterday", () => {
+  const beforeMidnight = buildCronosSnapshot(FACTS, new Date("2026-12-05T23:59:00.000Z"));
+  const afterMidnight = buildCronosSnapshot(FACTS, new Date("2026-12-06T00:01:00.000Z"));
+  assert.equal(beforeMidnight.todayKey, "2026-12-05");
+  assert.equal(afterMidnight.todayKey, "2026-12-06");
+  assert.match(answerCronosPrompt("today", "es", beforeMidnight), /3 h 5 min/);
+  assert.equal(afterMidnight.todayTotalSeconds, 0);
+  assert.match(answerCronosPrompt("today", "es", afterMidnight), /Hoy llevas \*\*0 min\*\*/);
+  assert.doesNotMatch(answerCronosPrompt("today", "es", afterMidnight), /3 h 5 min/);
+});
+
+test("an unconfirmed timer is not reported as idle", () => {
+  const unknown = buildCronosSnapshot({ ...FACTS, liveTimer: null, timerKnown: false }, NOW);
+  const answer = answerCronosPrompt("active", "es", unknown);
+  assert.match(answer, /no puedo confirmar/);
+  assert.doesNotMatch(answer, /No tienes un timer activo/);
+
+  const idle = buildCronosSnapshot({ ...FACTS, liveTimer: null, timerKnown: true }, NOW);
+  assert.match(answerCronosPrompt("active", "es", idle), /No tienes un timer activo/);
+  assert.match(answerCronosPrompt("active", "en", unknown), /can't confirm whether a timer is running/);
+});
+
+test("history hydration keeps turns typed before storage was read", () => {
+  const stored = [{ id: "stored-1", role: "user" as const, content: "ayer", timestamp: 1 }];
+  const pending = [{ id: "live-1", role: "user" as const, content: "¿Cuánto llevo hoy?", timestamp: 2 }];
+  const merged = mergeHydratedMessages(stored, pending);
+  assert.deepEqual(merged.map((message) => message.id), ["stored-1", "live-1"]);
+  assert.deepEqual(mergeHydratedMessages(stored, []), stored);
 });
 
 test("quick prompts match only their labels, never a timer command", () => {

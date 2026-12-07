@@ -339,6 +339,8 @@ export default function WorkerTrackerPage() {
   const [freeProjects, setFreeProjects] = useState<FreeProjectView[]>([]);
   const [entries, setEntries] = useState<TimeEntryView[]>([]);
   const [activeEntry, setActiveEntry] = useState<TimeEntryView | null>(null);
+  /** True after the server confirms the timer, or after a local session is recovered. */
+  const [timerConfirmed, setTimerConfirmed] = useState(false);
   const [mode, setMode] = useState<TrackerMode>("job");
   const [selectedJob, setSelectedJob] = useState("");
   const [selectedFreeProject, setSelectedFreeProject] = useState("");
@@ -450,6 +452,7 @@ export default function WorkerTrackerPage() {
 
     if (activeTimerResult.ok) {
       const nextActive = activeTimerResult.value;
+      setTimerConfirmed(true);
       setActiveEntry(nextActive);
       setElapsed(nextActive ? elapsedSeconds(nextActive) : 0);
 
@@ -465,6 +468,16 @@ export default function WorkerTrackerPage() {
     } else {
       // Keep whatever active-timer state we already had (e.g. recovered from
       // local storage on mount) instead of assuming "no timer running".
+      // A failed read does not prove the timer is idle.
+      setTimerConfirmed((already) => {
+        if (already) return true;
+        try {
+          const stored = readTrackerLocalState(window.localStorage);
+          return Boolean(stored.activeSession && stored.activeSession.status !== "STOPPED");
+        } catch {
+          return false;
+        }
+      });
       setSelectedJob((prev) => prev || nextJobs[0]?.id || "");
       setSelectedFreeProject((prev) => prev || nextFreeProjects[0]?.id || "");
       setSyncNotice("No pudimos confirmar el estado de tu timer con el servidor. El resto del tracker se cargó con normalidad; reintenta si el cronómetro no se ve correcto.");
@@ -615,6 +628,7 @@ export default function WorkerTrackerPage() {
 
     if (storedState.activeSession && storedState.activeSession.status !== "STOPPED") {
       const recovered = localSessionToEntry(storedState.activeSession);
+      setTimerConfirmed(true);
       setActiveEntry(recovered);
       setMode(modeFromEntry(recovered));
       if (storedState.activeSession.jobId) setSelectedJob(storedState.activeSession.jobId);
@@ -782,10 +796,11 @@ export default function WorkerTrackerPage() {
           startedAt: activeEntry.startedAt,
         }
       : null,
+    timerKnown: timerConfirmed || Boolean(activeEntry),
     pendingManual: pendingSummaryEntries(trackerLocalState)
       .filter((entry) => entry.id.startsWith("pending-manual:"))
       .map((entry) => ({ startedAt: entry.startedAt, seconds: entry.accumulatedSeconds })),
-  }), [activeEntry, activeTitle, elapsed, monthSummary, trackerLocalState, weekSummary]);
+  }), [activeEntry, activeTitle, elapsed, monthSummary, timerConfirmed, trackerLocalState, weekSummary]);
 
   const displayedWeekSeconds = (weekSummary?.totalMinutes ?? 0) * 60 + (activeEntry ? elapsed : 0);
   const displayedMonthSeconds = (monthSummary?.totalMinutes ?? 0) * 60 + (activeEntry ? elapsed : 0);
