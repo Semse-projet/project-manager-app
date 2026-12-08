@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   answerCronosPrompt,
   buildCronosSnapshot,
+  classifyCronosQuestion,
   clearCronosStorage,
   cronosStorageKeys,
   formatClock,
@@ -164,6 +165,30 @@ test("today near local midnight follows the device zone instead of UTC", () => {
   assert.equal(utc.todayKey, "2026-12-07");
   assert.equal(utc.todayClosedMinutes, 0);
   assert.equal(utc.todayLiveSeconds, 1800);
+});
+
+test("typed Spanish and English time questions stay on the tracker and never invent a project total", () => {
+  assert.equal(classifyCronosQuestion("¿Cuántas horas llevo hoy?"), "today");
+  assert.equal(classifyCronosQuestion("how many hours did I work today"), "today");
+  assert.equal(classifyCronosQuestion("cuantas horas hice ayer"), "yesterday");
+  assert.equal(classifyCronosQuestion("hours yesterday"), "yesterday");
+  assert.equal(classifyCronosQuestion("how many hours this week"), "week");
+  assert.equal(classifyCronosQuestion("resumen del mes"), "month");
+  assert.equal(classifyCronosQuestion("is my timer running"), "active");
+  assert.equal(classifyCronosQuestion("what project has the most hours"), "no-project-split");
+  assert.equal(classifyCronosQuestion("último registro"), "no-last-entry");
+  assert.equal(classifyCronosQuestion("last week hours"), "no-previous-period");
+  assert.equal(classifyCronosQuestion("stop the timer"), null);
+  assert.equal(classifyCronosQuestion("¿Por qué variaron mis horas?"), null);
+
+  const project = answerCronosPrompt("no-project-split", "es", buildCronosSnapshot(FACTS, NOW));
+  assert.match(project, /No voy a inventar un total/);
+  assert.doesNotMatch(project, /\d/);
+  const yesterday = answerCronosPrompt("yesterday", "en", buildCronosSnapshot({
+    ...FACTS,
+    monthByDay: [{ date: "2026-12-04", minutes: 45 }],
+  }, NOW));
+  assert.match(yesterday, /Yesterday: \*\*45 min\*\*/);
 });
 
 test("quick prompts match only their labels, never a timer command", () => {

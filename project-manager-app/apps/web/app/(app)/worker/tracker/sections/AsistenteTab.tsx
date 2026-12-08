@@ -9,7 +9,9 @@ import { fieldInput, sectionCard } from "./trackerUi";
 import {
   answerCronosPrompt,
   buildCronosSnapshot,
+  classifyCronosQuestion,
   createCronosThreadId,
+  cronosOfflineNotice,
   cronosStorageKeys,
   isNearBottom,
   matchCronosPrompt,
@@ -18,12 +20,12 @@ import {
   parseStoredCronosMessages,
   removeLegacyCronosKeys,
   shouldAppendUserTurn,
+  type CronosAnswerId,
   type CronosBlock,
   type CronosChatMessage,
   type CronosFacts,
   type CronosInline,
   type CronosLocale,
-  type CronosPromptId,
 } from "./cronosConversation";
 
 export type { CronosFacts };
@@ -153,7 +155,7 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
     bottomRef.current?.scrollIntoView({ block: "end" });
   }
 
-  const appendDirectAnswer = useCallback((promptId: CronosPromptId, label: string) => {
+  const appendDirectAnswer = useCallback((promptId: CronosAnswerId, label: string) => {
     if (!hydratedRef.current) return;
     const now = Date.now();
     const fresh = buildCronosSnapshot(factsRef.current, new Date(now));
@@ -175,9 +177,9 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
   const handleSend = useCallback(async (text: string, retry = false) => {
     const trimmed = text.trim();
     if (!trimmed || sending || !hydrated) return;
-    const direct = matchCronosPrompt(trimmed, prompts);
+    const direct = classifyCronosQuestion(trimmed) ?? matchCronosPrompt(trimmed, prompts);
     if (direct && !retry) {
-      appendDirectAnswer(direct, prompts.find((prompt) => prompt.id === direct)?.label ?? trimmed);
+      appendDirectAnswer(direct, trimmed);
       return;
     }
 
@@ -189,22 +191,35 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
       setMessages((prev) => [...prev, { id: `user-${Date.now()}`, role: "user", content: trimmed, timestamp: Date.now() }]);
     }
     setSending(true);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 12_000);
     try {
-      const result = await sendLaborChatMessage(trimmed, threadId || undefined, locale);
+      const result = await sendLaborChatMessage(trimmed, threadId || undefined, locale, undefined, controller.signal);
       if (!mountedRef.current) return;
       if (result.threadId) setThreadId(result.threadId);
+      const offline = result.mode === "fallback";
       setMessages((prev) => [...prev, {
         id: `assistant-${Date.now()}`,
         role: "assistant",
-        content: result.response,
+        content: offline ? cronosOfflineNotice(locale) : result.response,
         timestamp: Date.now(),
-        degraded: result.mode === "fallback",
+        degraded: offline,
         source: "cronos",
       }]);
+      if (offline) setErrorText(trimmed);
     } catch {
       if (!mountedRef.current) return;
+      setMessages((prev) => [...prev, {
+        id: `assistant-offline-${Date.now()}`,
+        role: "assistant",
+        content: cronosOfflineNotice(locale),
+        timestamp: Date.now(),
+        degraded: true,
+        source: "cronos",
+      }]);
       setErrorText(trimmed);
     } finally {
+      window.clearTimeout(timeout);
       if (mountedRef.current) setSending(false);
     }
   }, [appendDirectAnswer, hydrated, locale, messages, prompts, sending, threadId]);

@@ -17,11 +17,12 @@ async function fetchLabor<T>(path: string, init?: RequestInit): Promise<T> {
   return json.data;
 }
 
-async function mutateLabor<T>(path: string, body?: unknown, method = "POST"): Promise<T> {
+async function mutateLabor<T>(path: string, body?: unknown, method = "POST", signal?: AbortSignal): Promise<T> {
   return fetchLabor<T>(path, {
     method,
     headers: { "content-type": "application/json" },
     body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal,
   });
 }
 
@@ -246,8 +247,9 @@ export async function sendLaborChatMessage(
   threadId?: string,
   locale?: "es" | "en",
   timeZone = deviceTimeZone(),
+  signal?: AbortSignal,
 ): Promise<LaborChatResponse> {
-  return mutateLabor<LaborChatResponse>("/api/semse/labor/chat", { message, threadId, locale, timeZone });
+  return mutateLabor<LaborChatResponse>("/api/semse/labor/chat", { message, threadId, locale, timeZone }, "POST", signal);
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
