@@ -4,6 +4,7 @@ import type { FreeProjectRecord, TimeEntryRecord } from "./labor-engine.reposito
 import { AiModelGatewayService } from "../ai-models/gateway/ai-model-gateway.service.js";
 import { AiInteractionLoggerService } from "../ai-models/logging/ai-interaction-logger.service.js";
 import type { AiGenerateRequest } from "../ai-models/dto/ai-generate-request.dto.js";
+import { summaryDayKey } from "./labor-summary-timezone.js";
 
 const CRONOS_PERSONA = `Eres Cronos, el asistente de horas y proyectos personales dentro de SEMSE Project.
 
@@ -74,9 +75,10 @@ export class LaborChatService {
     message: string;
     threadId: string;
     locale?: "es" | "en";
+    timeZone?: string;
   }): Promise<LaborChatResult> {
     const locale = parseCronosLocale(params.locale);
-    const contextBlock = await this.buildContextBlock(params.tenantId, params.userId);
+    const contextBlock = await this.buildContextBlock(params.tenantId, params.userId, params.timeZone);
 
     const request: AiGenerateRequest = {
       agentId: "cronos",
@@ -106,10 +108,10 @@ export class LaborChatService {
     };
   }
 
-  private async buildContextBlock(tenantId: string, userId: string): Promise<string> {
+  private async buildContextBlock(tenantId: string, userId: string, timeZone?: string): Promise<string> {
     const [weekly, monthly, active, freeProjects, recentEntries] = await Promise.all([
-      this.labor.getWeeklySummary(tenantId, userId),
-      this.labor.getMonthlySummary(tenantId, userId),
+      this.labor.getWeeklySummary(tenantId, userId, 0, timeZone),
+      this.labor.getMonthlySummary(tenantId, userId, timeZone),
       this.labor.getActiveTimer(tenantId, userId),
       this.labor.listFreeProjects(tenantId, userId),
       this.labor.listEntries({ tenantId, createdBy: userId, range: "month", limit: 15 }),
@@ -143,7 +145,7 @@ export class LaborChatService {
     if (recentEntries.length > 0) {
       lines.push("", "Registros recientes (más nuevo primero):");
       for (const entry of recentEntries.slice(0, 10)) {
-        const dateLabel = entry.startedAt.toISOString().slice(0, 10);
+        const dateLabel = summaryDayKey(entry.startedAt, timeZone);
         const hours = entry.durationMinutes != null ? Math.round((entry.durationMinutes / 60) * 100) / 100 : null;
         const projectLabel = resolveProjectLabel(entry, freeProjects);
         const noteSuffix = entry.notes ? ` · "${entry.notes}"` : "";

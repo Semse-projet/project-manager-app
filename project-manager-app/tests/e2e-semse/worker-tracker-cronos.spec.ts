@@ -81,4 +81,28 @@ test.describe("Time Tracker — Cronos", () => {
     await expect(page.getByTestId("cronos-prompt-week")).toContainText("Week summary");
     await expect(page.getByTestId("cronos-read-only")).toContainText("does not start, pause, or edit");
   });
+
+  test("en un teléfono el botón de Prometeo no tapa enviar", async ({ page }) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await loginAs(page, "worker");
+    await page.goto("/worker/tracker");
+    await page.getByTestId("tracker-tab-asistente").click();
+    const send = page.getByTestId("labor-chat-send");
+    await expect(page.getByTestId("cronos-welcome")).toBeVisible({ timeout: 20_000 });
+    await send.scrollIntoViewIfNeeded();
+    const fab = page.getByTestId("prometeo-fab");
+    await expect(fab).toHaveAttribute("data-fab-side", "left");
+    const sendBox = await send.boundingBox();
+    const fabBox = await fab.boundingBox();
+    expect(sendBox).not.toBeNull();
+    expect(fabBox).not.toBeNull();
+    if (sendBox && fabBox) {
+      const overlaps = sendBox.x < fabBox.x + fabBox.width
+        && sendBox.x + sendBox.width > fabBox.x
+        && sendBox.y < fabBox.y + fabBox.height
+        && sendBox.y + sendBox.height > fabBox.y;
+      expect(overlaps).toBe(false);
+    }
+  });
 });

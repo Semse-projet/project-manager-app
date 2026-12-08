@@ -138,6 +138,34 @@ test("history hydration keeps turns typed before storage was read", () => {
   assert.deepEqual(mergeHydratedMessages(stored, []), stored);
 });
 
+test("today near local midnight follows the device zone instead of UTC", () => {
+  const now = new Date("2026-12-07T05:30:00.000Z");
+  const facts: CronosFacts = {
+    ...FACTS,
+    timeZone: "America/Chicago",
+    monthByDay: [{ date: "2026-12-06", minutes: 90 }],
+    monthMinutes: 90,
+    weekMinutes: 90,
+    pendingManual: [],
+    liveTimer: {
+      status: "running",
+      label: "Obra",
+      elapsedSeconds: 1800,
+      startedAt: "2026-12-07T04:00:00.000Z",
+    },
+  };
+  const local = buildCronosSnapshot(facts, now);
+  assert.equal(local.todayKey, "2026-12-06");
+  assert.equal(local.todayClosedMinutes, 90);
+  assert.equal(local.todayLiveSeconds, 1800);
+  assert.match(answerCronosPrompt("today", "es", local), /2 h/);
+
+  const utc = buildCronosSnapshot({ ...facts, timeZone: "UTC" }, now);
+  assert.equal(utc.todayKey, "2026-12-07");
+  assert.equal(utc.todayClosedMinutes, 0);
+  assert.equal(utc.todayLiveSeconds, 1800);
+});
+
 test("quick prompts match only their labels, never a timer command", () => {
   const prompts = [
     { id: "today" as const, label: "¿Cuánto llevo hoy?" },

@@ -5,6 +5,7 @@ import { ActorContextService } from "../../infrastructure/persistence/actor-cont
 import { randomUUID } from "node:crypto";
 import { jobAssignmentWhere } from "../../common/job-assignment.js";
 import { NATIONAL_BASELINE_HOURLY_RATE } from "../pricing/contractor-rate.service.js";
+import { summaryDayKey } from "./labor-summary-timezone.js";
 
 // FLSA-style weekly overtime: hours beyond 40/week pay 1.5x. This is
 // deliberately separate from QUALITY_GUARD.overtimeWeekMinutes (48h) in
@@ -543,6 +544,7 @@ export class LaborEngineRepository {
     workerId: string;
     from: Date;
     to: Date;
+    timeZone?: string;
   }): Promise<{ totalMinutes: number; totalEntries: number; byDay: { date: string; minutes: number }[] }> {
     const entries = await this.prisma.timeEntry.findMany({
       where: {
@@ -559,7 +561,7 @@ export class LaborEngineRepository {
     for (const e of entries) {
       const mins = e.durationMinutes ?? 0;
       totalMinutes += mins;
-      const day = e.startedAt.toISOString().slice(0, 10);
+      const day = summaryDayKey(e.startedAt, params.timeZone);
       byDay[day] = (byDay[day] ?? 0) + mins;
     }
 

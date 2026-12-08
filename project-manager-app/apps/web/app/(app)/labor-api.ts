@@ -220,12 +220,23 @@ export async function fetchLaborEntries(params?: {
 
 // ── Summaries ─────────────────────────────────────────────────────────────────
 
-export async function fetchWeeklySummary(weekOffset = 0): Promise<WeeklySummaryView> {
-  return fetchLabor<WeeklySummaryView>(`/api/semse/labor/summary/week?offset=${weekOffset}`);
+export function deviceTimeZone(): string {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return zone && zone.length > 0 ? zone : "UTC";
+  } catch {
+    return "UTC";
+  }
 }
 
-export async function fetchMonthlySummary(): Promise<MonthlySummaryView> {
-  return fetchLabor<MonthlySummaryView>("/api/semse/labor/summary/month");
+export async function fetchWeeklySummary(weekOffset = 0, timeZone = deviceTimeZone()): Promise<WeeklySummaryView> {
+  const qs = new URLSearchParams({ offset: String(weekOffset), tz: timeZone });
+  return fetchLabor<WeeklySummaryView>(`/api/semse/labor/summary/week?${qs.toString()}`);
+}
+
+export async function fetchMonthlySummary(timeZone = deviceTimeZone()): Promise<MonthlySummaryView> {
+  const qs = new URLSearchParams({ tz: timeZone });
+  return fetchLabor<MonthlySummaryView>(`/api/semse/labor/summary/month?${qs.toString()}`);
 }
 
 // ── Chat (Cronos, vía Ollama local) ────────────────────────────────────────────
@@ -234,8 +245,9 @@ export async function sendLaborChatMessage(
   message: string,
   threadId?: string,
   locale?: "es" | "en",
+  timeZone = deviceTimeZone(),
 ): Promise<LaborChatResponse> {
-  return mutateLabor<LaborChatResponse>("/api/semse/labor/chat", { message, threadId, locale });
+  return mutateLabor<LaborChatResponse>("/api/semse/labor/chat", { message, threadId, locale, timeZone });
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
