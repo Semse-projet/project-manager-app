@@ -78,6 +78,8 @@ export type WeeklySummaryView = {
   totalHours: number;
   totalEntries: number;
   byDay: { date: string; minutes: number }[];
+  byProject?: { jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[];
+  previousByProject?: { jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[];
   previousWeekMinutes: number;
   changePercent: number | null;
 };
@@ -90,6 +92,18 @@ export type MonthlySummaryView = {
   totalHours: number;
   totalEntries: number;
   byDay: { date: string; minutes: number }[];
+  byProject?: { jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[];
+  byDayProject?: { date: string; jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[];
+  previousMonthMinutes?: number;
+  previousByProject?: { jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[];
+  latestEntry?: {
+    startedAt: string;
+    endedAt: string | null;
+    durationMinutes: number | null;
+    jobId: string | null;
+    freeProjectId: string | null;
+    purpose: string;
+  } | null;
 };
 
 export type LaborChatResponse = {

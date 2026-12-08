@@ -578,6 +578,8 @@ export class LaborEngineService {
       totalHours: +(current.totalMinutes / 60).toFixed(2),
       totalEntries: current.totalEntries,
       byDay: current.byDay,
+      byProject: current.byProject,
+      previousByProject: previous.byProject,
       previousWeekMinutes: previous.totalMinutes,
       changePercent: previous.totalMinutes > 0
         ? +((((current.totalMinutes - previous.totalMinutes) / previous.totalMinutes) * 100).toFixed(1))
@@ -587,7 +589,12 @@ export class LaborEngineService {
 
   async getMonthlySummary(tenantId: string, workerId: string, timeZone?: string) {
     const { from, to } = timeZone ? monthBoundsInZone(timeZone) : monthBounds();
-    const result = await this.repo.getLaborSummary({ tenantId, workerId, from, to, timeZone });
+    const previousBounds = timeZone ? monthBoundsInZone(timeZone, new Date(), -1) : monthBounds(-1);
+    const [result, previous, latest] = await Promise.all([
+      this.repo.getLaborSummary({ tenantId, workerId, from, to, timeZone }),
+      this.repo.getLaborSummary({ tenantId, workerId, ...previousBounds, timeZone }),
+      this.repo.findLatestCompletedEntry(tenantId, workerId),
+    ]);
     return {
       period: "month",
       from: from.toISOString(),
@@ -596,6 +603,20 @@ export class LaborEngineService {
       totalHours: +(result.totalMinutes / 60).toFixed(2),
       totalEntries: result.totalEntries,
       byDay: result.byDay,
+      byProject: result.byProject,
+      byDayProject: result.byDayProject,
+      previousMonthMinutes: previous.totalMinutes,
+      previousByProject: previous.byProject,
+      latestEntry: latest
+        ? {
+            startedAt: latest.startedAt.toISOString(),
+            endedAt: latest.endedAt ? latest.endedAt.toISOString() : null,
+            durationMinutes: latest.durationMinutes,
+            jobId: latest.jobId,
+            freeProjectId: latest.freeProjectId,
+            purpose: latest.purpose,
+          }
+        : null,
     };
   }
 

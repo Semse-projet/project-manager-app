@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  accumulateLaborBuckets,
   monthBoundsInZone,
   parseSummaryTimeZone,
   summaryDayKey,
@@ -9,6 +10,25 @@ import {
 import { prometeoFabCorner } from "../../apps/web/lib/prometeo-fab-placement.ts";
 
 const CHICAGO_SUNDAY_NIGHT = new Date("2026-12-07T05:30:00.000Z");
+
+test("a Sunday-night Chicago entry stays on that local day for project totals", () => {
+  const sundayNight = new Date("2026-12-07T05:30:00.000Z");
+  const buckets = accumulateLaborBuckets([
+    {
+      startedAt: sundayNight,
+      durationMinutes: 90,
+      jobId: null,
+      freeProjectId: "fp1",
+      purpose: "payable",
+    },
+  ], "America/Chicago");
+  assert.equal(summaryDayKey(sundayNight, "America/Chicago"), "2026-12-06");
+  assert.equal(buckets.byDay[0]?.date, "2026-12-06");
+  assert.equal(buckets.byProject[0]?.minutes, 90);
+  assert.equal(buckets.byDayProject[0]?.date, "2026-12-06");
+  assert.equal(accumulateLaborBuckets([], "UTC").totalMinutes, 0);
+  assert.deepEqual(accumulateLaborBuckets([], "UTC").byProject, []);
+});
 
 test("summary day keys stay on UTC unless a timezone is requested", () => {
   assert.equal(summaryDayKey(CHICAGO_SUNDAY_NIGHT), "2026-12-07");

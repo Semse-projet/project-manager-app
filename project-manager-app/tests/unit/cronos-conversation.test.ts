@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   answerCronosPrompt,
+  answerCronosTurn,
   buildCronosSnapshot,
   classifyCronosQuestion,
+  interpretCronosQuestion,
   clearCronosStorage,
   cronosStorageKeys,
   formatClock,
@@ -175,20 +177,72 @@ test("typed Spanish and English time questions stay on the tracker and never inv
   assert.equal(classifyCronosQuestion("how many hours this week"), "week");
   assert.equal(classifyCronosQuestion("resumen del mes"), "month");
   assert.equal(classifyCronosQuestion("is my timer running"), "active");
-  assert.equal(classifyCronosQuestion("what project has the most hours"), "no-project-split");
-  assert.equal(classifyCronosQuestion("último registro"), "no-last-entry");
-  assert.equal(classifyCronosQuestion("last week hours"), "no-previous-period");
+  assert.equal(classifyCronosQuestion("what project has the most hours"), "project-list");
+  assert.equal(classifyCronosQuestion("en que proyectos trabaje esta semana"), "project-list");
+  assert.equal(classifyCronosQuestion("último registro"), "last-entry");
+  assert.equal(classifyCronosQuestion("last week hours"), "last-week");
+  assert.equal(classifyCronosQuestion("mes pasado"), "last-month");
+  assert.equal(classifyCronosQuestion("esta semana vs la pasada"), "compare-week");
   assert.equal(classifyCronosQuestion("stop the timer"), null);
   assert.equal(classifyCronosQuestion("¿Por qué variaron mis horas?"), null);
+  assert.deepEqual(interpretCronosQuestion("cuantas horas llevo en obra perez hoy"), {
+    id: "project-hours",
+    query: "obra perez",
+    period: "today",
+  });
+  assert.deepEqual(interpretCronosQuestion("how many hours on remodelacion perez this week"), {
+    id: "project-hours",
+    query: "remodelacion perez",
+    period: "week",
+  });
 
-  const project = answerCronosPrompt("no-project-split", "es", buildCronosSnapshot(FACTS, NOW));
-  assert.match(project, /No voy a inventar un total/);
+  const empty = buildCronosSnapshot(FACTS, NOW);
+  const project = answerCronosTurn({ id: "project-list", period: "week" }, "es", empty);
+  assert.match(project, /Todavía no tengo las horas por proyecto/);
   assert.doesNotMatch(project, /\d/);
-  const yesterday = answerCronosPrompt("yesterday", "en", buildCronosSnapshot({
+
+  const loaded = buildCronosSnapshot({
     ...FACTS,
-    monthByDay: [{ date: "2026-12-04", minutes: 45 }],
-  }, NOW));
-  assert.match(yesterday, /Yesterday: \*\*45 min\*\*/);
+    timeZone: "America/Chicago",
+    weekKnown: true,
+    weekMinutes: 180,
+    previousWeekMinutes: 60,
+    previousMonthMinutes: 200,
+    monthMinutes: 300,
+    monthKnown: true,
+    knownProjectNames: ["Obra Pérez", "Obra Norte"],
+    projectWeek: [{ name: "Obra Pérez", minutes: 120 }, { name: "Obra Norte", minutes: 60 }],
+    projectToday: null,
+    monthProjectDays: [{ date: "2026-12-06", name: "Obra Pérez", minutes: 30 }],
+    lastEntryKnown: true,
+    lastEntry: {
+      name: "Obra Pérez",
+      startedAt: "2026-12-07T04:00:00.000Z",
+      endedAt: "2026-12-07T05:30:00.000Z",
+      durationMinutes: 90,
+    },
+  }, new Date("2026-12-07T05:30:00.000Z"));
+  assert.equal(loaded.todayKey, "2026-12-06");
+  assert.equal(loaded.projectToday?.[0]?.minutes, 30);
+  const hours = answerCronosTurn({ id: "project-hours", query: "perez", period: "today" }, "es", loaded);
+  assert.match(hours, /Obra Pérez/);
+  assert.match(hours, /30 min/);
+  const ambiguous = answerCronosTurn({ id: "project-hours", query: "obra", period: "week" }, "es", loaded);
+  assert.match(ambiguous, /más de un proyecto/);
+  const missing = answerCronosTurn({ id: "project-hours", query: "zeta", period: "week" }, "en", loaded);
+  assert.match(missing, /don't have a project/);
+  assert.match(missing, /Obra Pérez/);
+  const last = answerCronosTurn({ id: "last-entry" }, "es", loaded);
+  assert.match(last, /Obra Pérez/);
+  assert.match(last, /1 h 30 min/);
+  assert.match(last, /22:00/);
+  const compare = answerCronosTurn({ id: "compare-week" }, "es", loaded);
+  assert.match(compare, /Esta semana/);
+  assert.match(compare, /Semana pasada/);
+  assert.match(compare, /2 h/);
+  const none = answerCronosTurn({ id: "last-entry" }, "en", buildCronosSnapshot({ ...FACTS, lastEntryKnown: true, lastEntry: null }, NOW));
+  assert.match(none, /don't have a closed entry/);
+  assert.doesNotMatch(none, /\d/);
 });
 
 test("quick prompts match only their labels, never a timer command", () => {
