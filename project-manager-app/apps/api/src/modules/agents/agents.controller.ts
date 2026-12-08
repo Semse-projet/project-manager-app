@@ -23,11 +23,17 @@ import { ProjectCopilotHarness } from "./harnesses/project-copilot.harness.js";
 import type { ProjectCopilotHarnessInput } from "./harnesses/project-copilot.types.js";
 import { PlanModeService } from "./plan-mode.service.js";
 
+const claimedJobContextSchema = z.object({
+  workerId: z.string().min(1),
+  expectedAttempts: z.number().int().positive(),
+  claimToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+});
+
 const chatSchema = z.object({
   message:  z.string().min(1),
   agentId:  z.string().optional(),
   threadId: z.string().optional(),
-  context:  z.record(z.unknown()).optional(),
+  context:  z.record(z.string(), z.unknown()).optional(),
 });
 
 const createAgentRunSchema = z.object({
@@ -38,7 +44,7 @@ const createAgentRunSchema = z.object({
   workspaceId: z.string().min(1).max(120).optional(),
   repoId: z.string().min(1).max(200).optional(),
   taskId: z.string().min(1).max(200).optional(),
-  input: z.record(z.unknown()).optional(),
+  input: z.record(z.string(), z.unknown()).optional(),
   inputSummary: z.string().min(1).max(500).optional()
 });
 
@@ -65,7 +71,7 @@ const reclaimSchema = z.object({
 });
 
 const completeRunSchema = z.object({
-  output: z.record(z.unknown()).optional(),
+  output: z.record(z.string(), z.unknown()).optional(),
   workerId: z.string().min(1).optional(),
   expectedAttempts: z.number().int().nonnegative().optional(),
   claimToken: z.string().optional()
@@ -73,7 +79,7 @@ const completeRunSchema = z.object({
 
 const failRunSchema = z.object({
   error: z.string().min(1, "error message is required"),
-  details: z.record(z.unknown()).optional(),
+  details: z.record(z.string(), z.unknown()).optional(),
   workerId: z.string().min(1).optional(),
   expectedAttempts: z.number().int().nonnegative().optional(),
   claimToken: z.string().optional()
@@ -127,7 +133,7 @@ export function assertAgentRunClaimAuthority(roles: readonly string[]): void {
 const copilotInputSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("chat"),    projectId: z.string(), message: z.string().min(1), threadId: z.string().optional() }),
   z.object({ kind: z.literal("search"),  projectId: z.string(), query: z.string().min(1), topK: z.number().int().positive().max(50).optional() }),
-  z.object({ kind: z.literal("action"),  projectId: z.string(), actionType: z.string(), payload: z.record(z.unknown()).optional().default({}) }),
+  z.object({ kind: z.literal("action"),  projectId: z.string(), actionType: z.string(), payload: z.record(z.string(), z.unknown()).optional().default({}) }),
   z.object({ kind: z.literal("refresh"), projectId: z.string() }),
 ]);
 
@@ -553,6 +559,39 @@ export class AgentsController {
       requestId
     });
     return ok(requestId, run);
+  }
+
+  @Post("runs/:runId/claimed-job-context")
+  @SkipThrottle()
+  @RequirePermissions("agents:run:execute")
+  async claimedJobContext(
+    @Req() req: { headers?: Record<string, unknown> },
+    @Param("runId") runId: string,
+    @Body() body: unknown,
+  ) {
+    const parsed = claimedJobContextSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.flatten());
+    }
+    const actor = resolveRequestContext(req);
+    verifyAgentRunClaimToken({
+      tenantId: actor.tenantId,
+      orgId: actor.orgId,
+      userId: actor.userId,
+      runId,
+      workerId: parsed.data.workerId,
+      attempts: parsed.data.expectedAttempts,
+    }, parsed.data.claimToken);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.agentsService.readClaimedJobContext({
+      tenantId: actor.tenantId,
+      orgId: actor.orgId,
+      userId: actor.userId,
+      runId,
+      workerId: parsed.data.workerId,
+      expectedAttempts: parsed.data.expectedAttempts,
+    });
+    return ok(requestId, data);
   }
 
   @Post("runs/:runId/complete")

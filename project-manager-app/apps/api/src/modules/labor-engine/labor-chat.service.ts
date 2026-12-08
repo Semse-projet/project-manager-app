@@ -4,6 +4,7 @@ import type { FreeProjectRecord, TimeEntryRecord } from "./labor-engine.reposito
 import { AiModelGatewayService } from "../ai-models/gateway/ai-model-gateway.service.js";
 import { AiInteractionLoggerService } from "../ai-models/logging/ai-interaction-logger.service.js";
 import type { AiGenerateRequest } from "../ai-models/dto/ai-generate-request.dto.js";
+import { summaryDayKey } from "./labor-summary-timezone.js";
 
 const CRONOS_PERSONA = `Eres Cronos, el asistente de horas y proyectos personales dentro de SEMSE Project.
 
@@ -15,7 +16,28 @@ Reglas de comunicación:
 - Da cifras concretas cuando las tengas: "12.5h esta semana", "3 registros sin nota"
 - Si el dato pedido no está en el bloque, dilo claramente y sugiere revisar la pestaña Registros o Reportes
 - Sé breve: 2-4 frases o una lista corta, no un ensayo
-- No des consejos legales, fiscales o de nómina — eso corresponde a otros agentes de SEMSE`;
+- No des consejos legales, fiscales o de nómina — eso corresponde a otros agentes de SEMSE
+- No puedes iniciar, pausar, detener ni editar registros. Si te piden cambiar el timer o una entrada, explica que solo informas y que deben usar la pestaña Timer. Nunca afirmes haber hecho un cambio.`;
+
+export function parseCronosLocale(value: unknown): "es" | "en" {
+  return value === "en" ? "en" : "es";
+}
+
+export function cronosSystemPrompt(locale: "es" | "en"): string {
+  const languageLine = locale === "en"
+    ? "Responde siempre en inglés, aunque las etiquetas del bloque de datos estén en español."
+    : "Responde siempre en español.";
+  return `${CRONOS_PERSONA}\n${languageLine}`;
+}
+
+export function cronosFallbackMessage(locale: "es" | "en", errorMessage?: string): string {
+  if (locale === "en") {
+    const detail = errorMessage ? ` Detail: ${errorMessage}.` : "";
+    return `I couldn't reach the on-server assistant right now.${detail} I won't invent hours. Use the quick questions for today, this week, this month, or the timer.`;
+  }
+  const detail = errorMessage ? ` Detalle: ${errorMessage}.` : "";
+  return `No pude conectar con el asistente en este servidor.${detail} No voy a inventar horas. Usa las preguntas rápidas de hoy, esta semana, este mes o el timer.`;
+}
 
 export type LaborChatResult = {
   threadId: string;
@@ -52,8 +74,11 @@ export class LaborChatService {
     userId: string;
     message: string;
     threadId: string;
+    locale?: "es" | "en";
+    timeZone?: string;
   }): Promise<LaborChatResult> {
-    const contextBlock = await this.buildContextBlock(params.tenantId, params.userId);
+    const locale = parseCronosLocale(params.locale);
+    const contextBlock = await this.buildContextBlock(params.tenantId, params.userId, params.timeZone);
 
     const request: AiGenerateRequest = {
       agentId: "cronos",
@@ -61,7 +86,7 @@ export class LaborChatService {
       threadId: params.threadId,
       taskType: "general_chat",
       input: params.message,
-      systemPrompt: CRONOS_PERSONA,
+      systemPrompt: cronosSystemPrompt(locale),
       context: contextBlock,
       // Horas y tarifas son datos personales del trabajador: la ruta se fuerza
       // a ollama-local (ver AiModelRouterService) para que nunca salgan del backend local.
@@ -74,7 +99,7 @@ export class LaborChatService {
 
     return {
       threadId: params.threadId,
-      response: response.success ? response.output : this.fallbackMessage(response.errorMessage),
+      response: response.success ? response.output : cronosFallbackMessage(locale, response.errorMessage),
       provider: response.provider,
       model: response.modelName,
       mode: response.success ? "runtime" : "fallback",
@@ -83,15 +108,10 @@ export class LaborChatService {
     };
   }
 
-  private fallbackMessage(errorMessage?: string): string {
-    const detail = errorMessage ? ` Detalle: ${errorMessage}.` : "";
-    return `No pude conectar con el motor local de IA (Ollama) ahora mismo.${detail} Mientras se restablece, puedes revisar tus horas en las pestañas Resumen, Registros y Reportes.`;
-  }
-
-  private async buildContextBlock(tenantId: string, userId: string): Promise<string> {
+  private async buildContextBlock(tenantId: string, userId: string, timeZone?: string): Promise<string> {
     const [weekly, monthly, active, freeProjects, recentEntries] = await Promise.all([
-      this.labor.getWeeklySummary(tenantId, userId),
-      this.labor.getMonthlySummary(tenantId, userId),
+      this.labor.getWeeklySummary(tenantId, userId, 0, timeZone),
+      this.labor.getMonthlySummary(tenantId, userId, timeZone),
       this.labor.getActiveTimer(tenantId, userId),
       this.labor.listFreeProjects(tenantId, userId),
       this.labor.listEntries({ tenantId, createdBy: userId, range: "month", limit: 15 }),
@@ -125,7 +145,7 @@ export class LaborChatService {
     if (recentEntries.length > 0) {
       lines.push("", "Registros recientes (más nuevo primero):");
       for (const entry of recentEntries.slice(0, 10)) {
-        const dateLabel = entry.startedAt.toISOString().slice(0, 10);
+        const dateLabel = summaryDayKey(entry.startedAt, timeZone);
         const hours = entry.durationMinutes != null ? Math.round((entry.durationMinutes / 60) * 100) / 100 : null;
         const projectLabel = resolveProjectLabel(entry, freeProjects);
         const noteSuffix = entry.notes ? ` · "${entry.notes}"` : "";

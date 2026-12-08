@@ -93,12 +93,12 @@ export default function WorkerApplyIndexPage() {
 
         {/* Hero */}
         <section className="text-center space-y-4">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-500/10 border border-blue-500/20 text-xs font-bold text-blue-600 dark:text-blue-400">
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[color-mix(in_srgb,var(--brand)_12%,transparent)] border border-[color-mix(in_srgb,var(--brand)_30%,transparent)] text-xs font-bold text-[var(--brand)]">
             <Wrench size={12} />
             <span>Únete a la red de profesionales SEMSE</span>
           </div>
           <h1 className="text-3xl sm:text-4xl font-extrabold">Trabaja con SEMSE</h1>
-          <p className="text-sm sm:text-base text-slate-500 dark:text-slate-400 max-w-2xl mx-auto leading-relaxed">
+          <p className="text-sm sm:text-base text-[var(--muted)] max-w-2xl mx-auto leading-relaxed">
             Aplica a una vacante abierta o envíanos tu perfil general. Pagos protegidos con escrow,
             reputación verificable y herramientas profesionales para tu oficio.
           </p>
@@ -112,26 +112,26 @@ export default function WorkerApplyIndexPage() {
               Vacantes abiertas
             </h2>
             <div className="relative w-full sm:w-72">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--faint)]" />
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Buscar por oficio, ciudad..."
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 pl-9 pr-3 py-2 text-sm outline-none focus:border-[var(--brand)]"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] pl-9 pr-3 py-2 text-sm outline-none focus:border-[var(--brand)]"
               />
             </div>
           </div>
 
           {loading ? (
-            <div className="flex items-center gap-2 text-sm text-slate-500 py-10 justify-center">
+            <div className="flex items-center gap-2 text-sm text-[var(--muted)] py-10 justify-center">
               <Loader2 size={16} className="animate-spin" /> Cargando vacantes reales...
             </div>
           ) : loadError ? (
-            <div className="rounded-2xl border border-red-500/20 bg-red-500/5 p-5 text-sm text-red-600 dark:text-red-400">
+            <div className="rounded-2xl border border-[color-mix(in_srgb,var(--error)_30%,transparent)] bg-[color-mix(in_srgb,var(--error)_6%,transparent)] p-5 text-sm text-[var(--error)]">
               {loadError}
             </div>
           ) : filteredOpenings.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/20 p-8 text-center text-sm text-slate-500">
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-sm text-[var(--muted)]">
               {openings.length === 0
                 ? "Por ahora no hay vacantes abiertas. Envía tu aplicación general y te contactaremos cuando haya trabajo de tu oficio."
                 : "Ninguna vacante coincide con tu búsqueda."}
@@ -142,11 +142,11 @@ export default function WorkerApplyIndexPage() {
                 <Link
                   key={opening.id}
                   href={`/worker/apply/${encodeURIComponent(opening.id)}`}
-                  className="group rounded-2xl border border-slate-200/70 dark:border-slate-800/70 bg-white/50 dark:bg-slate-900/20 p-5 no-underline text-inherit hover:border-[var(--brand)] transition-colors flex flex-col gap-3"
+                  className="group rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 no-underline text-inherit hover:border-[var(--brand)] transition-colors flex flex-col gap-3"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-[var(--faint)]">
                         {opening.category ?? "General"}
                       </p>
                       <h3 className="text-base font-extrabold mt-1 group-hover:text-[var(--brand)] transition-colors">
@@ -154,19 +154,19 @@ export default function WorkerApplyIndexPage() {
                       </h3>
                     </div>
                     {opening.urgency ? (
-                      <span className="shrink-0 text-[10px] font-bold px-2 py-1 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                      <span className="shrink-0 text-[10px] font-bold px-2 py-1 rounded-full bg-[color-mix(in_srgb,var(--warn)_12%,transparent)] text-[var(--warn)] border border-[color-mix(in_srgb,var(--warn)_30%,transparent)]">
                         {URGENCY_LABELS[opening.urgency.toLowerCase()] ?? opening.urgency}
                       </span>
                     ) : null}
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed line-clamp-3">
+                  <p className="text-xs text-[var(--muted)] leading-relaxed line-clamp-3">
                     {opening.scope}
                   </p>
                   <div className="flex items-center justify-between text-xs mt-auto pt-2">
-                    <span className="inline-flex items-center gap-1 text-slate-500">
+                    <span className="inline-flex items-center gap-1 text-[var(--muted)]">
                       <MapPin size={12} /> {opening.location ?? "Por definir"}
                     </span>
-                    <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                    <span className="font-bold text-[var(--ok)]">
                       {formatBudgetRange(opening.budgetMin, opening.budgetMax)}
                     </span>
                   </div>
@@ -180,30 +180,30 @@ export default function WorkerApplyIndexPage() {
         </section>
 
         {/* General application */}
-        <section id="general" className="rounded-3xl border border-slate-200/70 dark:border-slate-800/70 bg-white/50 dark:bg-slate-900/20 p-6 sm:p-10">
+        <section id="general" className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-6 sm:p-10">
           <div className="max-w-2xl mx-auto space-y-6">
             <div className="text-center space-y-2">
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[color-mix(in_srgb,var(--ok)_12%,transparent)] border border-[color-mix(in_srgb,var(--ok)_30%,transparent)] text-xs font-bold text-[var(--ok)]">
                 <UserPlus size={12} />
                 <span>Aplicación general</span>
               </div>
               <h2 className="text-2xl font-extrabold">¿No ves una vacante para ti?</h2>
-              <p className="text-sm text-slate-500 dark:text-slate-400">
+              <p className="text-sm text-[var(--muted)]">
                 Déjanos tu perfil y te contactaremos cuando haya trabajo de tu oficio en tu zona.
               </p>
             </div>
 
             {submitted ? (
-              <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-8 text-center space-y-3">
-                <CheckCircle2 size={36} className="mx-auto text-emerald-500" />
+              <div className="rounded-2xl border border-[color-mix(in_srgb,var(--ok)_30%,transparent)] bg-[color-mix(in_srgb,var(--ok)_6%,transparent)] p-8 text-center space-y-3">
+                <CheckCircle2 size={36} className="mx-auto text-[var(--ok)]" />
                 <h3 className="text-lg font-extrabold">¡Aplicación recibida!</h3>
-                <p className="text-sm text-slate-500 dark:text-slate-400">
+                <p className="text-sm text-[var(--muted)]">
                   Nuestro equipo revisará tu perfil y te contactará por correo o teléfono.
                 </p>
               </div>
             ) : (
               <form onSubmit={handleGeneralSubmit} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="flex flex-col gap-1 text-xs font-bold text-slate-500">
+                <label className="flex flex-col gap-1 text-xs font-bold text-[var(--muted)]">
                   Nombre completo *
                   <input
                     required
@@ -211,10 +211,10 @@ export default function WorkerApplyIndexPage() {
                     maxLength={120}
                     value={fullName}
                     onChange={(event) => setFullName(event.target.value)}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 px-3 py-2.5 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand)]"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand)]"
                   />
                 </label>
-                <label className="flex flex-col gap-1 text-xs font-bold text-slate-500">
+                <label className="flex flex-col gap-1 text-xs font-bold text-[var(--muted)]">
                   Correo electrónico *
                   <input
                     required
@@ -222,40 +222,40 @@ export default function WorkerApplyIndexPage() {
                     maxLength={160}
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 px-3 py-2.5 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand)]"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand)]"
                   />
                 </label>
-                <label className="flex flex-col gap-1 text-xs font-bold text-slate-500">
+                <label className="flex flex-col gap-1 text-xs font-bold text-[var(--muted)]">
                   Teléfono / WhatsApp
                   <input
                     value={phone}
                     onChange={(event) => setPhone(event.target.value)}
                     maxLength={30}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 px-3 py-2.5 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand)]"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand)]"
                   />
                 </label>
-                <label className="flex flex-col gap-1 text-xs font-bold text-slate-500">
+                <label className="flex flex-col gap-1 text-xs font-bold text-[var(--muted)]">
                   Ciudad
                   <input
                     value={city}
                     onChange={(event) => setCity(event.target.value)}
                     maxLength={80}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 px-3 py-2.5 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand)]"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand)]"
                   />
                 </label>
-                <label className="flex flex-col gap-1 text-xs font-bold text-slate-500">
+                <label className="flex flex-col gap-1 text-xs font-bold text-[var(--muted)]">
                   Oficio principal *
                   <select
                     value={trade}
                     onChange={(event) => setTrade(event.target.value)}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 px-3 py-2.5 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand)]"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand)]"
                   >
                     {TRADE_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>{option.label}</option>
                     ))}
                   </select>
                 </label>
-                <label className="flex flex-col gap-1 text-xs font-bold text-slate-500">
+                <label className="flex flex-col gap-1 text-xs font-bold text-[var(--muted)]">
                   Años de experiencia
                   <input
                     type="number"
@@ -263,10 +263,10 @@ export default function WorkerApplyIndexPage() {
                     max={60}
                     value={yearsExperience}
                     onChange={(event) => setYearsExperience(event.target.value)}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 px-3 py-2.5 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand)]"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand)]"
                   />
                 </label>
-                <label className="sm:col-span-2 flex flex-col gap-1 text-xs font-bold text-slate-500">
+                <label className="sm:col-span-2 flex flex-col gap-1 text-xs font-bold text-[var(--muted)]">
                   Cuéntanos de tu experiencia
                   <textarea
                     rows={4}
@@ -274,12 +274,12 @@ export default function WorkerApplyIndexPage() {
                     value={message}
                     onChange={(event) => setMessage(event.target.value)}
                     placeholder="Trabajos que dominas, certificaciones, herramienta propia, disponibilidad..."
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 px-3 py-2.5 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand)] resize-y"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-normal text-[var(--ink)] outline-none focus:border-[var(--brand)] resize-y"
                   />
                 </label>
 
                 {submitError ? (
-                  <p className="sm:col-span-2 text-xs font-bold text-red-500 bg-red-500/5 border border-red-500/20 rounded-xl px-3 py-2">
+                  <p className="sm:col-span-2 text-xs font-bold text-[var(--error)] bg-[color-mix(in_srgb,var(--error)_6%,transparent)] border border-[color-mix(in_srgb,var(--error)_30%,transparent)] rounded-xl px-3 py-2">
                     {submitError}
                   </p>
                 ) : null}
@@ -288,7 +288,7 @@ export default function WorkerApplyIndexPage() {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[var(--brand)] text-white text-sm font-bold px-8 py-3 disabled:opacity-60"
+                    className="inline-flex items-center gap-2 rounded-xl bg-[var(--brand-fill)] text-white text-sm font-bold px-8 py-3 disabled:opacity-60"
                   >
                     {submitting ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
                     {submitting ? "Enviando..." : "Enviar aplicación"}

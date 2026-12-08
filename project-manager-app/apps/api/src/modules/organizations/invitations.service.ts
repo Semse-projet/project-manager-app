@@ -5,6 +5,7 @@ import {
   GoneException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   UnprocessableEntityException
 } from "@nestjs/common";
 import { hasPermission } from "../../common/rbac.js";
@@ -68,9 +69,39 @@ export function hashToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
+// Audit M6 / SEC-05: invitation contact hashes use a dedicated HMAC key with no
+// fallback of any kind (no literal, no reuse of AUTH_SECRET). Without it every
+// invitation operation is refused (fail closed) and, in production with
+// invitations on, the API refuses to boot (validateApiEnv in @semse/shared).
+export const INVITATION_HASH_KEY_ENV = "SEMSE_INVITATION_HASH_KEY";
+export const INVITATION_HASH_KEY_MIN_LENGTH = 32;
+
+export function invitationHashKey(env: NodeJS.ProcessEnv = process.env): string {
+  const key = env[INVITATION_HASH_KEY_ENV]?.trim();
+  if (!key || key.length < INVITATION_HASH_KEY_MIN_LENGTH) {
+    throw new Error(`${INVITATION_HASH_KEY_ENV} must be set (at least ${INVITATION_HASH_KEY_MIN_LENGTH} characters)`);
+  }
+  return key;
+}
+
+export function invitationSecureConfigReady(env: NodeJS.ProcessEnv = process.env): boolean {
+  try {
+    invitationHashKey(env);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function assertInvitationSecureConfig(): void {
+  if (!invitationSecureConfigReady()) {
+    // Never echo the key or its length; only say the feature is unavailable.
+    throw new ServiceUnavailableException("Invitaciones no disponibles: falta configuración segura");
+  }
+}
+
 function hashContact(email: string): string {
-  const key = process.env.SEMSE_INVITATION_HASH_KEY ?? process.env.AUTH_SECRET ?? "semse-invitation-dev-key";
-  return crypto.createHmac("sha256", key).update(email).digest("hex");
+  return crypto.createHmac("sha256", invitationHashKey()).update(email).digest("hex");
 }
 
 function newToken(): string {
@@ -95,6 +126,7 @@ export class InvitationsService {
     if (!isOrgInvitationsEnabled()) {
       throw new NotFoundException();
     }
+    assertInvitationSecureConfig();
   }
 
   /** Roles efectivos del actor en la Org objetivo (ACTIVE, mismo tenant) o 404/403. */
@@ -315,6 +347,7 @@ export class InvitationsService {
     if (!isInvitedRegistrationEnabled()) {
       throw new NotFoundException();
     }
+    assertInvitationSecureConfig();
     const invitation = await this.findByToken(input.token);
     if (!invitation || invitation.status !== "PENDING" || invitation.expiresAt.getTime() <= Date.now()) {
       throw new NotFoundException();

@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { encodeSession, SESSION_COOKIE, roleFromRoles, defaultDashboardForRole, type SessionPayload } from "@/lib/auth";
+import { clientReadableCookieOptions, sessionCookieOptions } from "@/lib/cookie-security";
 
 const TTL_SECONDS = 8 * 60 * 60;
 
@@ -52,7 +53,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const sessionPayload: SessionPayload = { ...meBody.data, exp: Math.floor(Date.now() / 1000) + TTL_SECONDS };
   const appRole = roleFromRoles(sessionPayload.roles);
-  const isHttps = req.nextUrl.protocol === "https:";
   const res = NextResponse.json(
     { ok: true, redirectTo: defaultDashboardForRole(appRole) },
     { headers: { "cache-control": "no-store" } }
@@ -60,20 +60,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   res.cookies.set({
     name: SESSION_COOKIE,
     value: await encodeSession(sessionPayload),
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: TTL_SECONDS,
-    secure: isHttps
+    ...sessionCookieOptions(req, TTL_SECONDS),
   });
   res.cookies.set({
     name: "semse_app_role",
     value: appRole,
-    httpOnly: false,
-    sameSite: "lax",
-    path: "/",
-    maxAge: TTL_SECONDS,
-    secure: isHttps
+    ...clientReadableCookieOptions(req, TTL_SECONDS),
   });
   return res;
 }

@@ -6,6 +6,9 @@ import { REQUIRED_PERMISSIONS_KEY } from "../src/common/permissions.decorator.ts
 import { InvitationsService } from "../dist/modules/organizations/invitations.service.js";
 import { OrgInvitationsController } from "../dist/modules/organizations/invitations.controller.js";
 
+// Audit M6: contact hashing has no hard-coded key any more.
+process.env.SEMSE_INVITATION_HASH_KEY ??= "test-invitation-hash-key-0123456789";
+
 type Inv = Record<string, any>;
 
 function makeWorld() {
@@ -188,5 +191,41 @@ test("controller declara permisos RBAC", () => {
   for (const [method, permission] of expected) {
     const meta = Reflect.getMetadata(REQUIRED_PERMISSIONS_KEY, (OrgInvitationsController.prototype as any)[method]);
     assert.deepEqual(meta, [permission]);
+  }
+});
+
+test("audit M6 / SEC-05: invitation hash key has no fallback (no literal, no AUTH_SECRET)", async () => {
+  const { invitationHashKey, invitationSecureConfigReady } = await import("../dist/modules/organizations/invitations.service.js");
+  const strongKey = "k".repeat(32);
+  assert.throws(() => invitationHashKey({}), /SEMSE_INVITATION_HASH_KEY must be set/);
+  assert.throws(() => invitationHashKey({ SEMSE_INVITATION_HASH_KEY: "  " }), /must be set/);
+  // AUTH_SECRET is no longer a fallback.
+  assert.throws(() => invitationHashKey({ AUTH_SECRET: "a".repeat(64) }), /SEMSE_INVITATION_HASH_KEY must be set/);
+  // Too-short keys are rejected.
+  assert.throws(() => invitationHashKey({ SEMSE_INVITATION_HASH_KEY: "short-key" }), /at least 32 characters/);
+  assert.equal(invitationHashKey({ SEMSE_INVITATION_HASH_KEY: ` ${strongKey} `, AUTH_SECRET: "a".repeat(64) }), strongKey);
+  assert.equal(invitationSecureConfigReady({}), false);
+  assert.equal(invitationSecureConfigReady({ SEMSE_INVITATION_HASH_KEY: strongKey }), true);
+});
+
+test("SEC-05: every invitation operation fails closed (503) without the hash key", async () => {
+  const saved = process.env.SEMSE_INVITATION_HASH_KEY;
+  delete process.env.SEMSE_INVITATION_HASH_KEY;
+  try {
+    const { service } = makeWorld();
+    const ops: Array<[string, () => Promise<unknown>]> = [
+      ["create", () => service.create(owner, "orgA", { email: "ana@example.com", role: "WORKER" })],
+      ["list", () => service.list(owner, "orgA")],
+      ["cancel", () => service.cancel(owner, "orgA", "inv1", "x")],
+      ["resend", () => service.resend(owner, "orgA", "inv1")],
+      ["preview", () => service.preview("any-token")],
+      ["accept", () => service.accept({ userId: "ana" }, { token: "any-token", requestId: "r" })]
+    ];
+    for (const [name, op] of ops) {
+      await assert.rejects(op, { status: 503 }, `${name} must be refused with 503`);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.SEMSE_INVITATION_HASH_KEY;
+    else process.env.SEMSE_INVITATION_HASH_KEY = saved;
   }
 });

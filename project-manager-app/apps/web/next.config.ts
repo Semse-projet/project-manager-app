@@ -6,7 +6,41 @@ import path from "node:path";
 const isEmbeddedPreview = process.env.SEMSE_PREVIEW_EMBEDDED === "true";
 const PREVIEW_MAP_PATH = "/semse-consciousness-map";
 
+// Audit M4 (2026-11-25): the old policy allowed 'unsafe-eval' and let the
+// browser connect to any http/https/ws/wss host, so an injected script could
+// eval code and send data anywhere. Now:
+//  - 'unsafe-eval' only in `next dev` (React Refresh needs it), never in builds;
+//  - connect-src is same-origin plus the few third parties the browser really
+//    calls (Stripe.js, the Agro weather widget), and ws: only in dev for HMR;
+//  - Stripe.js may load its script and frames (checkout elements).
+// 'unsafe-inline' stays in script-src for now: the App Router emits inline
+// bootstrap scripts, and removing it needs per-request nonces (middleware +
+// dynamic rendering). That is the next step, tracked in the PR.
+// Extra connect hosts can be added at build time with
+// SEMSE_CSP_CONNECT_SRC_EXTRA="https://a.example https://b.example".
+const isDevServer = process.env.NODE_ENV === "development";
+
+const STRIPE_SCRIPT_SRC = ["https://js.stripe.com"];
+const STRIPE_FRAME_SRC = ["https://js.stripe.com", "https://hooks.stripe.com"];
+const STRIPE_CONNECT_SRC = ["https://api.stripe.com", "https://m.stripe.network"];
+const AGRO_WEATHER_CONNECT_SRC = ["https://api.open-meteo.com"];
+
+function extraConnectSources(): string[] {
+  return (process.env.SEMSE_CSP_CONNECT_SRC_EXTRA ?? "")
+    .split(/[\s,]+/)
+    .map((value) => value.trim())
+    .filter((value) => /^(https|wss):\/\/[^\s;'"]+$/.test(value));
+}
+
 function contentSecurityPolicy(frameAncestors: string) {
+  const scriptSrc = ["'self'", "'unsafe-inline'", ...(isDevServer ? ["'unsafe-eval'"] : []), ...STRIPE_SCRIPT_SRC];
+  const connectSrc = [
+    "'self'",
+    ...STRIPE_CONNECT_SRC,
+    ...AGRO_WEATHER_CONNECT_SRC,
+    ...extraConnectSources(),
+    ...(isDevServer ? ["ws:", "wss:", "http://localhost:*", "http://127.0.0.1:*"] : []),
+  ];
   return [
     "default-src 'self'",
     "base-uri 'self'",
@@ -16,8 +50,11 @@ function contentSecurityPolicy(frameAncestors: string) {
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
     "style-src 'self' 'unsafe-inline'",
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-    "connect-src 'self' http: https: ws: wss:",
+    `script-src ${scriptSrc.join(" ")}`,
+    `connect-src ${connectSrc.join(" ")}`,
+    `frame-src 'self' ${STRIPE_FRAME_SRC.join(" ")}`,
+    "worker-src 'self' blob:",
+    "manifest-src 'self'",
   ].join("; ");
 }
 
@@ -70,7 +107,8 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   eslint: {
-    ignoreDuringBuilds: true,
+    // Auditoría 2026-11-25 (B6): el build ya no ignora errores de lint.
+    ignoreDuringBuilds: false,
   },
   transpilePackages: ["@semse/ui", "@semse/schemas", "@semse/agents"],
   experimental: {

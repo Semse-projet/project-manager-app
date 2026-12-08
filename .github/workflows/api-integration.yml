@@ -36,6 +36,10 @@ defaults:
   run:
     working-directory: project-manager-app
 
+# Audit M7: least-privilege default for every job (jobs may narrow further).
+permissions:
+  contents: read
+
 jobs:
   integration:
     runs-on: ubuntu-24.04
@@ -62,15 +66,15 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6.1.1
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.33.0
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 22
           cache: pnpm
@@ -206,7 +210,7 @@ jobs:
 
       - name: Upload API integration log
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: api-integration-log
           path: |
@@ -256,12 +260,12 @@ jobs:
       PAYMENT_PROVIDER: mock
     steps:
       - name: Checkout candidate HEAD for current expanded-schema migration and smoke
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: current
 
       - name: Checkout pinned post-P0 safe rollback binary source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: 4ba16f4e598bea702c5629518e0701a31c68b7ae
           path: safe-rollback
@@ -275,12 +279,12 @@ jobs:
           echo "P0 rollback drill: pinned post-P0 checkpoint only; pre-fix main is not an approved rollback target"
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6.1.1
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.33.0
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 22
 

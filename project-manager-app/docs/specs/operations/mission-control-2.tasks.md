@@ -71,10 +71,14 @@ date: "2026-07-31"
 - [x] [T-051] Abrir PR F4 implementable/reversible (`#486`)
 - [ ] [T-052] Esperar CI/CodeQL/E2E terminales
 - [ ] [T-053] Resolver review sin ampliar scope
-- [ ] [T-054] Fusionar y registrar SHA
+- [x] [T-054] Fusionar y registrar SHA: PR #486, `afb2dccd14d82eb4abae7f3c89ea9869ca62537b`
+      (merge confirmado nuevamente por GitHub el 2026-09-08; no certifica el canary)
 
 ## Fase 6 — Deploy y activación
 
+- [x] [T-062A] Preparar preflight de lectura con tests de sesión/tenant, fuentes
+      degradadas, transporte y redacción; no declarar canary desde health/GET
+      (6/6, `docs/reportes/roadmap_execution_2026-09-08.md`)
 - [ ] [T-060] Verificar pre-deploy/migración
 - [ ] [T-061] Esperar deployments terminales
 - [ ] [T-062] Verificar health/readiness/logs sin inferir activación

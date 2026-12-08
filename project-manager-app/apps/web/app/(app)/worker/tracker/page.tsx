@@ -17,6 +17,7 @@ import {
 import { useProximityCheckIn, type ProximityCheckIn, type ProximitySite } from "./useProximityCheckIn";
 import {
   createManualEntry,
+  deviceTimeZone,
   elapsedSeconds,
   fetchActiveTimer,
   fetchFreeProjects,
@@ -46,6 +47,7 @@ import {
   markTrackerSynced,
   markTrackerSyncing,
   readTrackerLocalState,
+  discardTrackerStartEvent,
   startTrackerLocalSession,
   updateTrackerLocalSession,
   writeTrackerLocalState,
@@ -59,7 +61,11 @@ import { RegistrosTab } from "./sections/RegistrosTab";
 import { ProyectosTab } from "./sections/ProyectosTab";
 import { ReportesTab } from "./sections/ReportesTab";
 import { AsistenteTab } from "./sections/AsistenteTab";
-import { friendlyConnectionMessage, shouldPreserveLocalEvent } from "./sections/trackerUi";
+import { friendlyConnectionMessage, pendingSummaryEntries, shouldPreserveLocalEvent } from "./sections/trackerUi";
+import type { CronosFacts } from "./sections/AsistenteTab";
+import { fetchLocationPreference, fetchMyGeofenceSites, reportGeofenceArrival, SurfaceApiError } from "../../../lib/module-surfaces-api";
+import { canRetryStartOffline, clientSiteKind, proximityActionForDecision, serverSiteKind, trackerGeofenceSites } from "../../../../lib/geofence-decision";
+import { resolveProximityMode, type LocationPreferenceResult } from "../../../../lib/location-mode";
 
 // Auto-sync retry policy for the offline queue. Every attempt rewrites the
 // local state, and that rewrite is what re-evaluates the auto-sync effect, so a
@@ -328,12 +334,14 @@ function isEntryInHistoryRange(entry: TimeEntryView, range: TrackerHistoryRange)
 }
 
 export default function WorkerTrackerPage() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [tab, setTab] = useState<TrackerTab>("timer");
   const [jobs, setJobs] = useState<JobRecordView[]>([]);
   const [freeProjects, setFreeProjects] = useState<FreeProjectView[]>([]);
   const [entries, setEntries] = useState<TimeEntryView[]>([]);
   const [activeEntry, setActiveEntry] = useState<TimeEntryView | null>(null);
+  /** True after the server confirms the timer, or after a local session is recovered. */
+  const [timerConfirmed, setTimerConfirmed] = useState(false);
   const [mode, setMode] = useState<TrackerMode>("job");
   const [selectedJob, setSelectedJob] = useState("");
   const [selectedFreeProject, setSelectedFreeProject] = useState("");
@@ -365,6 +373,8 @@ export default function WorkerTrackerPage() {
   const [autoSyncStopped, setAutoSyncStopped] = useState(false);
   const [proximityCheckInMode, setProximityCheckInMode] = useState<ProximityCheckInMode>("ask");
   const [proximityConfig, setProximityConfig] = useState<ProximityConfigView | null>(null);
+  /** OPEN-18: obras vinculadas. null = 404 (modo anterior). [] = lista vacía o error (sin auto-inicio local). */
+  const [geofenceSites, setGeofenceSites] = useState<ProximitySite[] | null>(null);
   const [proximityExplainerDismissed, setProximityExplainerDismissed] = useState(true);
   const autoSyncAttemptsRef = useRef(0);
 
@@ -401,7 +411,7 @@ export default function WorkerTrackerPage() {
       .then((value) => ({ ok: true as const, value }))
       .catch((caught: unknown) => ({ ok: false as const, error: caught }));
 
-    const [nextJobs, nextFreeProjects, activeTimerResult, nextWeek, nextMonth, nextProfile, nextProximityConfig] = await Promise.all([
+    const [nextJobs, nextFreeProjects, activeTimerResult, nextWeek, nextMonth, nextProfile, nextProximityConfig, nextLocationPreference, nextGeofenceSites] = await Promise.all([
       fetchTimeTrackerJobs().catch(() => [] as JobRecordView[]),
       fetchFreeProjects().catch(() => [] as FreeProjectView[]),
       activeTimerFetch,
@@ -409,17 +419,41 @@ export default function WorkerTrackerPage() {
       fetchMonthlySummary().catch(() => null),
       fetchMyProfile().catch(() => null),
       fetchProximityConfig().catch(() => null),
+      // OPEN-17: with the BO-09 flag on (200) its effective mode replaces the legacy
+      // profile proximityCheckInMode. Only a 404 (flag off) keeps the legacy value;
+      // any other error fails closed to "off" (resolveProximityMode).
+      fetchLocationPreference()
+        .then((pref): LocationPreferenceResult => ({ kind: "ok", pref }))
+        .catch((caught: unknown): LocationPreferenceResult =>
+          caught instanceof SurfaceApiError && caught.status === 404 ? { kind: "disabled" } : { kind: "error" }),
+      // OPEN-18: 200 = el servidor decide cada llegada. Solo un 404 conserva el modo
+      // anterior. Cualquier otro error falla cerrado (sin sitios locales).
+      fetchMyGeofenceSites()
+        .then((sites) => ({ ok: true as const, sites }))
+        .catch(() => ({ ok: false as const })),
     ]);
 
     setJobs(nextJobs);
     setFreeProjects(nextFreeProjects);
     setWeekSummary(nextWeek);
     setMonthSummary(nextMonth);
-    if (nextProfile) setProximityCheckInMode(nextProfile.proximityCheckInMode ?? "ask");
+    const nextProximityMode = resolveProximityMode(nextLocationPreference, nextProfile ? nextProfile.proximityCheckInMode ?? "ask" : null);
+    if (nextProximityMode) setProximityCheckInMode(nextProximityMode);
     if (nextProximityConfig) setProximityConfig(nextProximityConfig);
+    setGeofenceSites(
+      trackerGeofenceSites(nextGeofenceSites, (site) => ({
+        kind: clientSiteKind(site.kind),
+        id: site.targetId,
+        name: site.worksiteName,
+        latitude: site.latitude,
+        longitude: site.longitude,
+        radiusMeters: site.radiusMeters ?? undefined,
+      })),
+    );
 
     if (activeTimerResult.ok) {
       const nextActive = activeTimerResult.value;
+      setTimerConfirmed(true);
       setActiveEntry(nextActive);
       setElapsed(nextActive ? elapsedSeconds(nextActive) : 0);
 
@@ -435,6 +469,16 @@ export default function WorkerTrackerPage() {
     } else {
       // Keep whatever active-timer state we already had (e.g. recovered from
       // local storage on mount) instead of assuming "no timer running".
+      // A failed read does not prove the timer is idle.
+      setTimerConfirmed((already) => {
+        if (already) return true;
+        try {
+          const stored = readTrackerLocalState(window.localStorage);
+          return Boolean(stored.activeSession && stored.activeSession.status !== "STOPPED");
+        } catch {
+          return false;
+        }
+      });
       setSelectedJob((prev) => prev || nextJobs[0]?.id || "");
       setSelectedFreeProject((prev) => prev || nextFreeProjects[0]?.id || "");
       setSyncNotice("No pudimos confirmar el estado de tu timer con el servidor. El resto del tracker se cargó con normalidad; reintenta si el cronómetro no se ve correcto.");
@@ -585,6 +629,7 @@ export default function WorkerTrackerPage() {
 
     if (storedState.activeSession && storedState.activeSession.status !== "STOPPED") {
       const recovered = localSessionToEntry(storedState.activeSession);
+      setTimerConfirmed(true);
       setActiveEntry(recovered);
       setMode(modeFromEntry(recovered));
       if (storedState.activeSession.jobId) setSelectedJob(storedState.activeSession.jobId);
@@ -731,6 +776,78 @@ export default function WorkerTrackerPage() {
     activeEntry?.id === entry.id ? elapsed : elapsedSeconds(entry)
   ), [activeEntry?.id, elapsed]);
 
+  const cronosFacts = useMemo<CronosFacts>(() => {
+    const localeName = language === "en";
+    const nameFor = (row: { jobId: string | null; freeProjectId: string | null; purpose: string }) => {
+      if (row.freeProjectId) {
+        return freeProjects.find((project) => project.id === row.freeProjectId)?.name ?? (localeName ? "Free project" : "Proyecto libre");
+      }
+      if (row.jobId) {
+        return jobs.find((job) => job.id === row.jobId)?.title ?? (localeName ? "Linked job" : "Trabajo formal");
+      }
+      if (row.purpose === "personal") return localeName ? "Personal hours" : "Horas personales";
+      return row.purpose;
+    };
+    const named = (rows: { jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[] | undefined) => {
+      const totals = new Map<string, number>();
+      for (const row of rows ?? []) {
+        const name = nameFor(row);
+        totals.set(name, (totals.get(name) ?? 0) + row.minutes);
+      }
+      return [...totals.entries()].map(([name, minutes]) => ({ name, minutes }));
+    };
+    const known = new Set<string>([
+      ...freeProjects.map((project) => project.name),
+      ...jobs.map((job) => job.title),
+    ]);
+    return {
+      weekMinutes: weekSummary?.totalMinutes ?? null,
+      weekEntries: weekSummary?.totalEntries ?? null,
+      weekChangePercent: weekSummary?.changePercent ?? null,
+      weekFrom: weekSummary?.from ?? null,
+      weekTo: weekSummary?.to ?? null,
+      monthMinutes: monthSummary?.totalMinutes ?? null,
+      monthEntries: monthSummary?.totalEntries ?? null,
+      monthFrom: monthSummary?.from ?? null,
+      monthTo: monthSummary?.to ?? null,
+      monthByDay: monthSummary?.byDay ?? [],
+      weekKnown: weekSummary !== null,
+      monthKnown: monthSummary !== null,
+      liveTimer: activeEntry
+        ? {
+            status: activeEntry.status === "paused" ? "paused" : "running",
+            label: activeTitle ?? "Timer",
+            elapsedSeconds: elapsed,
+            startedAt: activeEntry.startedAt,
+          }
+        : null,
+      timerKnown: timerConfirmed || Boolean(activeEntry),
+      timeZone: deviceTimeZone(),
+      pendingManual: pendingSummaryEntries(trackerLocalState)
+        .filter((entry) => entry.id.startsWith("pending-manual:"))
+        .map((entry) => ({ startedAt: entry.startedAt, seconds: entry.accumulatedSeconds })),
+      previousWeekMinutes: weekSummary ? weekSummary.previousWeekMinutes : null,
+      previousMonthMinutes: monthSummary ? monthSummary.previousMonthMinutes ?? null : null,
+      monthProjectDays: monthSummary
+        ? (monthSummary.byDayProject ?? []).map((row) => ({ date: row.date, name: nameFor(row), minutes: row.minutes }))
+        : null,
+      projectWeek: weekSummary ? named(weekSummary.byProject) : null,
+      projectLastWeek: weekSummary ? named(weekSummary.previousByProject) : null,
+      projectMonth: monthSummary ? named(monthSummary.byProject) : null,
+      projectLastMonth: monthSummary ? named(monthSummary.previousByProject) : null,
+      knownProjectNames: [...known],
+      lastEntryKnown: monthSummary !== null,
+      lastEntry: monthSummary?.latestEntry
+        ? {
+            name: nameFor(monthSummary.latestEntry),
+            startedAt: monthSummary.latestEntry.startedAt,
+            endedAt: monthSummary.latestEntry.endedAt,
+            durationMinutes: monthSummary.latestEntry.durationMinutes,
+          }
+        : null,
+    };
+  }, [activeEntry, activeTitle, elapsed, freeProjects, jobs, language, monthSummary, timerConfirmed, trackerLocalState, weekSummary]);
+
   const displayedWeekSeconds = (weekSummary?.totalMinutes ?? 0) * 60 + (activeEntry ? elapsed : 0);
   const displayedMonthSeconds = (monthSummary?.totalMinutes ?? 0) * 60 + (activeEntry ? elapsed : 0);
   const daysWorkedThisWeek = weekSummary?.byDay.filter((day) => day.minutes > 0).length ?? 0;
@@ -837,15 +954,20 @@ export default function WorkerTrackerPage() {
     jobId?: string;
     freeProjectId?: string;
     checkIn?: { latitude: number; longitude: number; method?: "proximity_confirmed" | "proximity_auto" };
-  }) {
+    geofenceEventId?: string;
+  }): Promise<boolean> {
     const jobId = overrides ? overrides.jobId : (mode === "job" ? selectedJob : undefined);
     const freeProjectId = overrides ? overrides.freeProjectId : (mode === "free" ? selectedFreeProject : undefined);
     const purpose = overrides ? (jobId ? "job_linked" : "payable") as TrackerPurpose : MODE_META[mode].purpose;
-    if (!overrides && startDisabled) return;
+    if (!overrides && startDisabled) return false;
     if (activeEntry || trackerLocalState.activeSession) {
       setError("Ya hay una sesión activa. Pausa o detén la sesión actual antes de iniciar otra.");
-      return;
+      return false;
     }
+    // OPEN-18: un inicio automático solo vale con la decisión del servidor en el momento.
+    // Si no se completa (409, sin conexión, 5xx) no se guarda para reintentarlo: un reintento
+    // posterior no llevaría la autorización y saldría como inicio manual.
+    const isAutoStart = !canRetryStartOffline(overrides?.checkIn?.method);
     setSaving(true);
     setError(null);
     const localStart = startTrackerLocalSession(readTrackerLocalState(window.localStorage), {
@@ -860,7 +982,7 @@ export default function WorkerTrackerPage() {
     setActiveEntry(localSessionToEntry(localStart.localSession));
     setElapsed(0);
     try {
-      const entry = await startLaborTimer({ purpose, jobId, freeProjectId, notes: notes.trim() || undefined, checkIn: overrides?.checkIn, clientEventId: localStart.event.id });
+      const entry = await startLaborTimer({ purpose, jobId, freeProjectId, notes: notes.trim() || undefined, checkIn: overrides?.checkIn, clientEventId: localStart.event.id, geofenceEventId: overrides?.geofenceEventId });
       const remainingEvents = localStart.state.pendingEvents.filter((event) => event.id !== localStart.event.id);
       persistTrackerLocalState({
         ...localStart.state,
@@ -872,16 +994,18 @@ export default function WorkerTrackerPage() {
       });
       setActiveEntry(entry);
       await refreshAfterMutation();
+      return true;
     } catch (caught) {
-      if (shouldPreserveLocalEvent(caught)) {
+      if (!isAutoStart && shouldPreserveLocalEvent(caught)) {
         setSyncNotice(friendlyConnectionMessage("No pudimos iniciar en SEMSE ahora"));
-      } else {
-        const cleanState = markTrackerSynced(localStart.state);
-        persistTrackerLocalState(cleanState);
-        setActiveEntry(null);
-        setElapsed(0);
-        setError(caught instanceof Error ? caught.message : "No se pudo iniciar la sesión.");
+        return true;
       }
+      // Solo se retira este inicio: el resto de la cola pendiente se conserva.
+      persistTrackerLocalState(discardTrackerStartEvent(localStart.state, localStart.event.id));
+      setActiveEntry(null);
+      setElapsed(0);
+      if (!isAutoStart) setError(caught instanceof Error ? caught.message : "No se pudo iniciar la sesión.");
+      return false;
     } finally {
       setSaving(false);
     }
@@ -898,22 +1022,40 @@ export default function WorkerTrackerPage() {
     void handleStart({
       jobId: site.kind === "job" ? site.id : undefined,
       freeProjectId: site.kind === "free" ? site.id : undefined,
-      checkIn,
+      checkIn: { latitude: checkIn.latitude, longitude: checkIn.longitude, method: checkIn.method },
+      geofenceEventId: checkIn.geofenceEventId,
+    }).then((started) => {
+      if (checkIn.method !== "proximity_auto") return;
+      if (started) {
+        setSyncNotice(`Reloj iniciado automáticamente: estás cerca de "${site.name}". Detenlo desde el timer si fue un error.`);
+      } else {
+        // AC-08: el servidor no autorizó el inicio o no se pudo completar → se pide confirmación.
+        offerProximityConfirmationRef.current?.(site, { latitude: checkIn.latitude, longitude: checkIn.longitude });
+      }
     });
-    if (checkIn.method === "proximity_auto") {
-      setSyncNotice(`Reloj iniciado automáticamente: estás cerca de "${site.name}". Detenlo desde el timer si fue un error.`);
-    }
   }
+  const offerProximityConfirmationRef = useRef<((site: ProximitySite, here: { latitude: number; longitude: number }) => void) | null>(null);
 
-  const { banner: proximityBanner, acceptBanner: acceptProximityBanner, dismissBanner: dismissProximityBanner, locationError: proximityLocationError, isWatching: proximityIsWatching } = useProximityCheckIn({
+  const { banner: proximityBanner, acceptBanner: acceptProximityBanner, dismissBanner: dismissProximityBanner, offerConfirmation: offerProximityConfirmation, locationError: proximityLocationError, isWatching: proximityIsWatching } = useProximityCheckIn({
     enabled: tab === "timer" && !activeEntry && !trackerLocalState.activeSession,
     mode: proximityCheckInMode,
     jobs,
     freeProjects,
+    serverSites: geofenceSites,
+    evaluateArrival: async (site, here) => {
+      const decision = await reportGeofenceArrival({
+        eventId: `arrival-${site.kind}-${site.id}-${Date.now()}`,
+        site: { kind: serverSiteKind(site.kind), id: site.id },
+        occurredAt: new Date().toISOString(),
+        accuracyMeters: here.accuracyMeters,
+      });
+      return { action: proximityActionForDecision(decision.decision), geofenceEventId: decision.id };
+    },
     onStart: handleProximityStart,
     radiusMeters: proximityConfig?.radiusMeters,
     cooldownMs: proximityConfig ? proximityConfig.cooldownMinutes * 60_000 : undefined,
   });
+  offerProximityConfirmationRef.current = offerProximityConfirmation;
 
   async function handlePause() {
     if (!activeEntry || saving) return;
@@ -1234,7 +1376,7 @@ export default function WorkerTrackerPage() {
       {tab === "registros" ? <RegistrosTab jobs={jobs} /> : null}
       {tab === "proyectos" ? <ProyectosTab jobs={jobs} /> : null}
       {tab === "reportes" ? <ReportesTab jobs={jobs} /> : null}
-      {tab === "asistente" ? <AsistenteTab /> : null}
+      {tab === "asistente" ? <AsistenteTab facts={cronosFacts} /> : null}
 
       <div style={{ display: tab === "timer" ? "grid" : "none", gap: "18px" }}>
       <HtmlInCanvasPanel as="section" style={{ ...card, textAlign: "center" }} canvasClassName="rounded-2xl" minHeight={340}>

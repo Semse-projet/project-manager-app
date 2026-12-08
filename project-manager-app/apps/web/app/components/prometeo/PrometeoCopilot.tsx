@@ -24,6 +24,7 @@ import { PrometeoMascot } from "./PrometeoMascot";
 import type { MascotMood } from "../../../lib/prometeo-mascot";
 import { MissionSuggestion } from "./MissionSuggestion";
 import { useModalOpen } from "../../../lib/use-modal-open";
+import { prometeoFabCorner } from "../../../lib/prometeo-fab-placement";
 
 function newId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -57,6 +58,8 @@ export function PrometeoCopilot() {
   const [evidenceResults, setEvidenceResults] = useState<Readonly<Record<string, EvidenceAnalysisState>>>({});
   // Estado de ánimo de la mascota: "pensando" mientras responde; luego guía, confirma o se sorprende un momento.
   const [mood, setMood] = useState<MascotMood>("idle");
+  const [narrow, setNarrow] = useState(false);
+  const [cronosComposer, setCronosComposer] = useState(false);
   const moodTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function flashMood(next: MascotMood, ms = 4000) {
@@ -71,6 +74,21 @@ export function PrometeoCopilot() {
     },
     [],
   );
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px)");
+    const applyWidth = () => setNarrow(media.matches);
+    const applyComposer = () => setCronosComposer(document.documentElement.dataset.cronosComposer === "open");
+    applyWidth();
+    applyComposer();
+    media.addEventListener("change", applyWidth);
+    const observer = new MutationObserver(applyComposer);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-cronos-composer"] });
+    return () => {
+      media.removeEventListener("change", applyWidth);
+      observer.disconnect();
+    };
+  }, []);
+  const fabCorner = prometeoFabCorner({ cronosComposer, viewportWidth: narrow ? 390 : 1280 });
   const shownMood: MascotMood = pending ? "thinking" : mood;
 
   async function handleSend(text: string) {
@@ -238,7 +256,11 @@ export function PrometeoCopilot() {
     // Un modal abierto manda: no tapar sus botones de confirmación.
     if (modalOpen) return null;
     return (
-      <div className="fixed bottom-16 right-3 z-50">
+      <div
+        data-testid="prometeo-fab"
+        data-fab-side={fabCorner}
+        className={`fixed z-50 ${fabCorner === "left" ? "bottom-16 left-3" : "bottom-16 right-3"}`}
+      >
         <PrometeoMascot size={140} mood={shownMood} onActivate={() => setOpen(true)} label="Abrir Prometeo Copilot" />
       </div>
     );

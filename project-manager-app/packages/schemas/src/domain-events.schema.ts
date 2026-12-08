@@ -154,7 +154,7 @@ export const jobAssignedEventSchema = domainEvent(
     professionalOrgId: z.string().optional(),
     professionalUserId: z.string(),
     agreedAmount:     z.number(),
-    scopeSnapshot:    z.record(z.unknown()),            // snapshot inmutable del scope
+    scopeSnapshot:    z.record(z.string(), z.unknown()),            // snapshot inmutable del scope
   }),
   ["job-planner", "risk", "notification", "audit"]
 );
@@ -560,7 +560,7 @@ export const riskRecalculatedEventSchema = domainEvent(
     newScore:     z.number(),
     newLevel:     z.enum(["low", "medium", "high", "critical"]),
     triggeredBy:  z.string(),                // event type that caused recalculation
-    factors:      z.record(z.number()),      // { fraud_risk: 0.1, delay_risk: 0.3, ... }
+    factors:      z.record(z.string(), z.number()),      // { fraud_risk: 0.1, delay_risk: 0.3, ... }
     modelVersion: z.string(),
   }),
   ["notification", "audit"]
@@ -668,7 +668,7 @@ export const policyTriggeredEventSchema = domainEvent(
     action:       z.enum(["ALLOW", "BLOCK", "REQUIRE", "NOTIFY", "ESCALATE", "AUTO_RESOLVE"]),
     entityType:   z.string(),
     entityId:     z.string(),
-    context:      z.record(z.unknown()),
+    context:      z.record(z.string(), z.unknown()),
   }),
   ["audit"]
 );

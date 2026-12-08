@@ -33,7 +33,7 @@ export const communicationChannelAccountCreateSchema = z.object({
   phoneNumberId: z.string().trim().min(1).optional(),
   displayPhone: z.string().trim().min(1).optional(),
   status: z.string().trim().min(1).default("active"),
-  settingsJson: z.record(z.unknown()).optional(),
+  settingsJson: z.record(z.string(), z.unknown()).optional(),
   secretRef: z.string().trim().min(1).optional(),
 });
 
@@ -43,7 +43,7 @@ export const communicationSendMessageSchema = z.object({
   recipientPhone: z.string().trim().min(1).optional(),
   templateKey: z.string().trim().min(1).optional(),
   body: z.string().trim().min(1),
-  payload: z.record(z.unknown()).optional(),
+  payload: z.record(z.string(), z.unknown()).optional(),
   jobId: z.string().trim().min(1).optional(),
   projectId: z.string().trim().min(1).optional(),
   contractorLeadId: z.string().trim().min(1).optional(),
@@ -56,8 +56,8 @@ export const communicationInboundMessageSchema = z.object({
   contactPhone: z.string().trim().min(1),
   contactName: z.string().trim().min(1).optional(),
   body: z.string().trim().optional(),
-  media: z.array(z.record(z.unknown())).optional(),
-  rawPayload: z.record(z.unknown()).optional(),
+  media: z.array(z.record(z.string(), z.unknown())).optional(),
+  rawPayload: z.record(z.string(), z.unknown()).optional(),
   receivedAt: z.string().datetime().optional(),
   jobId: z.string().trim().min(1).optional(),
   projectId: z.string().trim().min(1).optional(),
@@ -72,7 +72,7 @@ export const communicationMessageTemplateCreateSchema = z.object({
   category: z.string().trim().min(1).default("utility"),
   body: z.string().trim().min(1),
   status: z.string().trim().min(1).default("draft"),
-  variablesJson: z.record(z.unknown()).optional(),
+  variablesJson: z.record(z.string(), z.unknown()).optional(),
 });
 
 export type CommunicationProviderInput = z.infer<typeof communicationProviderSchema>;

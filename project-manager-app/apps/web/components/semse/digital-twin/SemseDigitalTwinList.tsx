@@ -1,14 +1,23 @@
 "use client";
 
 import { CANONICAL_DOMAINS, DOMAIN_BY_ID, type DigitalTwinNode } from "@/lib/digital-twin/view-model";
+import { RUNTIME_STATE_LABEL, type NodeRuntime, type RuntimeState } from "@/lib/digital-twin/observer-adapter";
 
 interface Props {
   nodes: DigitalTwinNode[];
   selectedId: string | null;
   onSelect: (nodeId: string) => void;
+  runtime?: Record<string, NodeRuntime>;
 }
 
-export function SemseDigitalTwinList({ nodes, selectedId, onSelect }: Props) {
+const RUNTIME_BADGE: Partial<Record<RuntimeState, string>> = {
+  "alert-critical": "bg-red-400/15 text-red-200",
+  "alert-high": "bg-amber-300/15 text-amber-200",
+  "alert-medium": "bg-sky-300/15 text-sky-200",
+  "observed-ok": "bg-emerald-300/10 text-emerald-200",
+};
+
+export function SemseDigitalTwinList({ nodes, selectedId, onSelect, runtime }: Props) {
   if (nodes.length === 0) {
     return (
       <div className="flex h-full min-h-[420px] items-center justify-center p-8 text-center" data-testid="digital-twin-list">
@@ -50,6 +59,11 @@ export function SemseDigitalTwinList({ nodes, selectedId, onSelect }: Props) {
                       <span className="flex items-center gap-2">
                         <span className="text-xs font-semibold text-slate-200">{node.label}</span>
                         {node.criticality === "critical" && <span className="rounded bg-red-400/10 px-1.5 py-0.5 text-[8px] font-bold uppercase text-red-300">Crítico</span>}
+                        {runtime?.[node.id] && RUNTIME_BADGE[runtime[node.id].state] && (
+                          <span className={`ml-auto rounded px-1.5 py-0.5 text-[9px] font-bold ${RUNTIME_BADGE[runtime[node.id].state]}`}>
+                            {runtime[node.id].state.startsWith("alert") ? "⚠ " : "✓ "}{RUNTIME_STATE_LABEL[runtime[node.id].state]}
+                          </span>
+                        )}
                       </span>
                       <span className="mt-1 flex items-center justify-between gap-2 text-[10px] text-slate-500">
                         <span>{DOMAIN_BY_ID[node.canonicalDomain].shortLabel}</span>

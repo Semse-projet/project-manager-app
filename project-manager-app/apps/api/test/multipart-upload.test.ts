@@ -260,3 +260,42 @@ test("multipart part upload: an empty part is rejected, not silently accepted", 
     );
   });
 });
+
+// Auditoría 2026-11-25 (B2): las URLs de las partes salen de SEMSE_API_BASE_URL,
+// nunca de las cabeceras Host / X-Forwarded-Proto que manda el cliente.
+test("multipart session: part upload URLs ignore spoofed Host / X-Forwarded-Proto headers", async () => {
+  await withTempStorage(async () => {
+    const prevBase = process.env.SEMSE_API_BASE_URL;
+    process.env.SEMSE_API_BASE_URL = "https://api.example.test/";
+    try {
+      const { StorageService } = await import("../dist/infrastructure/storage/storage.service.js");
+      const { EvidenceController } = await import("../dist/modules/evidence/evidence.controller.js");
+      const controller = new EvidenceController({} as never, new StorageService());
+
+      const req = {
+        headers: { host: "evil.example", "x-forwarded-proto": "javascript" },
+        authContext: { userId: "usr_1", tenantId: `tenant_${randomUUID()}`, orgId: "org_1", roles: ["OPS_ADMIN"] },
+        raw: Readable.from([]),
+      } as never;
+
+      const createRes = (await controller.createMultipartSessionEndpoint(req, {
+        domain: "knowledge_contribution",
+        filename: "clip.mp4",
+        contentType: "video/mp4",
+        fileSizeBytes: 1024,
+      })) as { data: { parts: Array<{ uploadUrl: string }> } };
+
+      assert.ok(createRes.data.parts.length >= 1);
+      for (const part of createRes.data.parts) {
+        assert.ok(
+          part.uploadUrl.startsWith("https://api.example.test/v1/uploads/multipart-session/"),
+          `unexpected uploadUrl: ${part.uploadUrl}`
+        );
+        assert.ok(!part.uploadUrl.includes("evil.example"));
+      }
+    } finally {
+      if (prevBase === undefined) delete process.env.SEMSE_API_BASE_URL;
+      else process.env.SEMSE_API_BASE_URL = prevBase;
+    }
+  });
+});

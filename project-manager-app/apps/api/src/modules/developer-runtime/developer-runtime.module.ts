@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { AgentQueueModule } from "../../infrastructure/queue/agent-queue.module.js";
+import { SkillsModule } from "../skills/skills.module.js";
 import { DeveloperRuntimeApprovalService } from "./developer-runtime.approval.service.js";
 import { DeveloperRuntimeController } from "./developer-runtime.controller.js";
 import { DeveloperRuntimeRepository } from "./developer-runtime.repository.js";
@@ -9,7 +10,7 @@ import { DeveloperRuntimeStorageService } from "./developer-runtime.storage.serv
 import { DeveloperRuntimeValidationService } from "./developer-runtime.validation.service.js";
 
 @Module({
-  imports: [AgentQueueModule],
+  imports: [AgentQueueModule, SkillsModule],
   controllers: [DeveloperRuntimeController],
   providers: [
     DeveloperRuntimeService,

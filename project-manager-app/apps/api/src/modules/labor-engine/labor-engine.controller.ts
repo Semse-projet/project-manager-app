@@ -8,7 +8,8 @@ import { RequirePermissions } from "../../common/permissions.decorator.js";
 import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { LaborEngineService } from "./labor-engine.service.js";
-import { LaborChatService } from "./labor-chat.service.js";
+import { LaborChatService, parseCronosLocale } from "./labor-chat.service.js";
+import { parseSummaryTimeZone } from "./labor-summary-timezone.js";
 import { parseNonNegativeInt, parsePositiveInt } from "../../common/parse-query.js";
 
 function actor(req: { headers?: Record<string, unknown> }) {
@@ -16,6 +17,14 @@ function actor(req: { headers?: Record<string, unknown> }) {
 }
 function rid(req: { headers?: Record<string, unknown> }) {
   return resolveRequestId(req.headers ?? {});
+}
+
+function readSummaryTimeZone(value: unknown): string | undefined {
+  try {
+    return parseSummaryTimeZone(value);
+  } catch {
+    throw new BadRequestException("tz must be an IANA timezone");
+  }
 }
 /** Dueño y contexto de una mutación de FreeProject: siempre de la sesión. */
 function freeProjectActor(req: { headers?: Record<string, unknown> }) {
@@ -164,6 +173,7 @@ export class LaborEngineController {
       notes: typeof body["notes"] === "string" ? body["notes"] : undefined,
       checkIn: parseCheckIn(body),
       clientEventId: typeof body["clientEventId"] === "string" ? body["clientEventId"] : undefined,
+      geofenceEventId: typeof body["geofenceEventId"] === "string" ? body["geofenceEventId"].slice(0, 64) : undefined,
     });
     return ok(rid(req), data);
   }
@@ -311,18 +321,22 @@ export class LaborEngineController {
   async weeklySummary(
     @Req() req: { headers?: Record<string, unknown> },
     @Query("offset") offset?: string,
+    @Query("tz") tz?: string,
   ) {
     const a = actor(req);
     const weekOffset = parseNonNegativeInt(offset, 0);
-    const data = await this.svc.getWeeklySummary(a.tenantId, a.userId, weekOffset);
+    const data = await this.svc.getWeeklySummary(a.tenantId, a.userId, weekOffset, readSummaryTimeZone(tz));
     return ok(rid(req), data);
   }
 
   @Get("summary/month")
   @RequirePermissions("field-ops:read")
-  async monthlySummary(@Req() req: { headers?: Record<string, unknown> }) {
+  async monthlySummary(
+    @Req() req: { headers?: Record<string, unknown> },
+    @Query("tz") tz?: string,
+  ) {
     const a = actor(req);
-    const data = await this.svc.getMonthlySummary(a.tenantId, a.userId);
+    const data = await this.svc.getMonthlySummary(a.tenantId, a.userId, readSummaryTimeZone(tz));
     return ok(rid(req), data);
   }
 
@@ -357,6 +371,8 @@ export class LaborEngineController {
       userId: a.userId,
       message,
       threadId,
+      locale: parseCronosLocale(body["locale"]),
+      timeZone: readSummaryTimeZone(body["timeZone"]),
     });
     return ok(rid(req), data);
   }

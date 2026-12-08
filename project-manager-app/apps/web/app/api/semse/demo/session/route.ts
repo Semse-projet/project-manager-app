@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { encodeSession, SESSION_COOKIE, type SessionPayload } from "@/lib/auth";
 import { trustedClientHeaders } from "../../_server";
+import { clientReadableCookieOptions, sessionCookieOptions } from "@/lib/cookie-security";
 
 // Cookie legible por el cliente para que la UI muestre el banner de demo.
 // No es una credencial: la sesión real viaja en la cookie firmada httpOnly.
@@ -52,7 +53,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     exp: now + ttlSeconds,
   };
 
-  const isHttps = request.nextUrl.protocol === "https:";
   const res = NextResponse.json(
     { ok: true, redirectTo: "/agro", farmId: payload.data.farmId },
     { headers: { "cache-control": "no-store" } },
@@ -60,20 +60,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   res.cookies.set({
     name: SESSION_COOKIE,
     value: await encodeSession(session),
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: ttlSeconds,
-    secure: isHttps,
+    ...sessionCookieOptions(request, ttlSeconds),
   });
   res.cookies.set({
     name: DEMO_FLAG_COOKIE,
     value: "agro",
-    httpOnly: false,
-    sameSite: "lax",
-    path: "/",
-    maxAge: ttlSeconds,
-    secure: isHttps,
+    ...clientReadableCookieOptions(request, ttlSeconds),
   });
   return res;
 }
