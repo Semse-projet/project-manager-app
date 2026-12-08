@@ -17,6 +17,7 @@ import {
 import { useProximityCheckIn, type ProximityCheckIn, type ProximitySite } from "./useProximityCheckIn";
 import {
   createManualEntry,
+  deviceTimeZone,
   elapsedSeconds,
   fetchActiveTimer,
   fetchFreeProjects,
@@ -60,7 +61,8 @@ import { RegistrosTab } from "./sections/RegistrosTab";
 import { ProyectosTab } from "./sections/ProyectosTab";
 import { ReportesTab } from "./sections/ReportesTab";
 import { AsistenteTab } from "./sections/AsistenteTab";
-import { friendlyConnectionMessage, shouldPreserveLocalEvent } from "./sections/trackerUi";
+import { friendlyConnectionMessage, pendingSummaryEntries, shouldPreserveLocalEvent } from "./sections/trackerUi";
+import type { CronosFacts } from "./sections/AsistenteTab";
 import { fetchLocationPreference, fetchMyGeofenceSites, reportGeofenceArrival, SurfaceApiError } from "../../../lib/module-surfaces-api";
 import { canRetryStartOffline, clientSiteKind, proximityActionForDecision, serverSiteKind, trackerGeofenceSites } from "../../../../lib/geofence-decision";
 import { resolveProximityMode, type LocationPreferenceResult } from "../../../../lib/location-mode";
@@ -338,6 +340,8 @@ export default function WorkerTrackerPage() {
   const [freeProjects, setFreeProjects] = useState<FreeProjectView[]>([]);
   const [entries, setEntries] = useState<TimeEntryView[]>([]);
   const [activeEntry, setActiveEntry] = useState<TimeEntryView | null>(null);
+  /** True after the server confirms the timer, or after a local session is recovered. */
+  const [timerConfirmed, setTimerConfirmed] = useState(false);
   const [mode, setMode] = useState<TrackerMode>("job");
   const [selectedJob, setSelectedJob] = useState("");
   const [selectedFreeProject, setSelectedFreeProject] = useState("");
@@ -449,6 +453,7 @@ export default function WorkerTrackerPage() {
 
     if (activeTimerResult.ok) {
       const nextActive = activeTimerResult.value;
+      setTimerConfirmed(true);
       setActiveEntry(nextActive);
       setElapsed(nextActive ? elapsedSeconds(nextActive) : 0);
 
@@ -464,6 +469,16 @@ export default function WorkerTrackerPage() {
     } else {
       // Keep whatever active-timer state we already had (e.g. recovered from
       // local storage on mount) instead of assuming "no timer running".
+      // A failed read does not prove the timer is idle.
+      setTimerConfirmed((already) => {
+        if (already) return true;
+        try {
+          const stored = readTrackerLocalState(window.localStorage);
+          return Boolean(stored.activeSession && stored.activeSession.status !== "STOPPED");
+        } catch {
+          return false;
+        }
+      });
       setSelectedJob((prev) => prev || nextJobs[0]?.id || "");
       setSelectedFreeProject((prev) => prev || nextFreeProjects[0]?.id || "");
       setSyncNotice("No pudimos confirmar el estado de tu timer con el servidor. El resto del tracker se cargó con normalidad; reintenta si el cronómetro no se ve correcto.");
@@ -614,6 +629,7 @@ export default function WorkerTrackerPage() {
 
     if (storedState.activeSession && storedState.activeSession.status !== "STOPPED") {
       const recovered = localSessionToEntry(storedState.activeSession);
+      setTimerConfirmed(true);
       setActiveEntry(recovered);
       setMode(modeFromEntry(recovered));
       if (storedState.activeSession.jobId) setSelectedJob(storedState.activeSession.jobId);
@@ -759,6 +775,34 @@ export default function WorkerTrackerPage() {
   const entryElapsed = useCallback((entry: TimeEntryView) => (
     activeEntry?.id === entry.id ? elapsed : elapsedSeconds(entry)
   ), [activeEntry?.id, elapsed]);
+
+  const cronosFacts = useMemo<CronosFacts>(() => ({
+    weekMinutes: weekSummary?.totalMinutes ?? null,
+    weekEntries: weekSummary?.totalEntries ?? null,
+    weekChangePercent: weekSummary?.changePercent ?? null,
+    weekFrom: weekSummary?.from ?? null,
+    weekTo: weekSummary?.to ?? null,
+    monthMinutes: monthSummary?.totalMinutes ?? null,
+    monthEntries: monthSummary?.totalEntries ?? null,
+    monthFrom: monthSummary?.from ?? null,
+    monthTo: monthSummary?.to ?? null,
+    monthByDay: monthSummary?.byDay ?? [],
+    weekKnown: weekSummary !== null,
+    monthKnown: monthSummary !== null,
+    liveTimer: activeEntry
+      ? {
+          status: activeEntry.status === "paused" ? "paused" : "running",
+          label: activeTitle ?? "Timer",
+          elapsedSeconds: elapsed,
+          startedAt: activeEntry.startedAt,
+        }
+      : null,
+    timerKnown: timerConfirmed || Boolean(activeEntry),
+    timeZone: deviceTimeZone(),
+    pendingManual: pendingSummaryEntries(trackerLocalState)
+      .filter((entry) => entry.id.startsWith("pending-manual:"))
+      .map((entry) => ({ startedAt: entry.startedAt, seconds: entry.accumulatedSeconds })),
+  }), [activeEntry, activeTitle, elapsed, monthSummary, timerConfirmed, trackerLocalState, weekSummary]);
 
   const displayedWeekSeconds = (weekSummary?.totalMinutes ?? 0) * 60 + (activeEntry ? elapsed : 0);
   const displayedMonthSeconds = (monthSummary?.totalMinutes ?? 0) * 60 + (activeEntry ? elapsed : 0);
@@ -1288,7 +1332,7 @@ export default function WorkerTrackerPage() {
       {tab === "registros" ? <RegistrosTab jobs={jobs} /> : null}
       {tab === "proyectos" ? <ProyectosTab jobs={jobs} /> : null}
       {tab === "reportes" ? <ReportesTab jobs={jobs} /> : null}
-      {tab === "asistente" ? <AsistenteTab /> : null}
+      {tab === "asistente" ? <AsistenteTab facts={cronosFacts} /> : null}
 
       <div style={{ display: tab === "timer" ? "grid" : "none", gap: "18px" }}>
       <HtmlInCanvasPanel as="section" style={{ ...card, textAlign: "center" }} canvasClassName="rounded-2xl" minHeight={340}>

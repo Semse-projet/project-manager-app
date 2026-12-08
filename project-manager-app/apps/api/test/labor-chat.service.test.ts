@@ -121,8 +121,61 @@ test("chat falls back to a friendly message when the gateway fails", async () =>
   });
 
   assert.equal(result.mode, "fallback");
-  assert.match(result.response, /No pude conectar con el motor local de IA \(Ollama\)/);
+  assert.match(result.response, /No pude conectar con el asistente en este servidor/);
   assert.match(result.response, /connection refused/);
+  assert.doesNotMatch(result.response, /he iniciado|I started/);
+});
+
+test("english locale forces an English answer and still refuses timer changes", async () => {
+  let capturedRequest: Record<string, unknown> | null = null;
+  const labor = createLaborStub();
+  const gateway = {
+    async generate(request: Record<string, unknown>) {
+      capturedRequest = request;
+      return { output: "", provider: "none", modelSlug: "ollama-local", modelName: "", success: false, errorMessage: "timeout" };
+    },
+  };
+  const logger = { async logInteraction() {} };
+  const svc = new LaborChatService(labor as never, gateway as never, logger as never);
+
+  const result = await svc.chat({
+    tenantId: "tnt_demo",
+    orgId: "org_demo",
+    userId: "usr_worker",
+    message: "stop my timer",
+    threadId: "th-en",
+    locale: "en",
+  });
+
+  assert.equal(capturedRequest?.privacyLevel, "local_only");
+  assert.match(String(capturedRequest?.systemPrompt), /Responde siempre en inglés/);
+  assert.match(String(capturedRequest?.systemPrompt), /Nunca afirmes haber hecho un cambio/);
+  assert.match(result.response, /couldn't reach the on-server assistant/);
+  assert.match(result.response, /timeout/);
+  assert.doesNotMatch(result.response, /I started|he iniciado/);
+});
+
+test("chat only reads the caller's labor data", async () => {
+  const calls: string[] = [];
+  const labor = createLaborStub();
+  const recording = new Proxy(labor, {
+    get(target, prop, receiver) {
+      if (typeof prop === "string") calls.push(prop);
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const gateway = {
+    async generate() {
+      return { output: "ok", provider: "ollama", modelSlug: "ollama-local", modelName: "Ollama Local", success: true };
+    },
+  };
+  const logger = { async logInteraction() {} };
+  const svc = new LaborChatService(recording as never, gateway as never, logger as never);
+  await svc.chat({ tenantId: "tnt_demo", orgId: "org_demo", userId: "usr_worker", message: "hola", threadId: "th-read" });
+  assert.deepEqual(
+    [...new Set(calls)].sort(),
+    ["getActiveTimer", "getMonthlySummary", "getWeeklySummary", "listEntries", "listFreeProjects"],
+  );
 });
 
 test("context reports 'no timer activo' when there is none", async () => {
