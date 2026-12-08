@@ -57,17 +57,48 @@ test.describe("Time Tracker — Cronos", () => {
     });
 
     const input = page.getByTestId("labor-chat-input");
-    await input.fill("¿Qué proyecto tiene más horas?");
+    await input.fill("¿Por qué variaron mis horas?");
     await input.press("Enter");
     await expect(page.getByTestId("cronos-error")).toBeVisible();
-    await expect(page.getByTestId("labor-chat-user-message").last()).toContainText("¿Qué proyecto tiene más horas?");
+    await expect(page.getByTestId("labor-chat-assistant-message").last()).toContainText("no voy a inventar");
+    await expect(page.getByTestId("labor-chat-user-message").last()).toContainText("¿Por qué variaron mis horas?");
     await expect(page.getByTestId("cronos-thinking")).toHaveCount(0);
 
     await page.getByTestId("cronos-retry").click();
     await expect(page.getByTestId("labor-chat-assistant-message").last()).toContainText("12.5h");
-    await expect(page.getByTestId("labor-chat-user-message").filter({ hasText: "¿Qué proyecto tiene más horas?" })).toHaveCount(1);
+    await expect(page.getByTestId("labor-chat-user-message").filter({ hasText: "¿Por qué variaron mis horas?" })).toHaveCount(1);
     expect(calls).toBe(2);
     expect(timerMutations).toEqual([]);
+  });
+
+  test("preguntas escritas en español e inglés salen del tracker si Ollama no responde", async ({ page }) => {
+    test.setTimeout(60_000);
+    let chatCalls = 0;
+    await page.route("**/api/semse/labor/chat", async (route) => {
+      chatCalls += 1;
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({ error: { message: "ollama down" } }),
+      });
+    });
+    await loginAs(page, "worker");
+    await page.goto("/worker/tracker");
+    await page.getByTestId("tracker-tab-asistente").click();
+    await expect(page.getByTestId("cronos-welcome")).toBeVisible({ timeout: 20_000 });
+    const input = page.getByTestId("labor-chat-input");
+    await input.fill("cuantas horas llevo hoy");
+    await input.press("Enter");
+    await expect(page.getByTestId("labor-chat-assistant-message").last()).toContainText(/Hoy llevas|Todavía no tengo las horas de hoy/);
+    await input.fill("how many hours did I work this week");
+    await input.press("Enter");
+    await expect(page.getByTestId("labor-chat-assistant-message").last()).toContainText(/Esta semana|Todavía no tengo el resumen de la semana/);
+    await input.fill("what project has the most hours");
+    await input.press("Enter");
+    const projectAnswer = page.getByTestId("labor-chat-assistant-message").last();
+    await expect(projectAnswer).toContainText("No voy a inventar un total");
+    await expect(projectAnswer).not.toContainText(/\d/);
+    expect(chatCalls).toBe(0);
   });
 
   test("el mismo tab habla inglés cuando la preferencia es en", async ({ page, baseURL }) => {

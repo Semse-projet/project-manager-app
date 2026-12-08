@@ -8,6 +8,9 @@ export type CronosLocale = "es" | "en";
 
 export type CronosPromptId = "today" | "week" | "month" | "active";
 
+/** Respuestas que salen del tracker, sin modelo y sin inventar cifras. */
+export type CronosAnswerId = CronosPromptId | "yesterday" | "no-project-split" | "no-last-entry" | "no-previous-period";
+
 export type CronosLiveTimer = {
   status: "running" | "paused";
   label: string;
@@ -43,6 +46,9 @@ export type CronosFacts = {
 
 export type CronosSnapshot = {
   todayKey: string;
+  yesterdayKey: string;
+  yesterdayClosedMinutes: number | null;
+  yesterdayTotalSeconds: number | null;
   todayClosedMinutes: number | null;
   todayLiveSeconds: number;
   todayPendingSeconds: number;
@@ -222,30 +228,80 @@ export function matchCronosPrompt(
   text: string,
   prompts: { id: CronosPromptId; label: string }[],
 ): CronosPromptId | null {
-  const normalized = text.trim().toLocaleLowerCase();
+  const normalized = normalizeCronosQuestion(text);
   if (!normalized) return null;
-  return prompts.find((prompt) => prompt.label.trim().toLocaleLowerCase() === normalized)?.id ?? null;
+  return prompts.find((prompt) => normalizeCronosQuestion(prompt.label) === normalized)?.id ?? null;
+}
+
+const OPEN_ENDED = /\b(por que|why|consejo|recomend|should|que hago|what should|legal|nomina|impuesto)\b/;
+const MUTATION = /\b(iniciar|inicia|empezar|empieza|detener|deten|pausar|editar|edita|borrar|borra|eliminar|stop|pause|edit|delete)\b/;
+const HOURS = /\b(hora|horas|hour|hours|tiempo|time|llevo|trabaje|worked|trabajo)\b/;
+
+/** Preguntas cortas de horas que se pueden contestar con el mismo snapshot que los botones. */
+export function classifyCronosQuestion(text: string): CronosAnswerId | null {
+  const question = normalizeCronosQuestion(text);
+  if (!question || question.length > 160) return null;
+  if (OPEN_ENDED.test(question) || MUTATION.test(question)) return null;
+  if (/\b(semana pasada|last week|mes pasado|last month)\b/.test(question)) return "no-previous-period";
+  if (/\b(ultimo|ultima|last)\b/.test(question) && /\b(registro|entrada|entry|session)\b/.test(question)) return "no-last-entry";
+  if (/\b(proyecto|proyectos|project|projects)\b/.test(question) && (HOURS.test(question) || /\b(mas|most|cual|which)\b/.test(question))) {
+    return "no-project-split";
+  }
+  if (/\b(ayer|yesterday)\b/.test(question) && (HOURS.test(question) || /\b(cuanto|how many|how much)\b/.test(question))) return "yesterday";
+  if (/\b(timer|cronometro|temporizador)\b/.test(question) || /\bcuanto lleva (este )?timer\b/.test(question)) return "active";
+  if (/\b(esta semana|this week|semana actual|resumen de la semana)\b/.test(question) || (/\b(semana|week)\b/.test(question) && (HOURS.test(question) || /\bresumen\b/.test(question)))) {
+    return "week";
+  }
+  if (/\b(este mes|this month|mes actual|resumen del mes)\b/.test(question) || (/\b(mes|month)\b/.test(question) && (HOURS.test(question) || /\bresumen\b/.test(question)))) {
+    return "month";
+  }
+  if (/\b(hoy|today)\b/.test(question) && (HOURS.test(question) || /\b(cuanto|how many|how much|how long)\b/.test(question))) return "today";
+  return null;
+}
+
+export function cronosOfflineNotice(locale: CronosLocale): string {
+  return locale === "en"
+    ? "The on-server assistant isn't available right now, so I won't invent an answer. Use the quick questions for today, this week, this month, or the timer. Those use the hours already on this screen."
+    : "El asistente del servidor no está disponible ahora, así que no voy a inventar una respuesta. Usa las preguntas rápidas de hoy, esta semana, este mes o el timer. Esas salen de las horas que ya ves en esta pantalla.";
+}
+
+export function normalizeCronosQuestion(text: string): string {
+  return text
+    .trim()
+    .toLocaleLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[¿?¡!.,;:]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function buildCronosSnapshot(facts: CronosFacts, now = new Date()): CronosSnapshot {
   const timeZone = facts.timeZone || "UTC";
   const todayKey = calendarDayKey(now, timeZone);
+  const yesterdayKey = previousCalendarDay(todayKey);
   const timer = facts.liveTimer;
   let todayLiveSeconds = 0;
+  let yesterdayLiveSeconds = 0;
   if (timer) {
     const started = new Date(timer.startedAt);
-    if (!Number.isNaN(started.getTime()) && calendarDayKey(started, timeZone) === todayKey) {
-      todayLiveSeconds = Math.max(0, Math.round(timer.elapsedSeconds));
+    if (!Number.isNaN(started.getTime())) {
+      const startedKey = calendarDayKey(started, timeZone);
+      const elapsed = Math.max(0, Math.round(timer.elapsedSeconds));
+      if (startedKey === todayKey) todayLiveSeconds = elapsed;
+      if (startedKey === yesterdayKey) yesterdayLiveSeconds = elapsed;
     }
   }
 
   let todayPendingSeconds = 0;
+  let yesterdayPendingSeconds = 0;
   let weekPendingSeconds = 0;
   let monthPendingSeconds = 0;
   for (const item of facts.pendingManual) {
     const seconds = Math.max(0, Math.round(item.seconds));
     const day = item.startedAt.slice(0, 10);
     if (day === todayKey) todayPendingSeconds += seconds;
+    if (day === yesterdayKey) yesterdayPendingSeconds += seconds;
     if (dayInRange(day, facts.weekFrom, facts.weekTo)) weekPendingSeconds += seconds;
     if (dayInRange(day, facts.monthFrom, facts.monthTo)) monthPendingSeconds += seconds;
   }
@@ -253,9 +309,15 @@ export function buildCronosSnapshot(facts: CronosFacts, now = new Date()): Crono
   const todayClosedMinutes = facts.monthKnown
     ? (facts.monthByDay.find((day) => day.date === todayKey)?.minutes ?? 0)
     : null;
+  const yesterdayClosedMinutes = facts.monthKnown
+    ? (facts.monthByDay.find((day) => day.date === yesterdayKey)?.minutes ?? 0)
+    : null;
   const todayTotalSeconds = todayClosedMinutes == null && todayLiveSeconds === 0 && todayPendingSeconds === 0
     ? null
     : (todayClosedMinutes ?? 0) * 60 + todayLiveSeconds + todayPendingSeconds;
+  const yesterdayTotalSeconds = yesterdayClosedMinutes == null && yesterdayLiveSeconds === 0 && yesterdayPendingSeconds === 0
+    ? null
+    : (yesterdayClosedMinutes ?? 0) * 60 + yesterdayLiveSeconds + yesterdayPendingSeconds;
 
   const weekClosedSeconds = facts.weekKnown && facts.weekMinutes != null ? Math.round(facts.weekMinutes * 60) : null;
   const liveSeconds = timer ? Math.max(0, Math.round(timer.elapsedSeconds)) : 0;
@@ -265,6 +327,9 @@ export function buildCronosSnapshot(facts: CronosFacts, now = new Date()): Crono
 
   return {
     todayKey,
+    yesterdayKey,
+    yesterdayClosedMinutes,
+    yesterdayTotalSeconds,
     todayClosedMinutes,
     todayLiveSeconds,
     todayPendingSeconds,
@@ -285,16 +350,30 @@ export function buildCronosSnapshot(facts: CronosFacts, now = new Date()): Crono
   };
 }
 
-export function answerCronosPrompt(id: CronosPromptId, locale: CronosLocale, snapshot: CronosSnapshot): string {
+export function answerCronosPrompt(id: CronosAnswerId, locale: CronosLocale, snapshot: CronosSnapshot): string {
   switch (id) {
     case "today":
       return answerToday(locale, snapshot);
+    case "yesterday":
+      return answerYesterday(locale, snapshot);
     case "week":
       return answerWeek(locale, snapshot);
     case "month":
       return answerMonth(locale, snapshot);
     case "active":
       return answerActive(locale, snapshot);
+    case "no-project-split":
+      return locale === "en"
+        ? "I don't have a per-project split in this answer. Open Projects or Entries. I won't invent a total."
+        : "No tengo el desglose por proyecto en esta respuesta. Ábrelo en Proyectos o Registros. No voy a inventar un total.";
+    case "no-last-entry":
+      return locale === "en"
+        ? "I don't have the last entry loaded here. Open Entries to see it. I won't invent one."
+        : "No tengo aquí el último registro. Ábrelo en Registros. No voy a inventar uno.";
+    case "no-previous-period":
+      return locale === "en"
+        ? "I can read this week and this month from this screen. I don't have a separate total for the previous week or month, so I won't invent it."
+        : "Desde aquí puedo leer esta semana y este mes. No tengo un total aparte de la semana o el mes anterior, así que no lo invento.";
     default:
       return answerActive(locale, snapshot);
   }
@@ -324,6 +403,32 @@ export function parseCronosMessage(content: string): CronosBlock[] {
   }
   flushList();
   return blocks;
+}
+
+function answerYesterday(locale: CronosLocale, snapshot: CronosSnapshot): string {
+  if (snapshot.yesterdayTotalSeconds == null) {
+    return locale === "en"
+      ? "I don't have yesterday's saved hours yet. Open Summary or ask again in a moment."
+      : "Todavía no tengo las horas de ayer. Abre Resumen o pregunta de nuevo en un momento.";
+  }
+  const lines = [
+    locale === "en"
+      ? `Yesterday: **${formatTrackedDuration(snapshot.yesterdayTotalSeconds)}** saved.`
+      : `Ayer: **${formatTrackedDuration(snapshot.yesterdayTotalSeconds)}** guardadas.`,
+  ];
+  if (!snapshot.monthKnown) {
+    lines.push(locale === "en"
+      ? "The saved-hours summary has not loaded, so this only reflects what is still on this phone."
+      : "El resumen de horas guardadas no cargó, así que esto solo refleja lo que sigue en este teléfono.");
+  }
+  return lines.join("\n\n");
+}
+
+function previousCalendarDay(key: string): string {
+  const [year, month, day] = key.split("-").map(Number);
+  const date = new Date(Date.UTC(year, (month ?? 1) - 1, day ?? 1));
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
 }
 
 function answerToday(locale: CronosLocale, snapshot: CronosSnapshot): string {

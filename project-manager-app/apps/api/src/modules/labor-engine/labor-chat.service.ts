@@ -33,10 +33,10 @@ export function cronosSystemPrompt(locale: "es" | "en"): string {
 export function cronosFallbackMessage(locale: "es" | "en", errorMessage?: string): string {
   if (locale === "en") {
     const detail = errorMessage ? ` Detail: ${errorMessage}.` : "";
-    return `I couldn't reach the on-server assistant right now.${detail} You can still check Summary, Entries, and Reports. The quick buttons on this tab keep using the timer already on screen.`;
+    return `I couldn't reach the on-server assistant right now.${detail} I won't invent hours. Use the quick questions for today, this week, this month, or the timer.`;
   }
   const detail = errorMessage ? ` Detalle: ${errorMessage}.` : "";
-  return `No pude conectar con el asistente en este servidor.${detail} Mientras vuelve, revisa Resumen, Registros y Reportes. Los botones de esta pestaña siguen usando el timer que ya ves en pantalla.`;
+  return `No pude conectar con el asistente en este servidor.${detail} No voy a inventar horas. Usa las preguntas rápidas de hoy, esta semana, este mes o el timer.`;
 }
 
 export type LaborChatResult = {

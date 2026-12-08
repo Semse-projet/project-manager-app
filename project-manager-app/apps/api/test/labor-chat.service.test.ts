@@ -122,6 +122,7 @@ test("chat falls back to a friendly message when the gateway fails", async () =>
 
   assert.equal(result.mode, "fallback");
   assert.match(result.response, /No pude conectar con el asistente en este servidor/);
+  assert.match(result.response, /No voy a inventar horas/);
   assert.match(result.response, /connection refused/);
   assert.doesNotMatch(result.response, /he iniciado|I started/);
 });
@@ -151,6 +152,7 @@ test("english locale forces an English answer and still refuses timer changes", 
   assert.match(String(capturedRequest?.systemPrompt), /Responde siempre en inglés/);
   assert.match(String(capturedRequest?.systemPrompt), /Nunca afirmes haber hecho un cambio/);
   assert.match(result.response, /couldn't reach the on-server assistant/);
+  assert.match(result.response, /won't invent hours/);
   assert.match(result.response, /timeout/);
   assert.doesNotMatch(result.response, /I started|he iniciado/);
 });
