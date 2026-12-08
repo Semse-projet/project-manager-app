@@ -29,6 +29,7 @@
 - El propietario pegó en la sesión el texto del Plan 2 v34. Con él se produjo el archivo íntegro v35, entregado fuera del repositorio porque este es público y el plan contiene datos a nivel de registro. Ver el aviso r3 del paquete.
 - Se **retira** el hallazgo 1 como hipótesis de los 120 s: el total histórico procede del Site (HTML v4), no del tracker web de SEMSE.
 - Diff `7029da63…86c0be5` vacío en las rutas relevantes; nuevos controles D-06…D-08 HOLDS.
+- **Nota fechada (2026-12-07):** el control **D-06 ya no se cumple** desde el PR #1197 (commit `013f800`, fusionado el 1 dic 2026). Si `UPLOADS_SIGNED_GET_MODE` no está definida, ahora significa `enforce`, no `off`, así que el acceso firmado a archivos se exige por defecto. El JSON de evidencia `docs/program/plan-2/static-evidence_2026-11-21.json` registra el estado a esa fecha y se conserva sin cambios como histórico.
 - `diff-site-collections` admite `data` y colecciones-mapa, y compara `source`/`synthetic`. El verificador admite transformaciones por fila. 12/12 pruebas PASS.
 
 ## Cuarta intervención (r4, mismo día): paquete de entrada recibido
