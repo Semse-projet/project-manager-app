@@ -12,7 +12,7 @@ import { getLoginRateLimiter, type LoginLimitResult } from "../_login-rate-limit
 import { demoPasswordMatches, resolveDemoLoginPassword } from "@/lib/demo-login";
 import { trustedClientHeaders } from "../../_server";
 import { devSessionAllowed } from "@/lib/dev-session";
-import { shouldUseSecureCookies } from "@/lib/cookie-security";
+import { clientReadableCookieOptions, sessionCookieOptions } from "@/lib/cookie-security";
 
 const TTL_SECONDS = 8 * 60 * 60;
 const LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
@@ -186,27 +186,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     const role = roleFromRoles(payload.roles);
     const redirectTo = resolveSafeRedirectPath(body.redirectTo, defaultDashboardForRole(role));
-    const isHttps = shouldUseSecureCookies(req);
 
     await clearLoginAttempts(req, email);
     const res = NextResponse.json({ ok: true, redirectTo }, { headers: { "cache-control": "no-store" } });
     res.cookies.set({
       name: SESSION_COOKIE,
       value: await encodeSession(payload),
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: TTL_SECONDS,
-      secure: isHttps,
+      ...sessionCookieOptions(req, TTL_SECONDS),
     });
     res.cookies.set({
       name: "semse_app_role",
       value: role,
-      httpOnly: false,
-      sameSite: "lax",
-      path: "/",
-      maxAge: TTL_SECONDS,
-      secure: isHttps,
+      ...clientReadableCookieOptions(req, TTL_SECONDS),
     });
 
     return res;
