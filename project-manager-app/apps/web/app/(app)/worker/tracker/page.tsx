@@ -334,7 +334,7 @@ function isEntryInHistoryRange(entry: TimeEntryView, range: TrackerHistoryRange)
 }
 
 export default function WorkerTrackerPage() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [tab, setTab] = useState<TrackerTab>("timer");
   const [jobs, setJobs] = useState<JobRecordView[]>([]);
   const [freeProjects, setFreeProjects] = useState<FreeProjectView[]>([]);
@@ -776,33 +776,77 @@ export default function WorkerTrackerPage() {
     activeEntry?.id === entry.id ? elapsed : elapsedSeconds(entry)
   ), [activeEntry?.id, elapsed]);
 
-  const cronosFacts = useMemo<CronosFacts>(() => ({
-    weekMinutes: weekSummary?.totalMinutes ?? null,
-    weekEntries: weekSummary?.totalEntries ?? null,
-    weekChangePercent: weekSummary?.changePercent ?? null,
-    weekFrom: weekSummary?.from ?? null,
-    weekTo: weekSummary?.to ?? null,
-    monthMinutes: monthSummary?.totalMinutes ?? null,
-    monthEntries: monthSummary?.totalEntries ?? null,
-    monthFrom: monthSummary?.from ?? null,
-    monthTo: monthSummary?.to ?? null,
-    monthByDay: monthSummary?.byDay ?? [],
-    weekKnown: weekSummary !== null,
-    monthKnown: monthSummary !== null,
-    liveTimer: activeEntry
-      ? {
-          status: activeEntry.status === "paused" ? "paused" : "running",
-          label: activeTitle ?? "Timer",
-          elapsedSeconds: elapsed,
-          startedAt: activeEntry.startedAt,
-        }
-      : null,
-    timerKnown: timerConfirmed || Boolean(activeEntry),
-    timeZone: deviceTimeZone(),
-    pendingManual: pendingSummaryEntries(trackerLocalState)
-      .filter((entry) => entry.id.startsWith("pending-manual:"))
-      .map((entry) => ({ startedAt: entry.startedAt, seconds: entry.accumulatedSeconds })),
-  }), [activeEntry, activeTitle, elapsed, monthSummary, timerConfirmed, trackerLocalState, weekSummary]);
+  const cronosFacts = useMemo<CronosFacts>(() => {
+    const localeName = language === "en";
+    const nameFor = (row: { jobId: string | null; freeProjectId: string | null; purpose: string }) => {
+      if (row.freeProjectId) {
+        return freeProjects.find((project) => project.id === row.freeProjectId)?.name ?? (localeName ? "Free project" : "Proyecto libre");
+      }
+      if (row.jobId) {
+        return jobs.find((job) => job.id === row.jobId)?.title ?? (localeName ? "Linked job" : "Trabajo formal");
+      }
+      if (row.purpose === "personal") return localeName ? "Personal hours" : "Horas personales";
+      return row.purpose;
+    };
+    const named = (rows: { jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[] | undefined) => {
+      const totals = new Map<string, number>();
+      for (const row of rows ?? []) {
+        const name = nameFor(row);
+        totals.set(name, (totals.get(name) ?? 0) + row.minutes);
+      }
+      return [...totals.entries()].map(([name, minutes]) => ({ name, minutes }));
+    };
+    const known = new Set<string>([
+      ...freeProjects.map((project) => project.name),
+      ...jobs.map((job) => job.title),
+    ]);
+    return {
+      weekMinutes: weekSummary?.totalMinutes ?? null,
+      weekEntries: weekSummary?.totalEntries ?? null,
+      weekChangePercent: weekSummary?.changePercent ?? null,
+      weekFrom: weekSummary?.from ?? null,
+      weekTo: weekSummary?.to ?? null,
+      monthMinutes: monthSummary?.totalMinutes ?? null,
+      monthEntries: monthSummary?.totalEntries ?? null,
+      monthFrom: monthSummary?.from ?? null,
+      monthTo: monthSummary?.to ?? null,
+      monthByDay: monthSummary?.byDay ?? [],
+      weekKnown: weekSummary !== null,
+      monthKnown: monthSummary !== null,
+      liveTimer: activeEntry
+        ? {
+            status: activeEntry.status === "paused" ? "paused" : "running",
+            label: activeTitle ?? "Timer",
+            elapsedSeconds: elapsed,
+            startedAt: activeEntry.startedAt,
+          }
+        : null,
+      timerKnown: timerConfirmed || Boolean(activeEntry),
+      timeZone: deviceTimeZone(),
+      pendingManual: pendingSummaryEntries(trackerLocalState)
+        .filter((entry) => entry.id.startsWith("pending-manual:"))
+        .map((entry) => ({ startedAt: entry.startedAt, seconds: entry.accumulatedSeconds })),
+      previousWeekMinutes: weekSummary ? weekSummary.previousWeekMinutes : null,
+      previousMonthMinutes: monthSummary ? monthSummary.previousMonthMinutes ?? null : null,
+      monthProjectDays: monthSummary
+        ? (monthSummary.byDayProject ?? []).map((row) => ({ date: row.date, name: nameFor(row), minutes: row.minutes }))
+        : null,
+      projectWeek: weekSummary ? named(weekSummary.byProject) : null,
+      projectLastWeek: weekSummary ? named(weekSummary.previousByProject) : null,
+      projectMonth: monthSummary ? named(monthSummary.byProject) : null,
+      projectLastMonth: monthSummary ? named(monthSummary.previousByProject) : null,
+      knownProjectNames: [...known],
+      lastEntryKnown: monthSummary !== null,
+      lastEntry: monthSummary?.latestEntry
+        ? {
+            name: nameFor(monthSummary.latestEntry),
+            startedAt: monthSummary.latestEntry.startedAt,
+            endedAt: monthSummary.latestEntry.endedAt,
+            durationMinutes: monthSummary.latestEntry.durationMinutes,
+          }
+        : null,
+    };
+  }, [activeEntry, activeTitle, elapsed, freeProjects, jobs, language, monthSummary, timerConfirmed, trackerLocalState, weekSummary]);
 
   const displayedWeekSeconds = (weekSummary?.totalMinutes ?? 0) * 60 + (activeEntry ? elapsed : 0);
   const displayedMonthSeconds = (monthSummary?.totalMinutes ?? 0) * 60 + (activeEntry ? elapsed : 0);

@@ -5,7 +5,7 @@ import { ActorContextService } from "../../infrastructure/persistence/actor-cont
 import { randomUUID } from "node:crypto";
 import { jobAssignmentWhere } from "../../common/job-assignment.js";
 import { NATIONAL_BASELINE_HOURLY_RATE } from "../pricing/contractor-rate.service.js";
-import { summaryDayKey } from "./labor-summary-timezone.js";
+import { accumulateLaborBuckets } from "./labor-summary-timezone.js";
 
 // FLSA-style weekly overtime: hours beyond 40/week pay 1.5x. This is
 // deliberately separate from QUALITY_GUARD.overtimeWeekMinutes (48h) in
@@ -545,7 +545,13 @@ export class LaborEngineRepository {
     from: Date;
     to: Date;
     timeZone?: string;
-  }): Promise<{ totalMinutes: number; totalEntries: number; byDay: { date: string; minutes: number }[] }> {
+  }): Promise<{
+    totalMinutes: number;
+    totalEntries: number;
+    byDay: { date: string; minutes: number }[];
+    byProject: { jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[];
+    byDayProject: { date: string; jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[];
+  }> {
     const entries = await this.prisma.timeEntry.findMany({
       where: {
         tenantId: params.tenantId,
@@ -553,23 +559,32 @@ export class LaborEngineRepository {
         status: "completed",
         startedAt: { gte: params.from, lte: params.to },
       },
-      select: { startedAt: true, durationMinutes: true },
+      select: { startedAt: true, durationMinutes: true, jobId: true, freeProjectId: true, purpose: true },
     });
 
-    const byDay: Record<string, number> = {};
-    let totalMinutes = 0;
-    for (const e of entries) {
-      const mins = e.durationMinutes ?? 0;
-      totalMinutes += mins;
-      const day = summaryDayKey(e.startedAt, params.timeZone);
-      byDay[day] = (byDay[day] ?? 0) + mins;
-    }
-
+    const buckets = accumulateLaborBuckets(entries, params.timeZone);
     return {
-      totalMinutes,
+      totalMinutes: buckets.totalMinutes,
       totalEntries: entries.length,
-      byDay: Object.entries(byDay).map(([date, minutes]) => ({ date, minutes })).sort((a, b) => a.date.localeCompare(b.date)),
+      byDay: buckets.byDay,
+      byProject: buckets.byProject,
+      byDayProject: buckets.byDayProject,
     };
+  }
+
+  async findLatestCompletedEntry(tenantId: string, workerId: string) {
+    return this.prisma.timeEntry.findFirst({
+      where: { tenantId, createdBy: workerId, status: "completed" },
+      orderBy: { startedAt: "desc" },
+      select: {
+        startedAt: true,
+        endedAt: true,
+        durationMinutes: true,
+        jobId: true,
+        freeProjectId: true,
+        purpose: true,
+      },
+    });
   }
 
   // ── FreeProject ───────────────────────────────────────────────────────────

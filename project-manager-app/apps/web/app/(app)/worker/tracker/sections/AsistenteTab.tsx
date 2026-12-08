@@ -8,13 +8,13 @@ import { sendLaborChatMessage } from "../../../labor-api";
 import { fieldInput, sectionCard } from "./trackerUi";
 import {
   answerCronosPrompt,
+  answerCronosTurn,
   buildCronosSnapshot,
-  classifyCronosQuestion,
   createCronosThreadId,
   cronosOfflineNotice,
   cronosStorageKeys,
+  interpretCronosQuestion,
   isNearBottom,
-  matchCronosPrompt,
   mergeHydratedMessages,
   parseCronosMessage,
   parseStoredCronosMessages,
@@ -75,6 +75,8 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
     { id: "today" as const, label: t("cronos.prompt.today") },
     { id: "week" as const, label: t("cronos.prompt.week") },
     { id: "month" as const, label: t("cronos.prompt.month") },
+    { id: "projects-week" as const, label: t("cronos.prompt.projectsWeek") },
+    { id: "last-entry" as const, label: t("cronos.prompt.lastEntry") },
     {
       id: "active" as const,
       label: snapshot.timer ? t("cronos.prompt.activeRunning") : t("cronos.prompt.activeIdle"),
@@ -177,9 +179,26 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
   const handleSend = useCallback(async (text: string, retry = false) => {
     const trimmed = text.trim();
     if (!trimmed || sending || !hydrated) return;
-    const direct = classifyCronosQuestion(trimmed) ?? matchCronosPrompt(trimmed, prompts);
-    if (direct && !retry) {
-      appendDirectAnswer(direct, trimmed);
+    const turn = interpretCronosQuestion(trimmed);
+    if (turn && !retry) {
+      const now = Date.now();
+      const fresh = buildCronosSnapshot(factsRef.current, new Date(now));
+      stickRef.current = true;
+      setShowJump(false);
+      setErrorText(null);
+      setInput("");
+      setMessages((prev) => [...prev, {
+        id: `user-${now}`,
+        role: "user",
+        content: trimmed,
+        timestamp: now,
+      }, {
+        id: `assistant-tracker-${now}`,
+        role: "assistant",
+        content: answerCronosTurn(turn, locale, fresh),
+        timestamp: now + 1,
+        source: "tracker",
+      }]);
       return;
     }
 

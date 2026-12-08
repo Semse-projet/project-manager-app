@@ -93,11 +93,13 @@ test.describe("Time Tracker — Cronos", () => {
     await input.fill("how many hours did I work this week");
     await input.press("Enter");
     await expect(page.getByTestId("labor-chat-assistant-message").last()).toContainText(/Esta semana|Todavía no tengo el resumen de la semana/);
-    await input.fill("what project has the most hours");
+    await input.fill("en que proyectos trabaje esta semana");
     await input.press("Enter");
     const projectAnswer = page.getByTestId("labor-chat-assistant-message").last();
-    await expect(projectAnswer).toContainText("No voy a inventar un total");
-    await expect(projectAnswer).not.toContainText(/\d/);
+    await expect(projectAnswer).toContainText(/por proyecto|Todavía no tengo las horas por proyecto/);
+    await input.fill("cual fue mi ultimo registro");
+    await input.press("Enter");
+    await expect(page.getByTestId("labor-chat-assistant-message").last()).toContainText(/último registro|Todavía no tengo tu último registro/i);
     expect(chatCalls).toBe(0);
   });
 

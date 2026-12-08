@@ -486,6 +486,8 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "cronos.prompt.month": "Resumen del mes",
     "cronos.prompt.activeIdle": "¿Tengo un timer activo?",
     "cronos.prompt.activeRunning": "¿Cuánto lleva este timer?",
+    "cronos.prompt.projectsWeek": "Por proyecto (semana)",
+    "cronos.prompt.lastEntry": "Último registro",
 
     // ── Disputes ──────────────────────────────────────────────────────────────
     "dispute.reason": "Motivo",
@@ -2017,6 +2019,8 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "cronos.prompt.month": "Month summary",
     "cronos.prompt.activeIdle": "Do I have an active timer?",
     "cronos.prompt.activeRunning": "How long is this timer?",
+    "cronos.prompt.projectsWeek": "By project (week)",
+    "cronos.prompt.lastEntry": "Last entry",
 
     // ── Disputes ──────────────────────────────────────────────────────────────
     "dispute.reason": "Reason",

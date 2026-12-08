@@ -9,7 +9,23 @@ export type CronosLocale = "es" | "en";
 export type CronosPromptId = "today" | "week" | "month" | "active";
 
 /** Respuestas que salen del tracker, sin modelo y sin inventar cifras. */
-export type CronosAnswerId = CronosPromptId | "yesterday" | "no-project-split" | "no-last-entry" | "no-previous-period";
+export type CronosAnswerId = CronosPromptId | "yesterday" | "projects-week" | "last-entry" | "last-week" | "last-month" | "compare-week" | "compare-month";
+
+export type CronosPeriod = "today" | "week" | "month" | "last-week" | "last-month";
+
+export type CronosTurn =
+  | { id: CronosAnswerId }
+  | { id: "project-hours"; query: string; period: CronosPeriod }
+  | { id: "project-list"; period: CronosPeriod };
+
+export type CronosNamedMinutes = { name: string; minutes: number };
+
+export type CronosLastEntry = {
+  name: string;
+  startedAt: string;
+  endedAt: string | null;
+  durationMinutes: number | null;
+};
 
 export type CronosLiveTimer = {
   status: "running" | "paused";
@@ -42,6 +58,16 @@ export type CronosFacts = {
   /** IANA zone of the device. Absent means UTC, so existing tests stay stable. */
   timeZone?: string;
   pendingManual: CronosPendingManual[];
+  previousWeekMinutes?: number | null;
+  previousMonthMinutes?: number | null;
+  monthProjectDays?: { date: string; name: string; minutes: number }[] | null;
+  projectWeek?: CronosNamedMinutes[] | null;
+  projectMonth?: CronosNamedMinutes[] | null;
+  projectLastWeek?: CronosNamedMinutes[] | null;
+  projectLastMonth?: CronosNamedMinutes[] | null;
+  knownProjectNames?: string[];
+  lastEntry?: CronosLastEntry | null;
+  lastEntryKnown?: boolean;
 };
 
 export type CronosSnapshot = {
@@ -66,6 +92,17 @@ export type CronosSnapshot = {
   timerKnown: boolean;
   weekKnown: boolean;
   monthKnown: boolean;
+  timeZone: string;
+  projectToday: CronosNamedMinutes[] | null;
+  projectWeek: CronosNamedMinutes[] | null;
+  projectMonth: CronosNamedMinutes[] | null;
+  projectLastWeek: CronosNamedMinutes[] | null;
+  projectLastMonth: CronosNamedMinutes[] | null;
+  knownProjectNames: string[];
+  previousWeekMinutes: number | null;
+  previousMonthMinutes: number | null;
+  lastEntry: CronosLastEntry | null;
+  lastEntryKnown: boolean;
 };
 
 export type CronosChatMessage = {
@@ -237,26 +274,37 @@ const OPEN_ENDED = /\b(por que|why|consejo|recomend|should|que hago|what should|
 const MUTATION = /\b(iniciar|inicia|empezar|empieza|detener|deten|pausar|editar|edita|borrar|borra|eliminar|stop|pause|edit|delete)\b/;
 const HOURS = /\b(hora|horas|hour|hours|tiempo|time|llevo|trabaje|worked|trabajo)\b/;
 
-/** Preguntas cortas de horas que se pueden contestar con el mismo snapshot que los botones. */
-export function classifyCronosQuestion(text: string): CronosAnswerId | null {
+/** Preguntas cortas de horas que se pueden contestar con el snapshot del tracker. */
+export function interpretCronosQuestion(text: string): CronosTurn | null {
   const question = normalizeCronosQuestion(text);
   if (!question || question.length > 160) return null;
   if (OPEN_ENDED.test(question) || MUTATION.test(question)) return null;
-  if (/\b(semana pasada|last week|mes pasado|last month)\b/.test(question)) return "no-previous-period";
-  if (/\b(ultimo|ultima|last)\b/.test(question) && /\b(registro|entrada|entry|session)\b/.test(question)) return "no-last-entry";
-  if (/\b(proyecto|proyectos|project|projects)\b/.test(question) && (HOURS.test(question) || /\b(mas|most|cual|which)\b/.test(question))) {
-    return "no-project-split";
+  if (/\b(vs|versus|contra|compar)\b/.test(question) && /\b(semana|week)\b/.test(question)) return { id: "compare-week" };
+  if (/\b(vs|versus|contra|compar)\b/.test(question) && /\b(mes|month)\b/.test(question)) return { id: "compare-month" };
+  if (/\b(ultimo|ultima|last)\b/.test(question) && /\b(registro|entrada|entry)\b/.test(question)) return { id: "last-entry" };
+  if (/\b(en que proyectos|que proyectos|which projects|por proyecto)\b/.test(question)
+    || (/\b(proyecto|proyectos|project|projects)\b/.test(question) && /\b(mas|most|cual|which|desglose|breakdown)\b/.test(question))) {
+    return { id: "project-list", period: periodOf(question) };
   }
-  if (/\b(ayer|yesterday)\b/.test(question) && (HOURS.test(question) || /\b(cuanto|how many|how much)\b/.test(question))) return "yesterday";
-  if (/\b(timer|cronometro|temporizador)\b/.test(question) || /\bcuanto lleva (este )?timer\b/.test(question)) return "active";
+  if (/\b(semana pasada|last week)\b/.test(question)) return { id: "last-week" };
+  if (/\b(mes pasado|last month)\b/.test(question)) return { id: "last-month" };
+  const named = extractProjectQuery(question);
+  if (named) return { id: "project-hours", query: named.query, period: named.period };
+  if (/\b(ayer|yesterday)\b/.test(question) && (HOURS.test(question) || /\b(cuanto|how many|how much)\b/.test(question))) return { id: "yesterday" };
+  if (/\b(timer|cronometro|temporizador)\b/.test(question) || /\bcuanto lleva (este )?timer\b/.test(question)) return { id: "active" };
   if (/\b(esta semana|this week|semana actual|resumen de la semana)\b/.test(question) || (/\b(semana|week)\b/.test(question) && (HOURS.test(question) || /\bresumen\b/.test(question)))) {
-    return "week";
+    return { id: "week" };
   }
   if (/\b(este mes|this month|mes actual|resumen del mes)\b/.test(question) || (/\b(mes|month)\b/.test(question) && (HOURS.test(question) || /\bresumen\b/.test(question)))) {
-    return "month";
+    return { id: "month" };
   }
-  if (/\b(hoy|today)\b/.test(question) && (HOURS.test(question) || /\b(cuanto|how many|how much|how long)\b/.test(question))) return "today";
+  if (/\b(hoy|today)\b/.test(question) && (HOURS.test(question) || /\b(cuanto|how many|how much|how long)\b/.test(question))) return { id: "today" };
   return null;
+}
+
+export function classifyCronosQuestion(text: string): CronosAnswerId | "project-list" | "project-hours" | null {
+  const turn = interpretCronosQuestion(text);
+  return turn?.id ?? null;
 }
 
 export function cronosOfflineNotice(locale: CronosLocale): string {
@@ -271,7 +319,7 @@ export function normalizeCronosQuestion(text: string): string {
     .toLocaleLowerCase()
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
-    .replace(/[¿?¡!.,;:]/g, " ")
+    .replace(/[¿?¡!.,;:()[\]]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -347,6 +395,17 @@ export function buildCronosSnapshot(facts: CronosFacts, now = new Date()): Crono
     timerKnown: facts.timerKnown || timer != null,
     weekKnown: facts.weekKnown,
     monthKnown: facts.monthKnown,
+    timeZone,
+    projectToday: facts.monthProjectDays == null ? null : sumNamedMinutes(facts.monthProjectDays.filter((row) => row.date === todayKey)),
+    projectWeek: facts.projectWeek ?? null,
+    projectMonth: facts.projectMonth ?? null,
+    projectLastWeek: facts.projectLastWeek ?? null,
+    projectLastMonth: facts.projectLastMonth ?? null,
+    knownProjectNames: facts.knownProjectNames ?? [],
+    previousWeekMinutes: facts.previousWeekMinutes ?? null,
+    previousMonthMinutes: facts.previousMonthMinutes ?? null,
+    lastEntry: facts.lastEntry ?? null,
+    lastEntryKnown: facts.lastEntryKnown ?? false,
   };
 }
 
@@ -362,21 +421,27 @@ export function answerCronosPrompt(id: CronosAnswerId, locale: CronosLocale, sna
       return answerMonth(locale, snapshot);
     case "active":
       return answerActive(locale, snapshot);
-    case "no-project-split":
-      return locale === "en"
-        ? "I don't have a per-project split in this answer. Open Projects or Entries. I won't invent a total."
-        : "No tengo el desglose por proyecto en esta respuesta. Ábrelo en Proyectos o Registros. No voy a inventar un total.";
-    case "no-last-entry":
-      return locale === "en"
-        ? "I don't have the last entry loaded here. Open Entries to see it. I won't invent one."
-        : "No tengo aquí el último registro. Ábrelo en Registros. No voy a inventar uno.";
-    case "no-previous-period":
-      return locale === "en"
-        ? "I can read this week and this month from this screen. I don't have a separate total for the previous week or month, so I won't invent it."
-        : "Desde aquí puedo leer esta semana y este mes. No tengo un total aparte de la semana o el mes anterior, así que no lo invento.";
+    case "projects-week":
+      return answerProjectList("week", locale, snapshot);
+    case "last-entry":
+      return answerLastEntry(locale, snapshot);
+    case "last-week":
+      return answerPreviousPeriod("week", locale, snapshot);
+    case "last-month":
+      return answerPreviousPeriod("month", locale, snapshot);
+    case "compare-week":
+      return answerComparison("week", locale, snapshot);
+    case "compare-month":
+      return answerComparison("month", locale, snapshot);
     default:
       return answerActive(locale, snapshot);
   }
+}
+
+export function answerCronosTurn(turn: CronosTurn, locale: CronosLocale, snapshot: CronosSnapshot): string {
+  if (turn.id === "project-hours") return answerProjectHours(turn.query, turn.period, locale, snapshot);
+  if (turn.id === "project-list") return answerProjectList(turn.period, locale, snapshot);
+  return answerCronosPrompt(turn.id, locale, snapshot);
 }
 
 export function parseCronosMessage(content: string): CronosBlock[] {
@@ -403,6 +468,214 @@ export function parseCronosMessage(content: string): CronosBlock[] {
   }
   flushList();
   return blocks;
+}
+
+function sumNamedMinutes(rows: { name: string; minutes: number }[]): CronosNamedMinutes[] {
+  const totals = new Map<string, number>();
+  for (const row of rows) totals.set(row.name, (totals.get(row.name) ?? 0) + row.minutes);
+  return [...totals.entries()]
+    .map(([name, minutes]) => ({ name, minutes }))
+    .sort((left, right) => right.minutes - left.minutes || left.name.localeCompare(right.name));
+}
+
+export function foldCronosName(value: string): string {
+  return value.trim().toLocaleLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ");
+}
+
+export function matchProjectNames(query: string, names: string[]): { status: "one" | "many" | "none"; names: string[] } {
+  const folded = foldCronosName(query);
+  const unique = [...new Set(names.map((name) => name.trim()).filter(Boolean))];
+  if (!folded) return { status: "none", names: unique };
+  const exact = unique.filter((name) => foldCronosName(name) === folded);
+  if (exact.length === 1) return { status: "one", names: exact };
+  if (exact.length > 1) return { status: "many", names: exact };
+  const partial = unique.filter((name) => {
+    const foldedName = foldCronosName(name);
+    return foldedName.includes(folded) || (foldedName.length >= 3 && folded.includes(foldedName));
+  });
+  if (partial.length === 1) return { status: "one", names: partial };
+  if (partial.length > 1) return { status: "many", names: partial };
+  return { status: "none", names: unique };
+}
+
+function periodOf(question: string): CronosPeriod {
+  if (/\b(semana pasada|last week)\b/.test(question)) return "last-week";
+  if (/\b(mes pasado|last month)\b/.test(question)) return "last-month";
+  if (/\b(hoy|today)\b/.test(question)) return "today";
+  if (/\b(este mes|this month)\b/.test(question) || /\bmes\b/.test(question)) return "month";
+  if (/\b(semana|week)\b/.test(question)) return "week";
+  return "week";
+}
+
+function extractProjectQuery(question: string): { query: string; period: CronosPeriod } | null {
+  const match = question.match(/\b(?:en|on)\s+(.+)$/);
+  if (!match?.[1]) return null;
+  let rest = match[1].trim();
+  let period: CronosPeriod = "week";
+  const trailing: Array<[RegExp, CronosPeriod]> = [
+    [/\s+(semana pasada|last week)$/, "last-week"],
+    [/\s+(mes pasado|last month)$/, "last-month"],
+    [/\s+(esta semana|this week)$/, "week"],
+    [/\s+(este mes|this month)$/, "month"],
+    [/\s+(hoy|today)$/, "today"],
+  ];
+  for (const [pattern, found] of trailing) {
+    if (pattern.test(rest)) {
+      period = found;
+      rest = rest.replace(pattern, "").trim();
+      break;
+    }
+  }
+  if (!rest || /^(el proyecto|the project|proyecto|project)$/.test(rest)) return null;
+  return { query: rest, period };
+}
+
+function periodRows(period: CronosPeriod, snapshot: CronosSnapshot): CronosNamedMinutes[] | null {
+  switch (period) {
+    case "today": return snapshot.projectToday;
+    case "week": return snapshot.projectWeek;
+    case "month": return snapshot.projectMonth;
+    case "last-week": return snapshot.projectLastWeek;
+    case "last-month": return snapshot.projectLastMonth;
+    default: return null;
+  }
+}
+
+function periodName(period: CronosPeriod, locale: CronosLocale): string {
+  const es: Record<CronosPeriod, string> = {
+    today: "hoy",
+    week: "esta semana",
+    month: "este mes",
+    "last-week": "la semana pasada",
+    "last-month": "el mes pasado",
+  };
+  const en: Record<CronosPeriod, string> = {
+    today: "today",
+    week: "this week",
+    month: "this month",
+    "last-week": "last week",
+    "last-month": "last month",
+  };
+  return locale === "en" ? en[period] : es[period];
+}
+
+function formatWhen(iso: string, timeZone: string, locale: CronosLocale): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat(locale === "en" ? "en-US" : "es-MX", {
+    timeZone,
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(date);
+}
+
+function answerProjectList(period: CronosPeriod, locale: CronosLocale, snapshot: CronosSnapshot): string {
+  const rows = periodRows(period, snapshot);
+  const label = periodName(period, locale);
+  if (rows == null) {
+    return locale === "en"
+      ? `I don't have project hours for ${label} yet.`
+      : `Todavía no tengo las horas por proyecto de ${label}.`;
+  }
+  if (rows.length === 0) {
+    return locale === "en"
+      ? `No closed hours by project for ${label}.`
+      : `No tengo horas cerradas por proyecto en ${label}.`;
+  }
+  const lines = rows.map((row) => `- ${row.name}: **${formatTrackedDuration(row.minutes * 60)}**`);
+  return locale === "en"
+    ? `Closed hours by project for ${label}:\n${lines.join("\n")}`
+    : `Horas cerradas por proyecto en ${label}:\n${lines.join("\n")}`;
+}
+
+function answerProjectHours(query: string, period: CronosPeriod, locale: CronosLocale, snapshot: CronosSnapshot): string {
+  const rows = periodRows(period, snapshot);
+  const label = periodName(period, locale);
+  if (rows == null) {
+    return locale === "en"
+      ? `I don't have project hours for ${label} yet.`
+      : `Todavía no tengo las horas por proyecto de ${label}.`;
+  }
+  const pool = snapshot.knownProjectNames.length > 0 ? snapshot.knownProjectNames : rows.map((row) => row.name);
+  const match = matchProjectNames(query, pool);
+  if (match.status === "many") {
+    const listed = match.names.map((name) => `- ${name}`).join("\n");
+    return locale === "en"
+      ? `That name matches more than one project. Which one?\n${listed}`
+      : `Ese nombre coincide con más de un proyecto. ¿Cuál?\n${listed}`;
+  }
+  if (match.status === "none") {
+    const listed = (match.names.length > 0 ? match.names : pool).map((name) => `- ${name}`).join("\n");
+    return locale === "en"
+      ? `I don't have a project named like that.${listed ? `\n${listed}` : ""}`
+      : `No encuentro un proyecto con ese nombre.${listed ? `\n${listed}` : ""}`;
+  }
+  const name = match.names[0] ?? query;
+  const minutes = rows.filter((row) => foldCronosName(row.name) === foldCronosName(name)).reduce((sum, row) => sum + row.minutes, 0);
+  return locale === "en"
+    ? `**${name}** has **${formatTrackedDuration(minutes * 60)}** in closed entries for ${label}.`
+    : `**${name}** lleva **${formatTrackedDuration(minutes * 60)}** en registros cerrados de ${label}.`;
+}
+
+function answerLastEntry(locale: CronosLocale, snapshot: CronosSnapshot): string {
+  if (!snapshot.lastEntryKnown) {
+    return locale === "en"
+      ? "I don't have your last entry yet."
+      : "Todavía no tengo tu último registro.";
+  }
+  if (!snapshot.lastEntry) {
+    return locale === "en"
+      ? "You don't have a closed entry yet."
+      : "No tengo un último registro cerrado.";
+  }
+  const entry = snapshot.lastEntry;
+  const started = formatWhen(entry.startedAt, snapshot.timeZone, locale);
+  const ended = entry.endedAt ? formatWhen(entry.endedAt, snapshot.timeZone, locale) : (locale === "en" ? "no end time" : "sin hora de fin");
+  const duration = entry.durationMinutes == null
+    ? (locale === "en" ? "duration not recorded" : "duración no registrada")
+    : `**${formatTrackedDuration(entry.durationMinutes * 60)}**`;
+  return locale === "en"
+    ? `Last entry: **${entry.name}**.\nStarted ${started}. Ended ${ended}.\nDuration: ${duration}.`
+    : `Último registro: **${entry.name}**.\nEmpezó ${started}. Terminó ${ended}.\nDuración: ${duration}.`;
+}
+
+function answerPreviousPeriod(kind: "week" | "month", locale: CronosLocale, snapshot: CronosSnapshot): string {
+  const minutes = kind === "week" ? snapshot.previousWeekMinutes : snapshot.previousMonthMinutes;
+  if (minutes == null) {
+    return locale === "en"
+      ? `I don't have ${kind === "week" ? "last week" : "last month"} yet.`
+      : `Todavía no tengo ${kind === "week" ? "la semana pasada" : "el mes pasado"}.`;
+  }
+  const duration = `**${formatTrackedDuration(minutes * 60)}**`;
+  return locale === "en"
+    ? `${kind === "week" ? "Last week" : "Last month"}: ${duration} in closed entries.`
+    : `${kind === "week" ? "Semana pasada" : "Mes pasado"}: ${duration} en registros cerrados.`;
+}
+
+function answerComparison(kind: "week" | "month", locale: CronosLocale, snapshot: CronosSnapshot): string {
+  const currentSeconds = kind === "week" ? snapshot.weekClosedSeconds : snapshot.monthClosedSeconds;
+  const previous = kind === "week" ? snapshot.previousWeekMinutes : snapshot.previousMonthMinutes;
+  if (currentSeconds == null || previous == null) {
+    return locale === "en"
+      ? "I don't have both periods yet, so I won't invent the difference."
+      : "Todavía no tengo los dos periodos, así que no invento la diferencia.";
+  }
+  const current = Math.round(currentSeconds / 60);
+  const delta = current - previous;
+  const direction = delta === 0
+    ? (locale === "en" ? "the same as" : "igual que")
+    : delta > 0
+      ? (locale === "en" ? "more than" : "más que")
+      : (locale === "en" ? "less than" : "menos que");
+  const currentLabel = kind === "week" ? (locale === "en" ? "This week" : "Esta semana") : (locale === "en" ? "This month" : "Este mes");
+  const previousLabel = kind === "week" ? (locale === "en" ? "Last week" : "Semana pasada") : (locale === "en" ? "Last month" : "Mes pasado");
+  return locale === "en"
+    ? `${currentLabel}: **${formatTrackedDuration(current * 60)}** in closed entries.\n${previousLabel}: **${formatTrackedDuration(previous * 60)}**.\nThat is **${formatTrackedDuration(Math.abs(delta) * 60)}** ${direction} the previous period.`
+    : `${currentLabel}: **${formatTrackedDuration(current * 60)}** en registros cerrados.\n${previousLabel}: **${formatTrackedDuration(previous * 60)}**.\nSon **${formatTrackedDuration(Math.abs(delta) * 60)}** ${direction} el periodo anterior.`;
 }
 
 function answerYesterday(locale: CronosLocale, snapshot: CronosSnapshot): string {

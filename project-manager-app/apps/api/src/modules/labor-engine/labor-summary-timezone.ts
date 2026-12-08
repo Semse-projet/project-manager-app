@@ -45,6 +45,62 @@ export function summaryDayKey(date: Date, timeZone?: string): string {
   return calendarDayKey(date, timeZone);
 }
 
+export type LaborProjectMinutes = {
+  jobId: string | null;
+  freeProjectId: string | null;
+  purpose: string;
+  minutes: number;
+};
+
+export type LaborDayProjectMinutes = LaborProjectMinutes & { date: string };
+
+export function accumulateLaborBuckets(
+  entries: Array<{
+    startedAt: Date;
+    durationMinutes: number | null;
+    jobId: string | null;
+    freeProjectId: string | null;
+    purpose: string;
+  }>,
+  timeZone?: string,
+): {
+  totalMinutes: number;
+  byDay: { date: string; minutes: number }[];
+  byProject: LaborProjectMinutes[];
+  byDayProject: LaborDayProjectMinutes[];
+} {
+  const byDay: Record<string, number> = {};
+  const byProject: Record<string, LaborProjectMinutes> = {};
+  const byDayProject: Record<string, LaborDayProjectMinutes> = {};
+  let totalMinutes = 0;
+  for (const entry of entries) {
+    const minutes = entry.durationMinutes ?? 0;
+    totalMinutes += minutes;
+    const date = summaryDayKey(entry.startedAt, timeZone);
+    byDay[date] = (byDay[date] ?? 0) + minutes;
+    const projectKey = `${entry.jobId ?? ""}|${entry.freeProjectId ?? ""}|${entry.purpose}`;
+    const current = byProject[projectKey] ?? {
+      jobId: entry.jobId,
+      freeProjectId: entry.freeProjectId,
+      purpose: entry.purpose,
+      minutes: 0,
+    };
+    current.minutes += minutes;
+    byProject[projectKey] = current;
+    const dayKey = `${date}|${projectKey}`;
+    const dayCurrent = byDayProject[dayKey] ?? { ...current, date, minutes: 0 };
+    dayCurrent.minutes += minutes;
+    byDayProject[dayKey] = dayCurrent;
+  }
+  const sortMinutes = <T extends { minutes: number }>(rows: T[]) => rows.sort((a, b) => b.minutes - a.minutes || 0);
+  return {
+    totalMinutes,
+    byDay: Object.entries(byDay).map(([date, minutes]) => ({ date, minutes })).sort((a, b) => a.date.localeCompare(b.date)),
+    byProject: sortMinutes(Object.values(byProject)),
+    byDayProject: sortMinutes(Object.values(byDayProject)),
+  };
+}
+
 export function weekBoundsInZone(timeZone: string, weekOffset = 0, now = new Date()): { from: Date; to: Date } {
   const today = calendarDayKey(now, timeZone);
   const [year, month, day] = today.split("-").map(Number);
@@ -60,9 +116,18 @@ export function weekBoundsInZone(timeZone: string, weekOffset = 0, now = new Dat
   };
 }
 
-export function monthBoundsInZone(timeZone: string, now = new Date()): { from: Date; to: Date } {
+export function monthBoundsInZone(timeZone: string, now = new Date(), monthOffset = 0): { from: Date; to: Date } {
   const today = calendarDayKey(now, timeZone);
-  const [year, month] = today.split("-").map(Number);
+  let year = Number(today.slice(0, 4));
+  let month = Number(today.slice(5, 7)) + monthOffset;
+  while (month < 1) {
+    month += 12;
+    year -= 1;
+  }
+  while (month > 12) {
+    month -= 12;
+    year += 1;
+  }
   const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   return {
     from: zonedDateTimeToUtc(year, month, 1, 0, 0, 0, 0, timeZone),
