@@ -193,7 +193,7 @@ async function withWorld(fn: (w: World) => Promise<void>): Promise<void> {
   const savedHashKey = process.env.SEMSE_INVITATION_HASH_KEY;
   for (const k of FLAGS) process.env[k] = "true";
   // HMAC de contacto en esta base desechable: valor aleatorio por ejecución, nunca un secreto real.
-  if (!process.env.SEMSE_INVITATION_HASH_KEY && !process.env.AUTH_SECRET) {
+  if (!process.env.SEMSE_INVITATION_HASH_KEY) {
     process.env.SEMSE_INVITATION_HASH_KEY = randomUUID();
   }
   const w = await buildWorld();
