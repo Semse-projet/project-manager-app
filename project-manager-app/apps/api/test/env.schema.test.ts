@@ -51,3 +51,40 @@ test("validateApiEnv accepts a 32+ character SEMSE_BOOTSTRAP_TOKEN and an unset 
   });
   assert.equal(withoutToken.SEMSE_BOOTSTRAP_TOKEN, undefined);
 });
+
+// SEC-05 (2026-12-07): production with invitations on refuses to boot without a
+// dedicated SEMSE_INVITATION_HASH_KEY (no AUTH_SECRET fallback).
+const PROD_BASE = {
+  NODE_ENV: "production",
+  DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/semse",
+  AUTH_SECRET: "a".repeat(48)
+};
+
+test("validateApiEnv: production + invitations on requires SEMSE_INVITATION_HASH_KEY", () => {
+  assert.throws(() => validateApiEnv({ ...PROD_BASE, SEMSE_ORG_INVITATIONS_ENABLED: "true" }), /SEMSE_INVITATION_HASH_KEY/);
+  assert.throws(
+    () => validateApiEnv({ ...PROD_BASE, SEMSE_ORG_INVITATIONS_ENABLED: "true", SEMSE_INVITATION_HASH_KEY: "short" }),
+    /SEMSE_INVITATION_HASH_KEY/
+  );
+  assert.doesNotThrow(() =>
+    validateApiEnv({ ...PROD_BASE, SEMSE_ORG_INVITATIONS_ENABLED: "true", SEMSE_INVITATION_HASH_KEY: "k".repeat(32) })
+  );
+});
+
+test("validateApiEnv: the invitation key is not required when invitations are off or outside production", () => {
+  assert.doesNotThrow(() => validateApiEnv({ ...PROD_BASE }));
+  assert.doesNotThrow(() => validateApiEnv({ ...PROD_BASE, SEMSE_ORG_INVITATIONS_ENABLED: "false" }));
+  assert.doesNotThrow(() =>
+    validateApiEnv({ ...PROD_BASE, NODE_ENV: "development", SEMSE_ORG_INVITATIONS_ENABLED: "true" })
+  );
+});
+
+test("validateApiEnv: the error never echoes the configured key", () => {
+  const secretish = "visible-but-too-short";
+  try {
+    validateApiEnv({ ...PROD_BASE, SEMSE_ORG_INVITATIONS_ENABLED: "true", SEMSE_INVITATION_HASH_KEY: secretish });
+    assert.fail("expected validation error");
+  } catch (error) {
+    assert.ok(!String((error as Error).message).includes(secretish));
+  }
+});
