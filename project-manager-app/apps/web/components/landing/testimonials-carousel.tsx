@@ -49,7 +49,11 @@ const FALLBACK_TESTIMONIALS: PublicLandingTestimonial[] = [
 ];
 
 export function TestimonialsCarousel({ testimonials }: TestimonialsCarouselProps) {
-  const [items, setItems] = useState<PublicLandingTestimonial[]>([]);
+  // Filled on the first render: starting empty grew the section by ~400px after
+  // mount and pushed anchor targets below it (e.g. #cotizador) out of place.
+  const [items, setItems] = useState<PublicLandingTestimonial[]>(() =>
+    testimonials.length > 0 ? testimonials : FALLBACK_TESTIMONIALS,
+  );
   const [activeIndex, setActiveIndex] = useState(0);
   const [direction, setDirection] = useState(0); // -1 for left, 1 for right
   const [isHovered, setIsHovered] = useState(false);
