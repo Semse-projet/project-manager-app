@@ -67,6 +67,7 @@ export async function POST(
 
     if (files.length === 0) {
       return withIntakeSession(
+        request,
         NextResponse.json({ error: { message: "At least one file is required" } }, { status: 400 }),
         sessionToken,
       );
@@ -94,9 +95,9 @@ export async function POST(
       }),
     });
 
-    return withIntakeSession(NextResponse.json({ data }), sessionToken);
+    return withIntakeSession(request, NextResponse.json({ data }), sessionToken);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Service unavailable";
-    return withIntakeSession(NextResponse.json({ error: { message } }, { status: 503 }), sessionToken);
+    return withIntakeSession(request, NextResponse.json({ error: { message } }, { status: 503 }), sessionToken);
   }
 }

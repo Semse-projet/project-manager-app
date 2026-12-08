@@ -12,10 +12,10 @@ export async function POST(request: NextRequest) {
       body: JSON.stringify({ ...body, sessionToken }),
     });
 
-    return withIntakeSession(NextResponse.json({ data }), sessionToken);
+    return withIntakeSession(request, NextResponse.json({ data }), sessionToken);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Service unavailable";
-    return withIntakeSession(NextResponse.json({ error: { message } }, { status: 503 }), sessionToken);
+    return withIntakeSession(request, NextResponse.json({ error: { message } }, { status: 503 }), sessionToken);
   }
 }
 
