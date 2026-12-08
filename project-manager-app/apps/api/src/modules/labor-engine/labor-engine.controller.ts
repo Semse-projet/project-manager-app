@@ -8,7 +8,7 @@ import { RequirePermissions } from "../../common/permissions.decorator.js";
 import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { LaborEngineService } from "./labor-engine.service.js";
-import { LaborChatService } from "./labor-chat.service.js";
+import { LaborChatService, parseCronosLocale } from "./labor-chat.service.js";
 import { parseNonNegativeInt, parsePositiveInt } from "../../common/parse-query.js";
 
 function actor(req: { headers?: Record<string, unknown> }) {
@@ -358,6 +358,7 @@ export class LaborEngineController {
       userId: a.userId,
       message,
       threadId,
+      locale: parseCronosLocale(body["locale"]),
     });
     return ok(rid(req), data);
   }
