@@ -17,6 +17,7 @@ import {
 import { useProximityCheckIn, type ProximityCheckIn, type ProximitySite } from "./useProximityCheckIn";
 import {
   createManualEntry,
+  deviceTimeZone,
   elapsedSeconds,
   fetchActiveTimer,
   fetchFreeProjects,
@@ -797,6 +798,7 @@ export default function WorkerTrackerPage() {
         }
       : null,
     timerKnown: timerConfirmed || Boolean(activeEntry),
+    timeZone: deviceTimeZone(),
     pendingManual: pendingSummaryEntries(trackerLocalState)
       .filter((entry) => entry.id.startsWith("pending-manual:"))
       .map((entry) => ({ startedAt: entry.startedAt, seconds: entry.accumulatedSeconds })),

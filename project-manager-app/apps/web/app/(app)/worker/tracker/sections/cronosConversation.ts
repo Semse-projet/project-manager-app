@@ -36,6 +36,8 @@ export type CronosFacts = {
   liveTimer: CronosLiveTimer | null;
   /** False while the tracker has not confirmed whether a timer exists. */
   timerKnown: boolean;
+  /** IANA zone of the device. Absent means UTC, so existing tests stay stable. */
+  timeZone?: string;
   pendingManual: CronosPendingManual[];
 };
 
@@ -83,9 +85,20 @@ const THREAD_PREFIX = "semse_labor_chat_thread_v1";
 
 const INLINE_SOURCE = String.raw`(\*\*[^*]+?\*\*|` + "`[^`]+`" + String.raw`|\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d+(?:[.,]\d+)?\s*h(?:\s+\d+\s*m(?:in)?)?\b|\b\d+\s*min\b)`;
 
-/** Misma clave de día que `getLaborSummary` (UTC de `startedAt`) y que Resumen. */
+/** Misma clave de día que el resumen cuando el tracker pide `tz`. Sin zona, UTC. */
 export function utcDayKey(now: Date): string {
   return now.toISOString().slice(0, 10);
+}
+
+export function calendarDayKey(date: Date, timeZone = "UTC"): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${pick("year")}-${pick("month")}-${pick("day")}`;
 }
 
 export function formatTrackedDuration(totalSeconds: number): string {
@@ -215,12 +228,13 @@ export function matchCronosPrompt(
 }
 
 export function buildCronosSnapshot(facts: CronosFacts, now = new Date()): CronosSnapshot {
-  const todayKey = utcDayKey(now);
+  const timeZone = facts.timeZone || "UTC";
+  const todayKey = calendarDayKey(now, timeZone);
   const timer = facts.liveTimer;
   let todayLiveSeconds = 0;
   if (timer) {
     const started = new Date(timer.startedAt);
-    if (!Number.isNaN(started.getTime()) && utcDayKey(started) === todayKey) {
+    if (!Number.isNaN(started.getTime()) && calendarDayKey(started, timeZone) === todayKey) {
       todayLiveSeconds = Math.max(0, Math.round(timer.elapsedSeconds));
     }
   }

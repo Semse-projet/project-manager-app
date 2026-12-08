@@ -81,8 +81,10 @@ export function AsistenteTab({ facts = EMPTY_FACTS }: { facts?: CronosFacts }) {
 
   useEffect(() => {
     mountedRef.current = true;
+    document.documentElement.dataset.cronosComposer = "open";
     return () => {
       mountedRef.current = false;
+      delete document.documentElement.dataset.cronosComposer;
     };
   }, []);
 

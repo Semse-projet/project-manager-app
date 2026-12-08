@@ -15,6 +15,7 @@ import {
   type ResolvedSite,
   type SitePrisma,
 } from "../geofence/site-binding.js";
+import { monthBoundsInZone, weekBoundsInZone } from "./labor-summary-timezone.js";
 
 // Calendario lunes-domingo / día 1-fin de mes. Usado a propósito por los KPIs
 // que se etiquetan como "Esta semana"/"Este mes"/"Semana actual" y por la
@@ -562,11 +563,12 @@ export class LaborEngineService {
     return this.repo.listTimeEntries({ ...params, from, to, limit: params.limit ?? 50 });
   }
 
-  async getWeeklySummary(tenantId: string, workerId: string, weekOffset = 0) {
-    const { from, to } = weekBounds(weekOffset);
+  async getWeeklySummary(tenantId: string, workerId: string, weekOffset = 0, timeZone?: string) {
+    const { from, to } = timeZone ? weekBoundsInZone(timeZone, weekOffset) : weekBounds(weekOffset);
+    const previousBounds = timeZone ? weekBoundsInZone(timeZone, weekOffset - 1) : weekBounds(weekOffset - 1);
     const [current, previous] = await Promise.all([
-      this.repo.getLaborSummary({ tenantId, workerId, from, to }),
-      this.repo.getLaborSummary({ tenantId, workerId, ...weekBounds(weekOffset - 1) }),
+      this.repo.getLaborSummary({ tenantId, workerId, from, to, timeZone }),
+      this.repo.getLaborSummary({ tenantId, workerId, ...previousBounds, timeZone }),
     ]);
     return {
       period: "week",
@@ -583,9 +585,9 @@ export class LaborEngineService {
     };
   }
 
-  async getMonthlySummary(tenantId: string, workerId: string) {
-    const { from, to } = monthBounds();
-    const result = await this.repo.getLaborSummary({ tenantId, workerId, from, to });
+  async getMonthlySummary(tenantId: string, workerId: string, timeZone?: string) {
+    const { from, to } = timeZone ? monthBoundsInZone(timeZone) : monthBounds();
+    const result = await this.repo.getLaborSummary({ tenantId, workerId, from, to, timeZone });
     return {
       period: "month",
       from: from.toISOString(),
