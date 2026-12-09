@@ -115,6 +115,9 @@ const bootstrapTokenSchema = z
   .trim()
   .min(BOOTSTRAP_TOKEN_MIN_LENGTH, `SEMSE_BOOTSTRAP_TOKEN must be at least ${BOOTSTRAP_TOKEN_MIN_LENGTH} characters`);
 
+// SEC-05: dedicated HMAC key for invitation contact hashes (no fallback).
+export const INVITATION_HASH_KEY_MIN_LENGTH = 32;
+
 const nodeEnvSchema = z.enum(["development", "test", "production"]).default("development");
 
 export const apiEnvSchema = z
@@ -123,6 +126,8 @@ export const apiEnvSchema = z
     DATABASE_URL: nonEmptyString,
     AUTH_SECRET: z.string().min(32).optional(),
     SEMSE_BOOTSTRAP_TOKEN: bootstrapTokenSchema.optional(),
+    SEMSE_ORG_INVITATIONS_ENABLED: z.string().trim().optional(),
+    SEMSE_INVITATION_HASH_KEY: z.string().trim().optional(),
     REDIS_URL: nonEmptyString.default("redis://127.0.0.1:6379"),
     SEMSE_EVENT_OUTBOX_DISPATCH_ENABLED: z.enum(["true", "false"]).default("false"),
     SEMSE_EVENT_OUTBOX_POLL_MS: z.coerce.number().int().min(250).max(60_000).default(1_000),
@@ -165,6 +170,20 @@ export const apiEnvSchema = z
         code: z.ZodIssueCode.custom,
         path: ["AUTH_SECRET"],
         message: "AUTH_SECRET is required in production"
+      });
+    }
+
+    // SEC-05: invitations hash contacts with a dedicated HMAC key and have no
+    // fallback. In production with invitations on, refuse to boot without it.
+    if (
+      env.NODE_ENV === "production" &&
+      env.SEMSE_ORG_INVITATIONS_ENABLED === "true" &&
+      (env.SEMSE_INVITATION_HASH_KEY ?? "").length < INVITATION_HASH_KEY_MIN_LENGTH
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["SEMSE_INVITATION_HASH_KEY"],
+        message: `SEMSE_INVITATION_HASH_KEY (at least ${INVITATION_HASH_KEY_MIN_LENGTH} characters) is required in production when SEMSE_ORG_INVITATIONS_ENABLED=true`
       });
     }
 

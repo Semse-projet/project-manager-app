@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { SkillLoaderService } from "./skill-loader.service.js";
-import type {SkillMatchResult} from "./skill.types.js";
+import type { LoadedSkill, SkillMatchResult } from "./skill.types.js";
 
 const MAX_SKILLS_PER_CONTEXT = 3;
 const MAX_CONTEXT_CHARS = 5_000;
@@ -11,17 +11,39 @@ export class SkillMatcherService {
 
   // Find skills relevant to a given intent + optional query
   matchForIntent(intent: string, query?: string): SkillMatchResult[] {
-    const skills = this.loader.getAll();
+    return this.match(intent, query);
+  }
+
+  // Match within the skill boundary declared for a specific agent.
+  matchForAgent(intent: string, agent: string, query?: string): SkillMatchResult[] {
+    return this.match(intent, query, agent);
+  }
+
+  private match(intent: string, query?: string, agent?: string): SkillMatchResult[] {
+    const normalizedAgent = agent?.toLowerCase();
+    const skills = this.loader.getAll().filter((skill) => (
+      !normalizedAgent
+      || skill.agents.length === 0
+      || skill.agents.some((candidate) => candidate.toLowerCase() === normalizedAgent)
+    ));
     const results: SkillMatchResult[] = [];
 
     for (const skill of skills) {
       let score = 0;
       let matchedBy: SkillMatchResult["matchedBy"] = "keyword";
 
+      const agentMatched = Boolean(normalizedAgent && skill.agents.some(
+        (candidate) => candidate.toLowerCase() === normalizedAgent,
+      ));
+      if (agentMatched) {
+        score += 6;
+        matchedBy = "agent";
+      }
+
       // Exact intent match — highest priority
       if (skill.intents.includes(intent)) {
         score += 10;
-        matchedBy = "intent";
+        matchedBy = agentMatched ? "agent" : "intent";
       }
 
       // Tag overlap with intent string
@@ -29,7 +51,7 @@ export class SkillMatcherService {
       for (const tag of skill.tags) {
         if (intentWords.some((w) => tag.includes(w) || w.includes(tag))) {
           score += 3;
-          matchedBy = matchedBy === "intent" ? "intent" : "tag";
+          matchedBy = matchedBy === "intent" || matchedBy === "agent" ? matchedBy : "tag";
         }
       }
 
@@ -82,6 +104,12 @@ export class SkillMatcherService {
     return this.buildContextBlock(matches);
   }
 
+  // Convenience: matchForAgent + build in one call
+  buildForAgent(intent: string, agent: string, query?: string): string {
+    const matches = this.matchForAgent(intent, agent, query);
+    return this.buildContextBlock(matches);
+  }
+
   // List all available skills (for admin/debug)
   listAvailable(): Array<{ name: string; description: string; intents: string[]; tags: string[] }> {
     return this.loader.getAll().map((s) => ({
@@ -90,5 +118,15 @@ export class SkillMatcherService {
       intents: s.intents,
       tags: s.tags,
     }));
+  }
+
+  // List skills affine to a given agent (declared agents includes it, case-insensitively).
+  // Skills with no declared agents are NOT included here — unlike matching, this listing
+  // is meant to answer "what is this agent specifically equipped with", not "what could apply".
+  listForAgent(agent: string): LoadedSkill[] {
+    const normalizedAgent = agent.toLowerCase();
+    return this.loader
+      .getAll()
+      .filter((skill) => skill.agents.some((candidate) => candidate.toLowerCase() === normalizedAgent));
   }
 }

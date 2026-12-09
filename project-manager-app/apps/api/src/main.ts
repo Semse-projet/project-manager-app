@@ -13,7 +13,6 @@ import fastifyCors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter, NestFastifyApplication } from "@nestjs/platform-fastify";
-import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { SEMSE_BOOTSTRAP_HEADER_NAME, SEMSE_IDENTITY_HEADER_NAMES, SEMSE_REQUEST_HEADER_NAMES } from "@semse/shared";
 import { AppModule } from "./app.module.js";
@@ -24,7 +23,7 @@ import { SemseLoggerService } from "./infrastructure/observability/semse-logger.
 import { resolveRequestId, resolveTraceId } from "./common/request-id.js";
 import { HEADER_IDENTITY_OPT_IN_ENV, headerIdentityAllowed } from "./common/request-context.js";
 import { assertUploadsSigningConfiguration, resolveSignedGetMode } from "./infrastructure/storage/signed-url.js";
-import { API_DOCS_JSON_PATH, API_DOCS_PATH, apiDocsEnabled } from "./config/api-docs.js";
+import { API_DOCS_JSON_PATH, API_DOCS_PATH, API_DOCS_YAML_PATH, apiDocsEnabled, mountApiDocs } from "./config/api-docs.js";
 
 type ObservableRequest = FastifyRequest & {
   requestId?: string;
@@ -164,26 +163,15 @@ async function bootstrap(): Promise<void> {
     done();
   });
 
-  if (docsEnabled) {
-    const swaggerConfig = new DocumentBuilder()
-      .setTitle("SEMSE API")
-      .setDescription("Operational API for the SEMSE platform runtime")
-      .setVersion("1.0.0")
-      .addBearerAuth()
-      .addSecurityRequirements("bearer")
-      .build();
-    const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
-    SwaggerModule.setup(API_DOCS_PATH, app, swaggerDocument, {
-      jsonDocumentUrl: API_DOCS_JSON_PATH
-    });
-  }
+  mountApiDocs(app);
 
   await app.listen(port, host);
   logger.info("api_bootstrap_complete", {
     host,
     port,
     docsPath: docsEnabled ? `/${API_DOCS_PATH}` : null,
-    docsJsonPath: docsEnabled ? `/${API_DOCS_JSON_PATH}` : null
+    docsJsonPath: docsEnabled ? `/${API_DOCS_JSON_PATH}` : null,
+    docsYamlPath: docsEnabled ? `/${API_DOCS_YAML_PATH}` : null
   });
 }
 

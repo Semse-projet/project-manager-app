@@ -4,6 +4,7 @@ export const dynamic = "force-dynamic";
 
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { LanguageProvider, useLanguage, type LanguagePreference } from "../../lib/language-context";
+import { clearCronosStorage } from "./worker/tracker/sections/cronosConversation";
 import { CapabilityProvider } from "../../lib/capability-context";
 import {
   buildShellNavItems,
@@ -245,6 +246,13 @@ function NavSignOutFooter({ collapsed }: { collapsed: boolean }) {
   return (
     <a
       href="/logout"
+      onClick={() => {
+        try {
+          clearCronosStorage(window.localStorage);
+        } catch {
+          // La sesión se cierra igual si el navegador bloquea localStorage.
+        }
+      }}
       style={{
         display: "flex",
         alignItems: "center",

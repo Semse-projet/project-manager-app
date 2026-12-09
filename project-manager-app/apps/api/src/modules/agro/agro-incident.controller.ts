@@ -44,7 +44,7 @@ const createIncidentSchema = z.object({
   source: z.enum(AGRO_INCIDENT_SOURCES).optional(),
   clientEventId: z.string().min(1).max(120).optional(),
   evidence: z.array(evidenceItemSchema).max(10).optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
   ...relationsSchema,
 });
 

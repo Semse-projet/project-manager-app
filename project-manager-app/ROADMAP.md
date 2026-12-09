@@ -8,6 +8,23 @@ El roadmap anterior describia una migracion futura hacia monorepo, API, Prisma y
 RBAC. Esas fundaciones ya existen. El programa activo consolida el ecosistema
 actual sin reescritura ni renombramiento masivo.
 
+## Corte de ejecución — 2026-09-08
+
+La revisión actual y la secuencia de cierre están en
+[`docs/reportes/roadmap_execution_2026-09-08.md`](docs/reportes/roadmap_execution_2026-09-08.md).
+Los SHA/deployments de julio citados más abajo son evidencia histórica.
+
+- `main` remoto comprobado: `1863d36c8ebe359abc6feedbafdfe06809133968`.
+- Consolidación móvil PR #598 fusionada en `a42600ec` el 2026-09-08 UTC;
+  sus builds/canaries/release siguen siendo gates independientes.
+- GitHub Actions: run `34296804079`, `startup_failure`, sin jobs ejecutados.
+- API pública: `/v1/health` responde `ok` con persistencia Prisma; esto no
+  identifica el SHA desplegado ni verifica F4.
+- Siguiente gate secuencial: canary autenticado F4. La allowlist habilita
+  `tenant_default` con el flag global apagado; no hace falta habilitación global.
+  Preflight de lectura preparado en `scripts/mission-control-preflight.mjs`.
+- F5–F9 conservan sus dependencias aprobadas; falta evidencia de cierre F4.
+
 ## Estado base
 
 - Monorepo pnpm, Next.js, NestJS, Prisma, PostgreSQL, Redis y BullMQ existen.
