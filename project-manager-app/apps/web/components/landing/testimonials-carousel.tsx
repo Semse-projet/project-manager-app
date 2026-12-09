@@ -9,51 +9,10 @@ interface TestimonialsCarouselProps {
   testimonials: PublicLandingTestimonial[];
 }
 
-const FALLBACK_TESTIMONIALS: PublicLandingTestimonial[] = [
-  {
-    id: "fb-1",
-    score: 5,
-    comment: "SEMSE Project cambió por completo la forma en que gestiono mis subcontratistas. Los pagos en depósito de garantía (escrow) y el registro automático de evidencias con IA nos ahorran disputas y horas de chat improductivas.",
-    jobTitle: "Remodelación de Locales Comerciales",
-    authorName: "Ing. Carlos Mendieta",
-    targetName: "Servicios de Construcción CM",
-    createdAt: new Date().toISOString(),
-  },
-  {
-    id: "fb-2",
-    score: 5,
-    comment: "Como electricista independiente, antes perdía días cobrando facturas y justificando trabajos menores. Con esta plataforma, los hitos están claros, el depósito asegurado y cobro al instante al terminar.",
-    jobTitle: "Instalación Eléctrica Trifásica y Cableado",
-    authorName: "Adrián Reyes",
-    targetName: "Reyes Eléctricos & Asociados",
-    createdAt: new Date().toISOString(),
-  },
-  {
-    id: "fb-3",
-    score: 5,
-    comment: "Buscaba reparar el drywall de mi casa y el asistente inteligente me guió paso a paso para describir el daño. Recibí 3 propuestas detalladas en minutos y el pago solo se liberó cuando aprobé el acabado visual.",
-    jobTitle: "Reparación y Acabado de Drywall Residencial",
-    authorName: "Sofía Vergara",
-    targetName: "Particular",
-    createdAt: new Date().toISOString(),
-  },
-  {
-    id: "fb-4",
-    score: 5,
-    comment: "La integración con Prometeo IA es el verdadero diferencial. Te analiza los avances cargados en fotos, genera reportes ejecutivos en segundos y previene malentendidos antes de que se conviertan en disputas.",
-    jobTitle: "Mantenimiento Preventivo de Aire Acondicionado",
-    authorName: "Mariana G. Orozco",
-    targetName: "Administración de Plazas Altavista",
-    createdAt: new Date().toISOString(),
-  },
-];
-
 export function TestimonialsCarousel({ testimonials }: TestimonialsCarouselProps) {
   // Filled on the first render: starting empty grew the section by ~400px after
   // mount and pushed anchor targets below it (e.g. #cotizador) out of place.
-  const [items, setItems] = useState<PublicLandingTestimonial[]>(() =>
-    testimonials.length > 0 ? testimonials : FALLBACK_TESTIMONIALS,
-  );
+  const [items, setItems] = useState<PublicLandingTestimonial[]>(testimonials);
   const [activeIndex, setActiveIndex] = useState(0);
   const [direction, setDirection] = useState(0); // -1 for left, 1 for right
   const [isHovered, setIsHovered] = useState(false);
@@ -68,7 +27,7 @@ export function TestimonialsCarousel({ testimonials }: TestimonialsCarouselProps
   const [formSuccess, setFormSuccess] = useState(false);
 
   useEffect(() => {
-    setItems(testimonials.length > 0 ? testimonials : FALLBACK_TESTIMONIALS);
+    setItems(testimonials);
   }, [testimonials]);
 
   const slideNext = () => {
