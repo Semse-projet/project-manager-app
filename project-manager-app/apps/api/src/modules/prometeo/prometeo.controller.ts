@@ -15,6 +15,7 @@ import { PrometeoToolExecutionService } from "./prometeo-tool-execution.service.
 import { findPrometeoToolDescriptor, listPrometeoToolRegistry } from "./prometeo-tool-registry.js";
 import { TradeGuideService } from "./trade-guide.service.js";
 import { ToolExecutionQueryService } from "./tool-governance/tool-execution-query.service.js";
+import { RateLimitTier } from "../../common/rate-limit-tiers.js";
 
 @Controller("v1/prometeo")
 export class PrometeoController {
@@ -63,6 +64,7 @@ export class PrometeoController {
   }
 
   @Post("tools/invoke")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async invokeTool(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     if (!this.toolExecution) {
@@ -117,6 +119,7 @@ export class PrometeoController {
   }
 
   @Post("tools/invocations/:id/approve")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async approveToolInvocation(@Req() req: { headers?: Record<string, unknown> }, @Param("id") id: string) {
     if (!this.toolExecution) {
@@ -143,6 +146,7 @@ export class PrometeoController {
   }
 
   @Post("ingest")
+  @RateLimitTier("ai")
   @RequirePermissions("knowledge:manage")
   async ingest(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
@@ -175,6 +179,7 @@ export class PrometeoController {
 
   /** Ingest a file (PDF/DOCX/TXT/Markdown) as base64 payload */
   @Post("ingest-file")
+  @RateLimitTier("ai")
   @RequirePermissions("knowledge:manage")
   async ingestFile(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
@@ -292,6 +297,7 @@ export class PrometeoController {
   }
 
   @Post("search")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async search(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
@@ -309,6 +315,7 @@ export class PrometeoController {
   }
 
   @Post("rag-context")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async ragContext(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
@@ -327,6 +334,7 @@ export class PrometeoController {
 
   /** RAG query with LLM answer + citations — uses Ollama local-first (privacyCritical). */
   @Post("rag-query")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async ragQuery(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
@@ -468,6 +476,7 @@ export class PrometeoController {
 
   /** Training Agent — trade-specific guidance using indexed manuals/books. */
   @Post("trade-guide")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async runTradeGuide(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
@@ -590,6 +599,7 @@ export class PrometeoController {
   }
 
   @Post("embeddings/backfill")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async backfillEmbeddings(@Req() req: { headers?: Record<string, unknown> }, @Body() body: Record<string, unknown>) {
     const actor = resolveRequestContext(req);

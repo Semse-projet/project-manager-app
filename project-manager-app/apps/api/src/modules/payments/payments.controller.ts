@@ -9,6 +9,7 @@ import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { PaymentsService } from "./payments.service.js";
 import { resolveStripeWebhookMode, verifyStripeWebhookSignature } from "./stripe-webhook-signature.js";
+import { RateLimitTier } from "../../common/rate-limit-tiers.js";
 
 // 2.44 — bank_account/debit_card no longer accept a raw routingNumber/
 // accountNumber/card number at all. Stripe.js tokenizes those client-side
@@ -34,6 +35,7 @@ export class PaymentsController {
   constructor(private readonly paymentsService: PaymentsService) {}
 
   @Get("v1/workers/me/payout-method")
+  @RateLimitTier("finance")
   @RequirePermissions("workers:read")
   async workerPayoutMethod(@Req() req: { headers?: Record<string, unknown> }) {
     const actor = resolveRequestContext(req);
@@ -46,6 +48,7 @@ export class PaymentsController {
   }
 
   @Post("v1/workers/me/payout-method")
+  @RateLimitTier("finance")
   @RequirePermissions("workers:write")
   async saveWorkerPayoutMethod(
     @Req() req: { headers?: Record<string, unknown> },
@@ -69,6 +72,7 @@ export class PaymentsController {
   }
 
   @Post("v1/projects/:projectId/escrow/deposit")
+  @RateLimitTier("finance")
   @RequirePermissions("projects:financials:write")
   async deposit(
     @Req() req: { headers?: Record<string, unknown> },
@@ -103,6 +107,7 @@ export class PaymentsController {
   }
 
   @Post("v1/jobs/:jobId/escrow/fund")
+  @RateLimitTier("finance")
   @RequirePermissions("projects:financials:write")
   async fundByJob(
     @Req() req: { headers?: Record<string, unknown> },
@@ -138,6 +143,7 @@ export class PaymentsController {
   }
 
   @Get("v1/jobs/:jobId/payments")
+  @RateLimitTier("finance")
   @RequirePermissions("jobs:read")
   async listByJob(@Req() req: { headers?: Record<string, unknown> }, @Param("jobId") jobId: string) {
     const actor = resolveRequestContext(req);
@@ -153,6 +159,7 @@ export class PaymentsController {
   }
 
   @Get("v1/jobs/:jobId/payment-readiness")
+  @RateLimitTier("finance")
   @RequirePermissions("jobs:read")
   async paymentReadinessByJob(@Req() req: { headers?: Record<string, unknown> }, @Param("jobId") jobId: string) {
     const actor = resolveRequestContext(req);
@@ -168,6 +175,7 @@ export class PaymentsController {
   }
 
   @Get("v1/jobs/:jobId/escrow")
+  @RateLimitTier("finance")
   @RequirePermissions("projects:financials:read")
   async escrowByJob(@Req() req: { headers?: Record<string, unknown> }, @Param("jobId") jobId: string) {
     const actor = resolveRequestContext(req);
@@ -191,12 +199,14 @@ export class PaymentsController {
   }
 
   @Get("v1/payments/provider-readiness")
+  @RateLimitTier("finance")
   @RequirePermissions("projects:financials:read")
   async providerReadiness(@Req() req: { headers?: Record<string, unknown> }) {
     return ok(resolveRequestId(req.headers ?? {}), this.paymentsService.paymentProviderReadiness());
   }
 
   @Post("v1/milestones/:milestoneId/escrow/release")
+  @RateLimitTier("finance")
   @RequirePermissions("projects:financials:write")
   async release(
     @Req() req: { headers?: Record<string, unknown> },
@@ -230,6 +240,7 @@ export class PaymentsController {
   }
 
   @Post("v1/escrow/refund")
+  @RateLimitTier("finance")
   @RequirePermissions("projects:financials:write")
   async refund(
     @Req() req: { headers?: Record<string, unknown> },
