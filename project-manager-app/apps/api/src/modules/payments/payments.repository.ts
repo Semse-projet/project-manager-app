@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import prismaClientPackage from "@prisma/client";
 import type { Prisma as PrismaTypes } from "@prisma/client";
+import { hasPermission } from "../../common/rbac.js";
 import { type PaymentTxnRecord } from "../../common/domain-store.js";
 import { ReleaseAlreadyActiveError } from "./escrow-release.command.js";
 import { assertVerifiedEscrowReservation } from "./verified-escrow-reservation.gate.js";
@@ -9,7 +10,8 @@ import { ActorContextService } from "../../infrastructure/persistence/actor-cont
 import { lockOpenJobForFunding } from "../../common/job-lock.js";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 import { findProjectLinkByJobIdOrThrow, findProjectLinkByProjectIdOrThrow } from "../projects/project-link.repository.js";
-import { assertProjectFinancialsReadable, assertProjectReadable, type ProjectActor, type ProjectOwnership } from "../projects/projects.policy.js";
+import { classifyMilestoneFunding, type MilestoneFundingStatus } from "../milestones/milestone-funding-view.js";
+import { assertProjectFinancialsReadable, assertProjectReadable, canReadProjectFinancials, type ProjectActor, type ProjectOwnership } from "../projects/projects.policy.js";
 
 const { Prisma } = prismaClientPackage as typeof import("@prisma/client");
 const EscrowStatus = {
@@ -125,6 +127,46 @@ export class PaymentsRepository {
       projectId: milestone.projectId,
     });
     assertProjectReadable(this.toActor(input), this.toOwnership(project));
+  }
+
+  /** Read-model signal: never expose amounts or funding state to actors without financial scope. */
+  async milestoneFundingForView(actor: ProjectActor, milestoneId: string): Promise<MilestoneFundingStatus> {
+    if (!hasPermission(actor.roles, "projects:financials:read")) return "unverified";
+    const milestone = await this.prisma.milestone.findFirst({
+      where: { id: milestoneId, deletedAt: null, project: { tenantId: actor.tenantId } },
+      select: {
+        amount: true,
+        project: {
+          select: {
+            assignedProOrgId: true,
+            job: { select: { clientOrgId: true } },
+            escrow: { select: { id: true, deletedAt: true } },
+          },
+        },
+      },
+    });
+    if (!milestone || !canReadProjectFinancials(actor, {
+      clientOrgId: milestone.project.job.clientOrgId,
+      assignedProOrgId: milestone.project.assignedProOrgId,
+    })) return "unverified";
+    const escrow = milestone.project.escrow;
+    if (!escrow || escrow.deletedAt) return "missing_deposit";
+    const totals = await this.prisma.paymentTxn.groupBy({
+      by: ["type"],
+      where: {
+        escrowId: escrow.id,
+        OR: [
+          { type: "DEPOSIT", status: "SUCCEEDED" },
+          { type: { in: ["RELEASE", "REFUND"] }, status: { in: ["SUCCEEDED", "PENDING"] } },
+        ],
+      },
+      _sum: { amount: true },
+    });
+    const cents = (type: "DEPOSIT" | "RELEASE" | "REFUND") =>
+      totals.find((row) => row.type === type)?._sum.amount?.mul(100).toNumber() ?? 0;
+    return classifyMilestoneFunding(
+      milestone.amount.mul(100).toNumber(), cents("DEPOSIT"), cents("RELEASE") + cents("REFUND"),
+    );
   }
 
   async findEscrowByProject(projectId: string) {

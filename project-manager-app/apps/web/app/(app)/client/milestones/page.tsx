@@ -181,10 +181,13 @@ export default function ClientMilestonesPage() {
       // La tarjeta conserva el comentario solo si la acción falla.
       throw caught;
     }
-    const title = groups.flatMap((group) => group.milestones).find((item) => item.id === milestoneId)?.title ?? "El hito";
+    const milestoneTitle = groups.flatMap((group) => group.milestones).find((item) => item.id === milestoneId)?.title;
+    const title = milestoneTitle ?? "El hito";
     setNotice(
       action === "approve"
-        ? `«${title}» aprobado. El pago queda habilitado para liberarse al profesional.`
+        ? (milestoneTitle
+            ? t("clientMilestones.approvalNotice").replace("{title}", () => milestoneTitle)
+            : t("clientMilestones.approvalNoticeUntitled"))
         : action === "reject"
           ? `«${title}» rechazado. El profesional verá tu motivo.`
           : action === "request-changes"
@@ -202,6 +205,7 @@ export default function ClientMilestonesPage() {
   return (
     <div style={{ maxWidth: "800px", margin: "0 auto" }}>
       <ClientPageHeader
+        disableCanvas
         title={t("page.clientMilestones")}
         subtitle="Hitos de pago por proyecto: revisa entregas, aprueba avance y destraba liberaciones."
         breadcrumbs={[{ label: t("page.clientMilestones") }]}
@@ -210,7 +214,7 @@ export default function ClientMilestonesPage() {
       />
 
       {/* Summary */}
-      <HtmlInCanvasPanel as="section" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))", gap: "10px", marginBottom: "24px" }} canvasClassName="rounded-2xl" minHeight={120}>
+      <HtmlInCanvasPanel disabled as="section" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))", gap: "10px", marginBottom: "24px" }} canvasClassName="rounded-2xl" minHeight={120}>
         {[
           { label: "Hitos completados", value: String(summary.completed), color: "var(--ok)", icon: CheckSquare },
           { label: "En progreso", value: String(summary.inProgress), color: "var(--brand)", icon: Clock },
@@ -255,6 +259,7 @@ export default function ClientMilestonesPage() {
         <ErrorState message={error} action={<RetryButton onRetry={() => void loadMilestones()} />} />
       ) : groups.length === 0 && failedJobs === 0 ? (
         <HtmlInCanvasPanel
+          disabled
           as="section"
           data-testid="client-milestones-empty"
           style={{ minHeight: "260px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "10px", padding: "32px", textAlign: "center" }}
@@ -281,7 +286,7 @@ export default function ClientMilestonesPage() {
           </Link>
         </HtmlInCanvasPanel>
       ) : (
-      <HtmlInCanvasPanel as="section" style={{ display: "flex", flexDirection: "column", gap: "12px" }} canvasClassName="rounded-2xl" minHeight={380}>
+      <HtmlInCanvasPanel disabled as="section" style={{ display: "flex", flexDirection: "column", gap: "12px" }} canvasClassName="rounded-2xl" minHeight={380}>
         {groups.map(group => {
           const done   = group.milestones.filter(m => m.status === "APPROVED" || m.status === "PAID").length;
           const total  = group.milestones.length;
