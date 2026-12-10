@@ -10,25 +10,12 @@ interface TestimonialsCarouselProps {
 }
 
 export function TestimonialsCarousel({ testimonials }: TestimonialsCarouselProps) {
-  // Filled on the first render: starting empty grew the section by ~400px after
-  // mount and pushed anchor targets below it (e.g. #cotizador) out of place.
-  const [items, setItems] = useState<PublicLandingTestimonial[]>(testimonials);
+  // Only reviews that came from the API; there is no way to add one from here.
+  const items = testimonials;
   const [activeIndex, setActiveIndex] = useState(0);
   const [direction, setDirection] = useState(0); // -1 for left, 1 for right
   const [isHovered, setIsHovered] = useState(false);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
-
-  // Form states
-  const [formName, setFormName] = useState("");
-  const [formJob, setFormJob] = useState("");
-  const [formTarget, setFormTarget] = useState("");
-  const [formScore, setFormScore] = useState(5);
-  const [formComment, setFormComment] = useState("");
-  const [formSuccess, setFormSuccess] = useState(false);
-
-  useEffect(() => {
-    setItems(testimonials);
-  }, [testimonials]);
 
   const slideNext = () => {
     if (items.length === 0) return;
@@ -56,36 +43,6 @@ export function TestimonialsCarousel({ testimonials }: TestimonialsCarouselProps
       if (timerRef.current) clearInterval(timerRef.current);
     };
   }, [activeIndex, isHovered, items.length]);
-
-  const handleFormSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formName.trim() || !formJob.trim() || !formTarget.trim() || !formComment.trim()) return;
-
-    const newReview: PublicLandingTestimonial = {
-      id: `custom-${Date.now()}`,
-      score: formScore,
-      comment: formComment,
-      jobTitle: formJob,
-      authorName: formName,
-      targetName: formTarget,
-      createdAt: new Date().toISOString()
-    };
-
-    setItems((prev) => [newReview, ...prev]);
-    setActiveIndex(0);
-    setFormSuccess(true);
-
-    // Reset form
-    setFormName("");
-    setFormJob("");
-    setFormTarget("");
-    setFormScore(5);
-    setFormComment("");
-
-    setTimeout(() => {
-      setFormSuccess(false);
-    }, 5000);
-  };
 
   const variants: Variants = {
     enter: (dir: number) => ({
@@ -238,104 +195,6 @@ export function TestimonialsCarousel({ testimonials }: TestimonialsCarouselProps
           </div>
         </div>
       )}
-
-      {/* Dynamic Review Submission Form */}
-      <div className="border-t border-slate-200/50 dark:border-slate-800/60 my-10 pt-10">
-        <h3 className="text-lg font-extrabold text-slate-900 dark:text-white mb-2">
-          Comparte tu experiencia con el ecosistema
-        </h3>
-        <p className="text-xs text-slate-500 dark:text-slate-400 mb-6">
-          ¿Has completado un hito o proyecto en SEMSEproject? Deja tu reseña verificable en escrow para alimentar el trust score de la comunidad.
-        </p>
-
-        {formSuccess ? (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="p-4 bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-2xl text-xs font-bold text-center"
-          >
-            ✓ ¡Gracias! Tu valoración ha sido enviada e indexada en la red de reputación. Se mostrará en la pasarela de inmediato.
-          </motion.div>
-        ) : (
-          <form onSubmit={handleFormSubmit} className="space-y-4 max-w-2xl">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <label className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider block">Tu Nombre</label>
-                <input
-                  type="text"
-                  required
-                  value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
-                  placeholder="Ej: Carlos Mendieta"
-                  className="w-full text-xs p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 text-[var(--ink)] focus:outline-none focus:border-blue-500"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider block">Proyecto o Especialidad</label>
-                <input
-                  type="text"
-                  required
-                  value={formJob}
-                  onChange={(e) => setFormJob(e.target.value)}
-                  placeholder="Ej: Reparación de Drywall"
-                  className="w-full text-xs p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 text-[var(--ink)] focus:outline-none focus:border-blue-500"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <label className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider block">Profesional / Contratista calificado</label>
-                <input
-                  type="text"
-                  required
-                  value={formTarget}
-                  onChange={(e) => setFormTarget(e.target.value)}
-                  placeholder="Ej: Reyes Eléctricos"
-                  className="w-full text-xs p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 text-[var(--ink)] focus:outline-none focus:border-blue-500"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider block">Calificación</label>
-                <div className="flex items-center gap-1.5 h-10">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <button
-                      key={star}
-                      type="button"
-                      onClick={() => setFormScore(star)}
-                      className="text-slate-350 hover:text-amber-500 transition-colors"
-                    >
-                      <Star
-                        size={20}
-                        className={star <= formScore ? "text-amber-500 fill-amber-500" : "text-slate-350 dark:text-slate-700"}
-                      />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider block">Tu Reseña</label>
-              <textarea
-                required
-                value={formComment}
-                onChange={(e) => setFormComment(e.target.value)}
-                placeholder="Escribe aquí tu comentario sobre la obra, calidad del profesional y el uso del escrow..."
-                className="w-full min-h-[80px] text-xs p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30 text-[var(--ink)] focus:outline-none focus:border-blue-500 resize-none leading-relaxed"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-md active:scale-98 transition-all duration-200 cursor-pointer"
-            >
-              Publicar Valoración
-            </button>
-          </form>
-        )}
-      </div>
     </div>
   );
 }
