@@ -546,24 +546,26 @@ export default async function LandingPage({ searchParams }: LandingPageProps) {
         </div>
       </section>
 
-      {/* ── FEATURED JOBS (FEED DINÁMICO) ── */}
-      <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-24">
-        <div className="text-center max-w-3xl mx-auto mb-16">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-200/50 dark:border-blue-900/30 text-xs font-bold text-blue-600 dark:text-blue-400 mb-4 uppercase tracking-wider">
-            Actividad viva
+      {/* Only real requests: nothing is shown while the API has none. */}
+      {overview.featuredJobs.length > 0 && (
+        <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-24">
+          <div className="text-center max-w-3xl mx-auto mb-16">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-200/50 dark:border-blue-900/30 text-xs font-bold text-blue-600 dark:text-blue-400 mb-4 uppercase tracking-wider">
+              Actividad viva
+            </div>
+            <h2 className="text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white tracking-tight mb-4">
+              Trabajo real moviéndose en la plataforma
+            </h2>
+            <p className="text-lg text-slate-500 dark:text-slate-400">
+              Solicitudes publicadas por clientes en la plataforma.
+            </p>
           </div>
-          <h2 className="text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white tracking-tight mb-4">
-            Trabajo real moviéndose en la plataforma
-          </h2>
-          <p className="text-lg text-slate-500 dark:text-slate-400">
-            Visualiza las solicitudes recientes ingresadas por clientes en la plataforma.
-          </p>
-        </div>
 
-        <ScrollReveal>
-          <FeaturedJobsFeed jobs={overview.featuredJobs} />
-        </ScrollReveal>
-      </section>
+          <ScrollReveal>
+            <FeaturedJobsFeed jobs={overview.featuredJobs} />
+          </ScrollReveal>
+        </section>
+      )}
 
       {/* ── PROFESSIONALS (CARRUSEL MÓVIL/DESLIZABLE) ── */}
       <section id="profesionales" className="relative z-10 bg-white dark:bg-slate-900/30 py-24 border-t border-b border-slate-200/50 dark:border-slate-900/50">
