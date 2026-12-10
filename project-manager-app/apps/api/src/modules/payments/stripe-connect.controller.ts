@@ -4,8 +4,10 @@ import { RequirePermissions } from "../../common/permissions.decorator.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { resolveRequestContext } from "../../common/request-context.js";
 import { StripeConnectService } from "./stripe-connect.service.js";
+import { RateLimitTier } from "../../common/rate-limit-tiers.js";
 
 @Controller("v1/payments/connect")
+@RateLimitTier("finance")
 export class StripeConnectController {
   constructor(private readonly connect: StripeConnectService) {}
 

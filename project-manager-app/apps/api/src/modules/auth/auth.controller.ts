@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Post, Req } from "@nestjs/common";
 import { ApiBody, ApiOperation } from "@nestjs/swagger";
-import { Throttle } from "@nestjs/throttler";
+import { RateLimitTier } from "../../common/rate-limit-tiers.js";
 import {
   authPasswordChangeSchema,
   authPasswordResetConfirmSchema,
@@ -63,7 +63,7 @@ export class AuthController {
 
   @Post("token")
   @Public()
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @RateLimitTier("auth", { limit: 5 })
   async issueToken(
     @Req() req: { headers?: Record<string, unknown> },
     @Body() body: unknown
@@ -84,7 +84,7 @@ export class AuthController {
 
   @Post("refresh")
   @Public()
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @RateLimitTier("auth", { limit: 10 })
   async refresh(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const parsed = parseWithSchema(authRefreshBodySchema, body);
     const requestId = resolveRequestId(req.headers ?? {});
@@ -115,7 +115,7 @@ export class AuthController {
       }
     }
   })
-  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @RateLimitTier("auth", { limit: 3 })
   async register(
     @Req() req: { headers?: Record<string, unknown> },
     @Body() body: unknown
@@ -134,7 +134,7 @@ export class AuthController {
 
   @Post("login")
   @Public()
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @RateLimitTier("auth", { limit: 5 })
   async login(
     @Req() req: { headers?: Record<string, unknown> },
     @Body() body: unknown
@@ -167,7 +167,7 @@ export class AuthController {
 
   @Post("password-change")
   @AuthenticatedAccess("Authenticated users may change only their own password.")
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @RateLimitTier("auth", { limit: 5 })
   async changePassword(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
     const parsed = parseWithSchema(authPasswordChangeSchema, body);
     const actor = resolveRequestContext(req);
@@ -183,7 +183,7 @@ export class AuthController {
 
   @Post("password-reset/request")
   @Public()
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @RateLimitTier("auth", { limit: 5 })
   async requestPasswordReset(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const parsed = parseWithSchema(authPasswordResetRequestSchema, body);
     const requestId = resolveRequestId(req.headers ?? {});
@@ -196,7 +196,7 @@ export class AuthController {
 
   @Post("password-reset/confirm")
   @Public()
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @RateLimitTier("auth", { limit: 5 })
   async confirmPasswordReset(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const parsed = parseWithSchema(authPasswordResetConfirmSchema, body);
     const requestId = resolveRequestId(req.headers ?? {});
