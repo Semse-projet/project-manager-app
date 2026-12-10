@@ -127,13 +127,13 @@ function EvidenceChecklist({ items, required }: { items?: EvidenceItem[]; requir
 function PaymentReadinessBar({ readiness }: { readiness?: PaymentReadiness }) {
   if (!readiness || readiness === "not_ready") return null;
   const colors = {
-    ready_to_release: "border-ok/40 bg-ok/10 text-ok",
+    ready_to_release: "border-warn/40 bg-warn/10 text-warn",
     released:         "border-ok/40 bg-ok/10 text-ok",
     held:             "border-warn/40 bg-warn/10 text-warn",
     disputed:         "border-error/40 bg-error/10 text-error",
   };
   const labels = {
-    ready_to_release: "✓ Pago listo para liberar",
+    ready_to_release: "Hito aprobado · Consulta el estado del pago",
     released:         "✓ Pago liberado",
     held:             "⚠ Pago retenido",
     disputed:         "⚠ Pago en disputa",
@@ -219,9 +219,6 @@ export function MilestoneTrackerCard({ milestone, role, onAction, className = ""
 
         <div className="flex-shrink-0 text-right">
           <div className="text-sm font-bold text-ink">{money(milestone.amount)}</div>
-          {milestone.paymentReadiness === "ready_to_release" && (
-            <div className="text-xs text-ok">Listo para pagar</div>
-          )}
         </div>
 
         {(hasEvidence || hasActions || milestone.clientNote) && (
