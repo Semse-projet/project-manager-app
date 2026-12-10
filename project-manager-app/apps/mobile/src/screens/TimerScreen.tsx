@@ -14,6 +14,7 @@ import { refreshProximitySites } from "../geo/refreshSites";
 import { loadProximityMode } from "../geo/siteCache";
 import { registerProximityNotificationCategory, requestNotificationPermissions } from "../notifications/notifications";
 import { useTheme } from "../theme/theme";
+import { syncLocalHistory as syncLocalHistoryEntries } from "../timer/syncLocalHistory";
 import { isReasonableActiveTimer, loadLocalHistory, loadLocalTimer, pauseLocalTimer, replaceLocalHistoryEntry, resumeLocalTimer, startLocalTimer, stopLocalTimer, saveLocalTimer } from "../timer/localTimer";
 
 export default function TimerScreen() {
@@ -68,26 +69,7 @@ export default function TimerScreen() {
   }, []);
 
   async function syncLocalHistory() {
-    const pending = await loadLocalHistory().catch(() => []);
-    for (const entry of pending.filter((item) => item.id.startsWith("local-timer-") && item.endedAt)) {
-      const started = new Date(entry.startedAt);
-      const ended = new Date(entry.endedAt as string);
-      if (!Number.isFinite(started.getTime()) || !Number.isFinite(ended.getTime()) || started.toDateString() !== ended.toDateString()) continue;
-      try {
-        const remote = await createManualEntry({
-          purpose: entry.purpose,
-          date: formatManualDate(started),
-          startTime: formatManualTime(started),
-          endTime: formatManualTime(ended),
-          breakMinutes: entry.breakMinutes,
-          notes: entry.notes ?? undefined,
-          clientEventId: entry.clientEventId ?? entry.id,
-        });
-        await replaceLocalHistoryEntry(entry.id, remote);
-      } catch {
-        // Keep the local entry. It will be retried on the next successful load.
-      }
-    }
+    await syncLocalHistoryEntries(createManualEntry).catch(() => undefined);
     setHistory(await loadLocalHistory().catch(() => []));
   }
 
@@ -276,10 +258,18 @@ export default function TimerScreen() {
           history.slice(0, 5).map((entry) => (
             <View key={entry.id} style={styles.historyRow}>
               <Text style={styles.historyDate}>{formatHistoryDate(entry.endedAt ?? entry.updatedAt)}</Text>
+              {entry.localSyncRejectedAt ? (
+                <Text style={styles.historyRejected} accessibilityHint={entry.localSyncRejectReason ?? undefined}>No sincronizada</Text>
+              ) : null}
               <Text style={styles.historyDuration}>{formatElapsedSeconds((entry.durationMinutes ?? 0) * 60)}</Text>
             </View>
           ))
         )}
+        {history.some((entry) => entry.localSyncRejectedAt) ? (
+          <Text style={styles.cardHint}>
+            Las sesiones marcadas «No sincronizada» quedaron solo en este teléfono: el servidor no las aceptó. Regístralas a mano si las necesitas.
+          </Text>
+        ) : null}
       </View>
 
       <View style={styles.card}>
@@ -330,6 +320,7 @@ function buildStyles(theme: ReturnType<typeof useTheme>) {
     offline: { color: theme.colors.brand, fontSize: 13, fontWeight: "700" },
     historyRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: theme.colors.border },
     historyDate: { color: theme.colors.ink, fontSize: 13 },
+    historyRejected: { color: theme.colors.error, fontSize: 12, fontWeight: "700" },
     historyDuration: { color: theme.colors.brand, fontSize: 13, fontWeight: "800", fontVariant: ["tabular-nums"] },
     error: { color: theme.colors.error, fontSize: 13 },
   });
@@ -361,10 +352,3 @@ function formatHistoryDate(value: string): string {
   return date.toLocaleString("es-MX", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-function formatManualDate(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
-function formatManualTime(date: Date): string {
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-}

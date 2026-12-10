@@ -90,3 +90,23 @@ Cada marca corresponde a evidencia observada; compilar no cierra T-060.
 > **LiveSession queda gateado** (contrato aparte). Pendiente para AAAA:
 > export Metro, docs canónicas, push/PR/CI, y builds EAS + canary autenticado
 > desde esta revisión. Ninguna fuente borrada; ningún cambio pisado.
+
+## Corrección 2026-12-09 — sesiones locales rechazadas (piloto Gate 5, staging)
+
+Hallazgo en el iPhone del piloto contra `semse-api-qa` (staging): `POST /v1/labor/entries/manual` devolvía 400 en
+cada carga del reloj. Causa: una sesión local de menos de un minuto se enviaba con `startTime == endTime` (HH:MM) y
+el servidor la rechaza (`endTime must be after startTime`); `syncLocalHistory` ignoraba el error y la reintentaba
+para siempre, sin avisar. Contradice el contrato §API («el cliente no convierte un rechazo del backend en éxito
+local») y §FSM («los datos locales pendientes requieren confirmación antes de considerarlos sincronizados»).
+
+- [x] T-070: `apps/mobile/src/timer/syncLocalHistory.ts` — 400/404/422 se registran en la sesión
+      (`localSyncRejectedAt`/`localSyncRejectReason`) y no se reintentan; 401/403/408/409/429/5xx/red quedan
+      pendientes y se reintentan. Las sesiones de menos de un minuto y las que cruzan de día no se envían y quedan
+      marcadas (antes las segundas se saltaban en silencio). Solo el registro devuelto por el servidor reemplaza a la
+      sesión local.
+- [x] T-071: `TimerScreen` muestra «No sincronizada» en la memoria del reloj y un aviso; la sesión nunca se borra.
+- [x] T-072: `LoginScreen` — contraseña sin mayúsculas automáticas ni autocorrección.
+- [x] T-073: tests `syncLocalHistory.test.ts` (clasificación, < 1 min, cruce de día, 400 sin reintento,
+      red/5xx/401 con reintento, reemplazo solo con el registro remoto), `TimerScreen.test.tsx` y
+      `LoginScreen.test.tsx`. Suite móvil completa 291/291 y `tsc --noEmit` en verde.
+- [ ] T-074: build `pilot` nuevo y verificación en dispositivo (Gate 5).
