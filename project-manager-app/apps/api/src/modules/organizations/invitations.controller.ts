@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, Req } from "@nestjs/common";
-import { Throttle } from "@nestjs/throttler";
+import { RateLimitTier } from "../../common/rate-limit-tiers.js";
 import { z } from "zod";
 import { ok } from "../../common/api-response.js";
 import { AuthenticatedAccess, RequirePermissions } from "../../common/permissions.decorator.js";
@@ -35,7 +35,7 @@ export class OrgInvitationsController {
 
   @Post()
   @RequirePermissions("org:members:invite")
-  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @RateLimitTier("invite", { limit: 30 })
   async create(@Req() req: Req_, @Param("orgId") orgId: string, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const input = parseWithSchema(createSchema, body);
@@ -75,7 +75,7 @@ export class OrgInvitationsController {
   @Post(":invitationId/resend")
   @HttpCode(200)
   @RequirePermissions("org:members:invite")
-  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @RateLimitTier("invite", { limit: 30 })
   async resend(@Req() req: Req_, @Param("orgId") orgId: string, @Param("invitationId") invitationId: string) {
     const actor = resolveRequestContext(req);
     const data = await this.invitations.resend(
@@ -95,7 +95,7 @@ export class InvitationsController {
   @Post("preview")
   @Public()
   @HttpCode(200)
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @RateLimitTier("invite", { limit: 10 })
   async preview(@Req() req: Req_, @Body() body: unknown) {
     const { token } = parseWithSchema(tokenSchema, body);
     const data = await this.invitations.preview(token);
@@ -105,7 +105,7 @@ export class InvitationsController {
   @Post("register")
   @Public()
   @HttpCode(200)
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @RateLimitTier("invite", { limit: 5 })
   async registerInvited(@Req() req: Req_, @Body() body: unknown) {
     const input = parseWithSchema(registerInvitedSchema, body);
     const requestId = resolveRequestId(req.headers ?? {});
@@ -116,7 +116,7 @@ export class InvitationsController {
   @Post("accept")
   @HttpCode(200)
   @AuthenticatedAccess("El destinatario acepta su propia invitación; la autorización es el token y su email verificado")
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @RateLimitTier("invite", { limit: 10 })
   async accept(@Req() req: Req_, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const { token } = parseWithSchema(tokenSchema, body);

@@ -45,6 +45,7 @@ import {
   deterministicAgentRoute,
   resolveChatIntent,
 } from "./decision/agent-router.js";
+import { RateLimitTier } from "../../common/rate-limit-tiers.js";
 
 type PrometeoChatMode = "runtime" | "report" | "context_only" | "fallback";
 
@@ -150,6 +151,7 @@ export class AiModelsController {
   // Capability routing (which SEMSE capability handles a request). Distinct
   // from POST /route below, which selects the *model* via AiModelRouterService.
   @Post("agent-route")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async routeRequest(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
@@ -243,6 +245,7 @@ export class AiModelsController {
   }
 
   @Post("generate")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async generate(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
@@ -269,6 +272,7 @@ export class AiModelsController {
   }
 
   @Get("logs")
+  @RateLimitTier("heavy-read")
   @RequirePermissions("agents:run:create")
   async getLogs(
     @Req() req: { headers?: Record<string, unknown> },
@@ -285,6 +289,7 @@ export class AiModelsController {
   }
 
   @Get("logs/stats")
+  @RateLimitTier("heavy-read")
   @RequirePermissions("agents:run:create")
   async getStats(@Req() req: { headers?: Record<string, unknown> }) {
     const actor = resolveRequestContext(req);
@@ -292,6 +297,7 @@ export class AiModelsController {
   }
 
   @Get("logs/db")
+  @RateLimitTier("heavy-read")
   @RequirePermissions("agents:run:create")
   async getDbLogs(@Req() req: { headers?: Record<string, unknown> }, @Query("limit") limit?: string) {
     const actor = resolveRequestContext(req);
@@ -337,6 +343,7 @@ export class AiModelsController {
   }
 
   @Post("prometeo/chat")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async prometeoChat(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
