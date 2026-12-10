@@ -10,6 +10,7 @@ import { AuthGuard } from "./common/auth.guard.js";
 import { RbacGuard } from "./common/rbac.guard.js";
 import { SemseThrottlerGuard } from "./common/semse-throttler.guard.js";
 import { createThrottlerStorage } from "./common/redis-throttler.storage.js";
+import { buildThrottlerOptions } from "./common/rate-limit-tiers.js";
 import { validateApiEnv } from "./config/env.schema.js";
 import { ReadinessService } from "./modules/health/readiness.service.js";
 import { AuthModule } from "./modules/auth/auth.module.js";
@@ -104,16 +105,10 @@ const repoRoot = path.resolve(apiDir, "..", "..");
       ],
       validate: validateApiEnv
     }),
-    ThrottlerModule.forRoot({
-      throttlers: [
-        {
-          ttl: Number(process.env.RATE_LIMIT_TTL_SECONDS ?? 60) * 1000,
-          limit: Number(process.env.RATE_LIMIT_LIMIT ?? 20)
-        }
-      ],
-      // Audit M5: counters shared across replicas via Redis when REDIS_URL is set.
-      storage: createThrottlerStorage()
-    }),
+    // Audit M5: counters shared across replicas via Redis when REDIS_URL is set.
+    // SEC-04: global per-identity throttler + per-organization throttler for
+    // the tiers declared with @RateLimitTier (common/rate-limit-tiers.ts).
+    ThrottlerModule.forRoot(buildThrottlerOptions(createThrottlerStorage())),
     PrismaModule,
     PdfModule,
     SseInfraModule,
