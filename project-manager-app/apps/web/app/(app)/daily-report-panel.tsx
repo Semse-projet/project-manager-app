@@ -43,6 +43,8 @@ const COPY = {
     titleManager: "Reportes diarios de cuadrillas",
     intro:
       "Foto de las horas registradas y las tareas cerradas del día. No calcula nómina ni usa ubicación; si algo falta, aparece en las limitaciones. Una persona distinta de quien lo genera debe revisarlo.",
+    loadingCrews: "Cargando cuadrillas…",
+    crewLoadError: "No se pudo consultar si hay cuadrillas disponibles.",
     noCrew: "No hay cuadrillas disponibles.",
     unavailable: "Los reportes diarios aún no están habilitados.",
     crew: "Cuadrilla",
@@ -75,6 +77,8 @@ const COPY = {
     titleManager: "Crew daily reports",
     intro:
       "A snapshot of the day's recorded hours and closed tasks. It does not compute payroll or use location; anything missing shows up under limitations. A different person than the one who generates it must review it.",
+    loadingCrews: "Loading crews…",
+    crewLoadError: "Could not check for available crews.",
     noCrew: "No crews available.",
     unavailable: "Daily reports are not enabled yet.",
     crew: "Crew",
@@ -119,6 +123,7 @@ export function DailyReportPanel({ mode }: { mode: "supervisor" | "manager" }) {
   const { language } = useLanguage();
   const c = COPY[language];
   const [crews, setCrews] = useState<SupervisedCrewView[]>([]);
+  const [crewLoad, setCrewLoad] = useState<"loading" | "loaded" | "unavailable" | "error">("loading");
   const [crewId, setCrewId] = useState("");
   const [date, setDate] = useState(today());
   const [notes, setNotes] = useState("");
@@ -135,6 +140,8 @@ export function DailyReportPanel({ mode }: { mode: "supervisor" | "manager" }) {
   );
 
   useEffect(() => {
+    let active = true;
+    setCrewLoad("loading");
     void (async () => {
       try {
         let list: SupervisedCrewView[];
@@ -145,13 +152,17 @@ export function DailyReportPanel({ mode }: { mode: "supervisor" | "manager" }) {
         } else {
           list = await fetchMyCrews();
         }
+        if (!active) return;
         setCrews(list);
         if (list[0]) setCrewId(list[0].crewId);
+        setCrewLoad("loaded");
       } catch (error) {
-        setNotice({ tone: "error", text: describe(error) });
+        if (!active) return;
+        setCrewLoad(error instanceof SemseApiError && error.status === 404 ? "unavailable" : "error");
       }
     })();
-  }, [mode, describe]);
+    return () => { active = false; };
+  }, [mode]);
 
   const loadReports = useCallback(async () => {
     if (!crewId) return;
@@ -201,7 +212,11 @@ export function DailyReportPanel({ mode }: { mode: "supervisor" | "manager" }) {
           {notice.text}
         </Banner>
       ) : null}
-      {crews.length === 0 ? (
+      {crewLoad !== "loaded" ? (
+        <Panel>
+          <Empty icon={Users} title={crewLoad === "loading" ? c.loadingCrews : crewLoad === "unavailable" ? c.unavailable : c.crewLoadError} />
+        </Panel>
+      ) : crews.length === 0 ? (
         <Panel>
           <Empty icon={Users} title={c.noCrew} description={c.noCrewHint} />
         </Panel>

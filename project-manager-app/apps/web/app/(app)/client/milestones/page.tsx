@@ -362,6 +362,7 @@ export default function ClientMilestonesPage() {
                           <MilestoneGovernancePanel
                             key={`gov-${m.id}-${governanceKey}`}
                             milestoneId={m.id}
+                            customerView
                           />
                         )}
                       </div>
