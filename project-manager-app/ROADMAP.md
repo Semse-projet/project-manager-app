@@ -1,6 +1,6 @@
 # Roadmap maestro de SEMSEproject
 
-**Actualizado:** 2026-11-25. `main` y el SHA de producción `f863b00b549969039bffb38640fcf514e0fdd0d9`. #1168, #1172, #1185, #1186 y #1187 están mergeados y desplegados. F1, F2 y F4 están completos en código y no están verificados como fase en producción. Proyecto Railway `SEMSEproject`; servicios `semse-API`, `semse-web`, `semse-worker`, `semse-vision`.
+**Corte observado:** 2026-12-06 (UTC). GitHub `main` y los últimos despliegues `SUCCESS` de Web, API, Worker y Vision en Railway production registraban `a01becfee1df8d17c230486e6ce98f1e149fdc1d`. Esto confirma procedencia, no salud, activación por organización ni recorridos autenticados.
 **Arquitectura:** [`docs/architecture/CURRENT_ARCHITECTURE.md`](docs/architecture/CURRENT_ARCHITECTURE.md)
 **Matriz:** [`docs/architecture/IMPLEMENTATION_STATUS_MATRIX.md`](docs/architecture/IMPLEMENTATION_STATUS_MATRIX.md)
 
@@ -31,7 +31,8 @@ Los SHA/deployments de julio citados más abajo son evidencia histórica.
 - Core, Connect, Payments, Trust, AI, Agro, BuildOps, Knowledge e Integrations
   tienen implementacion real en distintos grados.
 - Prometeo Runtime P2 está en el código. Su despliegue no se re-verificó en este corte.
-- `origin/main` y el SHA de producción son `f863b00b` (2026-11-25). Incluye
+- En el **corte histórico del 2026-11-25**, `main` y producción registraban
+  `f863b00b`. Incluía
   #1168 (geocerca OPEN-18, servidor), #1172 (clientes web y móvil), #1185
   (agro/visión), #1186 (contratos de cierre F1/F2/F4) y #1187 (contexto de
   AgentRun). `114cb9ca` sigue siendo el ancestro de julio que contiene F3
@@ -44,6 +45,36 @@ Los SHA/deployments de julio citados más abajo son evidencia histórica.
   código de la proyección F3 exige flag `true` y allowlist. Eso no cierra F1-F.
 - El programa F3-F9 está gobernado por
   `docs/specs/platform/production-convergence-program.spec.md`.
+
+## Prioridades de trazabilidad y verificación (propuestas)
+
+Estas prioridades complementan F0–F10 y no autorizan implementación,
+activación, cambios de alcance ni nuevos dominios. La concordancia del
+índice 00–22 se revisa en el [PR #1235](https://github.com/Semse-projet/project-manager-app/pull/1235).
+La topología conceptual ampliada puede enriquecer el mapa, pero sigue en
+evaluación y no reemplaza los nueve dominios aprobados.
+
+| Prioridad | Recorrido o capacidad | Estado y siguiente evidencia |
+| --- | --- | --- |
+| P0 | Estado verificable | Separar spec, código, CI, merge, deploy, activación y prueba funcional. Reconciliar las fichas de Vision y liberación de pagos con el código parcial; no promover su estado sin evidencia. |
+| P1 | Cliente → Marketplace → BuildOps → hito → evidencia → decisión | Falta la prueba integral en QA autorizado con una obra sintética: solicitud, estimación, publicación, selección, traspaso, evidencia, aprobación y explicación del bloqueo. El [PR #1232](https://github.com/Semse-projet/project-manager-app/pull/1232) aporta correcciones de presentación, no esa prueba. |
+| P1 | Campo → parte diario | El [piloto #1234](https://github.com/Semse-projet/project-manager-app/pull/1234) pasó el [job dedicado](https://github.com/Semse-projet/project-manager-app/actions/runs/47598897967/job/145926264832) para el HEAD `dd087ca` en CI aislado. Se publicó el parte, pero la tarea y la nota de evidencia no quedaron reflejadas y la obra se preparó con un fixture. No acredita alta de cliente, aprobación de hito ni producción. |
+| P1 | Time Tracker → conciliación | [v0.24 APPROVED](docs/specs/labor/weekly-reconciliation.spec.md); la ficha conserva `NOT_STARTED`. Respetar el gate del Plan 13, el lector autorizado y el alcance de la evidencia. Sin importar horas reales. |
+| P1 | Sense Vision → biblioteca → diccionario | [Spec del MVP](docs/specs/vision/sense-vision-field-library.spec.md) y código parcial. Verificar experiencia autenticada, persistencia y límites por rol y dispositivo. |
+| P1 | Smart Intake → Cost Engineering | [Motor unificado v0.3](docs/specs/api/cost-engine.spec.md) en `DRAFT` aunque el documento esté fusionado. Distinguir preview, estimación respaldada, calibración y cobertura por oficio. No activar el motor ni cambiar precios. |
+| P1 | Decisión de hito → pagos | [Comando de liberación](docs/specs/payments/escrow-release-command.spec.md) con código parcial y cierre no demostrado. Verificar bloqueo, reconciliación y reversos en sandbox autorizado; sin fondos reales ni inferir autorización jurídica. |
+| P2 | Evidence Vault, Node Layer y Omniverse | Cruzar [CAP-0](docs/specs/evidence/field-memory-capture-session.spec.md), [gobierno de memoria](docs/specs/knowledge/agent-memory-governance.spec.md) y [adaptador en REVIEW](docs/specs/prometeo/omniverse-adapter.spec.md). No confundir Omniverse con Mission Control/F4 ni introducir capas sin decisión y spec. |
+
+Identidad y roles, Trust y cumplimiento, Integraciones, Agro y seguridad
+se reflejan en criterios transversales o recorridos propios. Auditorías,
+informes, monetización y asesoría jurídica son fuentes o dependencias, no
+pruebas de funcionalidad ni autorización de lanzamiento.
+
+Para cerrar una fila, registrar rol y ámbito, entorno, SHA, resultado
+esperado, observado y enlace a la evidencia. Consultar el
+[índice SDD](docs/SPEC_INDEX.md) y la
+[matriz de implementación](docs/architecture/IMPLEMENTATION_STATUS_MATRIX.md).
+Un run histórico no valida otra versión.
 
 ## F0 — Sincronizar la verdad (COMPLETADO; REVALIDADO 2026-07-28)
 
