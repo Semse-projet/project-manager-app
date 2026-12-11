@@ -3,19 +3,23 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, Text
 import { WebView } from "react-native-webview";
 import { presentPrometeoReply, prometeoHtmlToPlain, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { chatWithPrometeo, deletePrometeoMemory, invokePrometeoTool, listPrometeoMemories, type PrometeoChatAction, type PrometeoChatResponse, type PrometeoMemory } from "../../api/prometeo";
+import { chatWithPrometeo, deletePrometeoMemory, invokePrometeoTool, listPrometeoMemories, submitPrometeoFeedback, type PrometeoChatAction, type PrometeoChatResponse, type PrometeoMemory } from "../../api/prometeo";
 import { useTheme } from "../../theme/theme";
 import type { WorkerMoreStackParamList } from "../../navigation/types";
 
 type Props = NativeStackScreenProps<WorkerMoreStackParamList, "Prometeo">;
 export default function PrometeoScreen({ navigation }: Props) {
   const theme = useTheme(); const styles = buildStyles(theme);
-  const [message, setMessage] = useState(""); const [result, setResult] = useState<PrometeoChatResponse | null>(null); const [error, setError] = useState<string | null>(null); const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState(""); const [prompt, setPrompt] = useState(""); const [result, setResult] = useState<PrometeoChatResponse | null>(null); const [error, setError] = useState<string | null>(null); const [loading, setLoading] = useState(false); const [thanks, setThanks] = useState(false); const [note, setNote] = useState("");
   const [memories, setMemories] = useState<PrometeoMemory[]>([]);
   const lang = deviceLang();
-  const copy = MEMORY_COPY[lang];
+  const memoryCopy = MEMORY_COPY[lang];
+  const feedbackCopy = lang === "en"
+    ? { up: "Helpful", down: "Not helpful", comment: "Comment (optional)", thanks: "Thanks, it was saved." }
+    : { up: "Útil", down: "No útil", comment: "Comentario (opcional)", thanks: "Gracias, quedó registrado." };
   const reloadMemories = async () => { try { const data = await listPrometeoMemories(); setMemories(data.memories ?? []); } catch { setMemories([]); } };
-  const send = async () => { const trimmed = message.trim(); if (!trimmed || loading) return; setLoading(true); setError(null); try { setResult(await chatWithPrometeo({ message: trimmed, agentId: "prometeo" })); setMessage(""); } catch (cause) { setError(cause instanceof Error ? cause.message : "No se pudo contactar a Prometeo."); } finally { setLoading(false); } };
+  const send = async () => { const trimmed = message.trim(); if (!trimmed || loading) return; setLoading(true); setError(null); setThanks(false); try { setResult(await chatWithPrometeo({ message: trimmed, agentId: "prometeo" })); setPrompt(trimmed); setMessage(""); } catch (cause) { setError(cause instanceof Error ? cause.message : "No se pudo contactar a Prometeo."); } finally { setLoading(false); } };
+  const rate = async (rating: "up" | "down") => { if (!result) return; await submitPrometeoFeedback({ rating, prompt, response: result.response, comment: note, model: undefined }); setThanks(true); };
   return <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
     <View style={styles.hero}><Text style={styles.title}>Prometeo</Text><Text style={styles.subtitle}>Asistente de obra: cronograma de hitos, riesgos y mensajes al cliente. Las acciones sensibles siguen requiriendo tu aprobación.</Text></View>
     <TextInput accessibilityLabel="Mensaje para Prometeo" multiline value={message} onChangeText={setMessage} placeholder="Ej. Proyecto nuevo de pintura, inicio 16/03/2026, 3 semanas, monto 8500 USD" placeholderTextColor={theme.colors.muted} style={styles.input} />
@@ -23,14 +27,20 @@ export default function PrometeoScreen({ navigation }: Props) {
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     {result ? <PrometeoReply response={result.response} styles={styles} /> : null}
     {result?.proposedActions?.length ? <InlineActions actions={result.proposedActions} navigation={navigation} styles={styles} /> : null}
+    {result && !thanks ? <View style={styles.hero}>
+      <Pressable accessibilityRole="button" accessibilityLabel={feedbackCopy.up} onPress={() => void rate("up")}><Text style={styles.link}>{feedbackCopy.up}</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={feedbackCopy.down} onPress={() => void rate("down")}><Text style={styles.link}>{feedbackCopy.down}</Text></Pressable>
+      <TextInput accessibilityLabel={feedbackCopy.comment} value={note} onChangeText={setNote} placeholder={feedbackCopy.comment} placeholderTextColor={theme.colors.muted} style={styles.input} />
+    </View> : null}
+    {thanks ? <Text style={styles.notice}>{feedbackCopy.thanks}</Text> : null}
     <View style={styles.hero}>
-      <Text style={styles.responseLabel}>{copy.title}</Text>
-      <Text style={styles.subtitle}>{copy.hint}</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel={copy.show} onPress={() => void reloadMemories()}><Text style={styles.link}>{copy.show}</Text></Pressable>
-      {memories.length === 0 ? <Text style={styles.subtitle}>{copy.empty}</Text> : memories.map((memory) => (
+      <Text style={styles.responseLabel}>{memoryCopy.title}</Text>
+      <Text style={styles.subtitle}>{memoryCopy.hint}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={memoryCopy.show} onPress={() => void reloadMemories()}><Text style={styles.link}>{memoryCopy.show}</Text></Pressable>
+      {memories.length === 0 ? <Text style={styles.subtitle}>{memoryCopy.empty}</Text> : memories.map((memory) => (
         <View key={memory.id} style={styles.memoryRow}>
           <Text style={styles.responseText}>{memory.text}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={copy.delete} onPress={() => void deletePrometeoMemory(memory.id).then(() => setMemories((current) => current.filter((item) => item.id !== memory.id)))}><Text style={styles.link}>{copy.delete}</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={memoryCopy.delete} onPress={() => void deletePrometeoMemory(memory.id).then(() => setMemories((current) => current.filter((item) => item.id !== memory.id)))}><Text style={styles.link}>{memoryCopy.delete}</Text></Pressable>
         </View>
       ))}
     </View>

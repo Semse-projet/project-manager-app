@@ -2595,6 +2595,21 @@ export async function chatWithPrometeo(input: PrometeoChatInput): Promise<Promet
   return mutateSemse<PrometeoChatResponse>("/api/semse/cortex/chat", input as Record<string, unknown>);
 }
 
+export async function submitPrometeoFeedback(input: {
+  rating: "up" | "down";
+  prompt: string;
+  response: string;
+  comment?: string;
+  contextSnapshot?: string;
+  model?: string;
+}): Promise<{ feedback: { id: string } }> {
+  return mutateSemse<{ feedback: { id: string } }>("/api/semse/prometeo/feedback", input);
+}
+
+export async function fetchNegativePrometeoFeedback(): Promise<{ feedback: Array<{ id: string; prompt: string; response: string; comment: string | null; model: string | null; createdAt: string }> }> {
+  return fetchSemse("/api/semse/prometeo/feedback");
+}
+
 export type PrometeoMemoryView = {
   id: string;
   projectId: string | null;

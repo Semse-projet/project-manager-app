@@ -8,6 +8,10 @@ export function invokePrometeoTool(input: { namespace: string; name: string; inp
   return apiFetch<{ status: string }>("/v1/prometeo/tools/invoke", { method: "POST", body: JSON.stringify(input) });
 }
 
+export function submitPrometeoFeedback(input: { rating: "up" | "down"; prompt: string; response: string; comment?: string; model?: string; contextSnapshot?: string }): Promise<{ feedback: { id: string } }> {
+  return apiFetch<{ feedback: { id: string } }>("/v1/ai-models/prometeo/feedback", { method: "POST", body: JSON.stringify(input) });
+}
+
 export function chatWithPrometeo(input: PrometeoChatRequest): Promise<PrometeoChatResponse> {
   return apiFetch<PrometeoChatResponse>("/v1/ai-models/prometeo/chat", { method: "POST", body: JSON.stringify({ ...input, attachments: [], selectedEntities: [] }) });
 }

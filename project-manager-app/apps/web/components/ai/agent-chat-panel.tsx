@@ -19,6 +19,7 @@ import {
 } from "../../app/semse-api";
 import { useAgentPanelState, type PanelAgentId } from "./agent-panel-state";
 import { DraftPreviewCard } from "./draft-preview-card";
+import { PrometeoFeedbackBar } from "./prometeo-feedback-bar";
 import { PrometeoMemoryPanel } from "./prometeo-memory-panel";
 import { trackProductEvent } from "@/lib/product-intelligence";
 import { buildChatHistory } from "@/lib/prometeo-widget-chat";
@@ -52,6 +53,7 @@ interface ChatMessage {
   executionResults?: PrometeoChatResponse["executionResults"];
   citations?: PrometeoChatResponse["citations"];
   attachments?: PrometeoAttachment[];
+  feedback?: { prompt: string; model?: string; context?: PrometeoOperationalContext };
 }
 
 type AttachmentDraftStatus = "ready" | "uploading" | "uploaded" | "error";
@@ -727,6 +729,11 @@ function useAgentChat(
               agentId: activeAgent,
               content: response,
               ts: Date.now(),
+              feedback: {
+                prompt: content,
+                model: data.model ?? data.modelSlug,
+                context: data.context,
+              },
               blocks: data.blocks,
               mission: data.mission,
               proposedActions: data.proposedActions,
@@ -1138,6 +1145,7 @@ export function AgentChatPanel() {
                     }}
                   >
                     {message.role === "assistant" ? <AssistantReply text={displayText(message.content)} /> : displayText(message.content)}
+                    {message.role === "assistant" && message.feedback ? <PrometeoFeedbackBar feedback={message.feedback} response={message.content} /> : null}
                     {message.attachments ? <SentAttachmentPills attachments={message.attachments} /> : null}
                     {message.role === "assistant" && (
                       <ChatActionButtons
