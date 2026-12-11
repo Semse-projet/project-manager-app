@@ -3,11 +3,11 @@ id: "core.org-invitations-roles"
 title: "Invitaciones con puesto y responsabilidades, e invitar a un dueño (piloto, T-08)"
 domain: "core"
 sdd_version: "2.0"
-version: "0.1"
-status: "DRAFT"
+version: "1.0"
+status: "APPROVED"
 owner: "semse-core"
 risk: "high"
-code_status: "NOT_STARTED"
+code_status: "IN_PROGRESS"
 ci_status: "NOT_RUN"
 merge_status: "UNMERGED"
 deploy_status: "NOT_DEPLOYED"
@@ -20,10 +20,17 @@ related_files:
   - "apps/api/src/modules/organizations/invitations.service.ts"
   - "apps/api/src/modules/organizations/invitations.controller.ts"
   - "apps/web/app/(app)/client/team/page.tsx"
+  - "apps/web/app/api/semse/organizations/[orgId]/invitations/route.ts"
+  - "apps/web/app/semse-api.ts"
   - "packages/db/prisma/schema.prisma"
+  - "packages/db/prisma/migrations/20261211040000_org_invitation_job_title/migration.sql"
   - "packages/auth/src/rbac.ts"
   - "docs/specs/core/org-invitations.spec.md"
-related_tests: []
+related_tests:
+  - "apps/api/test/org-invitations-roles.test.ts"
+  - "apps/api/test/org-invitations-roles-integration.test.ts"
+  - "apps/api/test/org-invitations.test.ts"
+  - "apps/api/test/pilot-fieldops-authz-integration.test.ts"
 related_endpoints:
   - "POST /v1/organizations/:orgId/invitations"
   - "POST /v1/organizations/:orgId/invitations/accept"
@@ -34,8 +41,10 @@ last_verified: "2026-12-11"
 
 # Spec: Invitaciones con puesto y responsabilidades, e invitar a un dueño
 
-> Borrador para aprobación del propietario (T-08 de la lista del piloto). No autoriza
-> código. Amplía `core.org-invitations` (APPROVED v0.2), cuya regla AC-02 («solo es
+> **APROBADO por el propietario el 11-12-2026 03:54 UTC** con las recomendaciones
+> R-01 (solo otro CLIENT de la empresa invita a un dueño), R-02 (72 h, solo por correo)
+> y R-03 (sin permisos a medida: el puesto es descriptivo). Aprobar el spec no autoriza
+> aplicar la migración, fusionar, desplegar ni encender flags. Amplía `core.org-invitations` (APPROVED v0.2), cuya regla AC-02 («solo es
 > invitable WORKER») cambiaría con este spec. T-11 (revisión externa del dueño
 > mientras no tiene cuenta) queda fuera: va en un documento de diseño aparte.
 
@@ -183,10 +192,21 @@ No aplica.
 1. Spec aprobado por el propietario, con las decisiones de la sección 13.
 2. PR en borrador con CI verde. Migración, fusión y despliegue con OK aparte.
 
-## 13. Decisiones abiertas para el propietario
+## 13. Decisiones del propietario (resueltas 11-12-2026 03:54 UTC)
 
-| ID | Pregunta | Recomendación |
+| ID | Pregunta | Decisión |
 |---|---|---|
 | R-01 | ¿Quién puede invitar a un dueño (CLIENT)? | Solo otro CLIENT de esa empresa. |
 | R-02 | ¿Caducidad de una invitación de dueño? | 72 horas, solo por correo. |
 | R-03 | ¿Permisos a medida por persona? | No: los permisos salen del rol; el puesto es descriptivo. |
+
+## 14. Notas de implementación
+
+- Se apila sobre #1262 (resto de #1018: `escapeHtml`, token en `#token=`, auditoría en la
+  transacción), que AC-07 necesita.
+- `canInviteRole` e `invitationExpiry` son funciones puras exportadas; el reenvío de una
+  invitación CLIENT también exige ser CLIENT, mantiene 72 h y exige correo.
+- AC-06: la validación vive en `createInvitationSchema` (controlador), que rechaza
+  caracteres de control (salto de línea permitido solo en responsabilidades).
+- La prueba de `core.org-invitations` AC-02 («solo WORKER») se actualizó: PRO/OPS_ADMIN
+  siguen siendo 422 y un PRO que invita CLIENT recibe 403.

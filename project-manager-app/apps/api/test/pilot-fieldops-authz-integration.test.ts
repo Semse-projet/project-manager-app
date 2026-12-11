@@ -222,7 +222,9 @@ dbTest("G2-INV: invitar exige membresía ACTIVE con permiso en esa org y tenant;
     await rejectsWith(inv.create(w.A.ana, w.orgA, { email, role: "WORKER" }), 403, "WORKER sin org:members:invite");
     await rejectsWith(inv.create(w.A.bossBInA, w.orgA, { email, role: "WORKER" }), 404, "dueño de otra tenant apuntando a orgA");
     await rejectsWith(inv.create(w.A.bossA2, w.orgA, { email, role: "WORKER" }), 404, "dueño de otra org de la misma tenant");
-    await rejectsWith(inv.create(w.A.boss, w.orgA, { email, role: "CLIENT" }), 422, "rol no invitable");
+    await rejectsWith(inv.create(w.A.boss, w.orgA, { email, role: "OPS_ADMIN" }), 422, "rol no invitable");
+    // T-08 R-02: invitar a un dueño exige entrega por correo (aquí apagada).
+    await rejectsWith(inv.create(w.A.boss, w.orgA, { email, role: "CLIENT" }), 409, "dueño sin entrega por correo");
     await rejectsWith(inv.list(w.B.boss, w.orgA), 404, "listar invitaciones de otra tenant");
 
     const created = await inv.create(w.A.boss, w.orgA, { email, role: "WORKER" });

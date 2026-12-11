@@ -1049,18 +1049,31 @@ export type OrgInvitationView = {
   invitationId: string;
   status: string;
   roleKey: string;
+  jobTitle?: string | null;
+  responsibilities?: string | null;
   recipientMasked: string;
   expiresAt: string;
   lastSentAt: string | null;
   createdAt: string;
 };
 
+export type OrgInvitationInput = {
+  email: string;
+  role?: "WORKER" | "CLIENT";
+  jobTitle?: string;
+  responsibilities?: string;
+};
+
 export async function fetchOrgInvitations(orgId: string): Promise<OrgInvitationView[]> {
   return fetchSemse<OrgInvitationView[]>(`/api/semse/organizations/${orgId}/invitations`);
 }
 
-export async function createOrgInvitation(orgId: string, email: string): Promise<OrgInvitationView & { token: string | null }> {
-  return mutateSemse(`/api/semse/organizations/${orgId}/invitations`, { email });
+export async function createOrgInvitation(
+  orgId: string,
+  input: string | OrgInvitationInput
+): Promise<OrgInvitationView & { token: string | null }> {
+  const body = typeof input === "string" ? { email: input } : input;
+  return mutateSemse(`/api/semse/organizations/${orgId}/invitations`, body);
 }
 
 export async function cancelOrgInvitation(orgId: string, invitationId: string, reason?: string): Promise<{ status: string }> {

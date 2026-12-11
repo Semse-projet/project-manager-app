@@ -12,11 +12,17 @@ import { InvitationsService } from "./invitations.service.js";
 type Req_ = { headers?: Record<string, unknown> };
 
 const idSchema = z.string().trim().min(1).max(64);
-const createSchema = z.object({
+// T-08 AC-06: texto descriptivo sin caracteres de control (salvo salto de línea en responsabilidades).
+const NO_CONTROL = /^[^\u0000-\u001f\u007f]*$/;
+const NO_CONTROL_MULTILINE = /^[^\u0000-\u0009\u000b-\u001f\u007f]*$/;
+export const createInvitationSchema = z.object({
   email: z.string().trim().email().max(254),
   role: z.string().trim().min(1).max(32),
-  expiresInDays: z.number().int().min(1).max(30).optional()
+  expiresInDays: z.number().int().min(1).max(30).optional(),
+  jobTitle: z.string().trim().max(80).regex(NO_CONTROL).optional(),
+  responsibilities: z.string().trim().max(500).regex(NO_CONTROL_MULTILINE).optional()
 });
+const createSchema = createInvitationSchema;
 const cancelSchema = z.object({ reason: z.string().trim().min(1).max(500) });
 const listQuerySchema = z.object({
   status: z.enum(["PENDING", "ACCEPTED", "DECLINED", "CANCELED", "EXPIRED"]).optional()
