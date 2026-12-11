@@ -24,7 +24,9 @@ SEMSE_ALLOW_HEADER_IDENTITY=true NODE_ENV=test node --experimental-strip-types -
   test/ai-models.controller.test.ts
 ```
 
-43 tests de Prometeo, 0 fallos. En local, `tests/unit` quedó en 2051 pass / 0 fail. La primera pasada de `apps/api` (`scripts/run-tests.mjs`) dio 4228 pass y 1 fallo en `prometeo-chat-history.test.ts`: el controlador normaliza el historial una vez (`const history = normalizeConversationHistory(...)`) y esa variable es la que viaja en la petición al modelo. La aserción quedó alineada con esa forma. Segunda pasada del API: 4229 pass, 0 fail, 42 skipped. `pnpm spec:validate:strict --base-ref origin/main`: 0 errores. ESLint de los archivos tocados: limpio.
+43 tests de Prometeo, 0 fallos. En local, `tests/unit` quedó en 2051 pass / 0 fail. La primera pasada de `apps/api` (`scripts/run-tests.mjs`) dio 4228 pass y 1 fallo en `prometeo-chat-history.test.ts`: el controlador normaliza el historial una vez (`const history = normalizeConversationHistory(...)`) y esa variable es la que viaja en la petición al modelo. La aserción quedó alineada con esa forma. Segunda pasada del API: 4229 pass, 0 fail, 42 skipped. Tras las correcciones del review, la suite del API quedó en 4237 pass, 0 fail, 42 skipped.
+
+El review dejó ocho correcciones, cubiertas con tests: duración acotada a 1300 días hábiles (un número enorme ya no cuelga el proceso), montos con miles y centavos, un mensaje de seguimiento con varios datos completa el intake, un aviso de retraso no se convierte en cronograma, el borrador de hito conserva alcance y exclusiones, Marta no recibe la respuesta determinista, los trabajos cerrados o cancelados no se subcontratan, y un anticipo no dice que el hito ya cerró.
 
 ## Cómo probarlo
 

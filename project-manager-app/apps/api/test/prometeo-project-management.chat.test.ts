@@ -19,7 +19,13 @@ function createController() {
     {
       async generate() {
         calls.generate += 1;
-        throw new Error("el cronograma determinista no debe llamar al modelo");
+        return {
+          success: true,
+          output: "Respuesta del especialista, sin tabla de hitos.",
+          provider: "test",
+          modelName: "test",
+          modelSlug: "test-model",
+        };
       },
     } as never,
     { selectRoute() { return { primaryModelSlug: "deepseek-reasoner", reason: "project_planning" }; } } as never,
@@ -80,6 +86,23 @@ test("POST /v1/ai-models/prometeo/chat plans a new project without calling the m
   assert.equal(calls.generate, 0);
   assert.equal(calls.synthetic[0]?.modelSlug, "prometeo-project-management");
   assert.equal(calls.synthetic[0]?.mode, "report");
+});
+
+test("Marta keeps the model path instead of the deterministic project plan", async () => {
+  const { controller, calls } = createController();
+  const result = await controller.prometeoChat(
+    { headers: actorHeaders() } as never,
+    {
+      message: "Proyecto nuevo de pintura, inicio 16/03/2026, dura 3 semanas, monto 8500 USD",
+      agentId: "marta",
+    },
+  );
+
+  assert.equal(result.data.mode, "runtime");
+  assert.equal(calls.generate, 1);
+  assert.equal(calls.synthetic.length, 0);
+  assert.equal(result.data.response.includes("| # | Hito |"), false);
+  assert.match(result.data.response, /sin tabla de hitos/);
 });
 
 test("a project report without planning data still asks for a selected project", async () => {

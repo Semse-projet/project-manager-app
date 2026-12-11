@@ -8,6 +8,7 @@ import {
   endOfBusinessSpan,
   formatSpanishDate,
   formatUsd,
+  MAX_BUSINESS_DAYS,
   utcDate,
 } from "./project-management.calendar.js";
 
@@ -187,11 +188,13 @@ function parseLocalizedNumber(raw: string): number | null {
   return null;
 }
 
+const MONEY_TOKEN = String.raw`(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?|\d+(?:[.,]\d{2})?)`;
+
 function parseAmount(normalized: string): number | null {
   const patterns = [
-    /\$\s*(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{2})?)/g,
-    /(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{2})?)\s*(?:usd|dolares)/g,
-    /(?:monto(?:\s+total)?(?:\s+del\s+contrato)?|contrato)\s*(?:de|:)?\s*\$?\s*(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{2})?)/g,
+    new RegExp(String.raw`\$\s*${MONEY_TOKEN}`, "g"),
+    new RegExp(String.raw`${MONEY_TOKEN}\s*(?:usd|dolares)`, "g"),
+    new RegExp(String.raw`(?:monto(?:\s+total)?(?:\s+del\s+contrato)?|contrato)\s*(?:de|:)?\s*\$?\s*${MONEY_TOKEN}`, "g"),
   ];
   for (const pattern of patterns) {
     for (const match of normalized.matchAll(pattern)) {
@@ -237,15 +240,22 @@ function parseStartDate(normalized: string, today: Date): Date | null {
   return utcDate(year, month, day);
 }
 
+function scaleDuration(raw: string, multiplier: number): number | null {
+  if (!/^\d{1,4}$/.test(raw)) return null;
+  const value = Number(raw) * multiplier;
+  if (!Number.isInteger(value) || value < 1 || value > MAX_BUSINESS_DAYS) return null;
+  return value;
+}
+
 function parseDurationBusinessDays(normalized: string): number | null {
   const weeks = normalized.match(/(\d+)\s*semanas?/);
-  if (weeks) return Number(weeks[1]) * 5;
+  if (weeks) return scaleDuration(weeks[1] ?? "", 5);
   const months = normalized.match(/(\d+)\s*mes(?:es)?\b/);
-  if (months) return Number(months[1]) * 20;
+  if (months) return scaleDuration(months[1] ?? "", 20);
   const business = normalized.match(/(\d+)\s*dias?\s*habiles?/);
-  if (business) return Number(business[1]);
+  if (business) return scaleDuration(business[1] ?? "", 1);
   const days = normalized.match(/(\d+)\s*dias?\b/);
-  if (days) return Number(days[1]);
+  if (days) return scaleDuration(days[1] ?? "", 1);
   return null;
 }
 
@@ -573,6 +583,24 @@ function renderDeadline(intake: Intake): string | null {
   return lines.join("\n");
 }
 
+function clipClause(raw: string): string {
+  return raw.replace(/\s+/g, " ").replace(/[.\n].*/, "").trim();
+}
+
+function extractScope(message: string): string | null {
+  const labeled = message.match(/(?:alcance|incluye|incluyendo|cubre|cubriendo)\s*[:\-]?\s+([^.\n]{6,180})/i);
+  if (!labeled?.[1]) return null;
+  const clause = clipClause(labeled[1].replace(/\s+(?:no incluye|excluye|exclusiones|sin incluir)\b.*/i, ""));
+  return clause.length >= 6 ? clause : null;
+}
+
+function extractExclusions(message: string): string | null {
+  const labeled = message.match(/(?:no incluye|excluye|exclusiones|sin incluir)\s*[:\-]?\s+([^.\n]{3,180})/i);
+  if (!labeled?.[1]) return null;
+  const clause = clipClause(labeled[1]);
+  return clause.length >= 3 ? clause : null;
+}
+
 function limitTitle(title: string): string {
   const clean = title.replace(/\s+/g, " ").trim();
   if (clean.length <= 50) return clean;
@@ -597,12 +625,18 @@ function renderMilestoneDraft(message: string, intake: Intake): string {
     ].join("\n");
   }
   const title = limitTitle(rawTitle);
-  const scope = intake.work
-    ? `Ejecutar el alcance de ${intake.work.label} descrito para este hito, con materiales y mano de obra incluidos salvo lo que el contrato deje fuera por escrito.`
-    : "Ejecutar el alcance descrito para este hito, con materiales y mano de obra incluidos salvo exclusiones escritas del contrato.";
-  const extra = /no incluye|excluy/.test(normalized)
-    ? "Respeto la exclusión que mencionaste: no la des por incluida en este hito."
-    : "Lo que no esté escrito aquí no forma parte de este hito.";
+  const suppliedScope = extractScope(message);
+  const suppliedExclusions = extractExclusions(message);
+  const scope = suppliedScope
+    ? `Alcance que indicaste: ${suppliedScope}.`
+    : intake.work
+      ? `Ejecutar el alcance de ${intake.work.label} descrito para este hito, con materiales y mano de obra incluidos salvo lo que el contrato deje fuera por escrito.`
+      : "Ejecutar el alcance descrito para este hito, con materiales y mano de obra incluidos salvo exclusiones escritas del contrato.";
+  const extra = suppliedExclusions
+    ? `Exclusiones que indicaste: ${suppliedExclusions}. Eso no forma parte de este hito.`
+    : /no incluye|excluy/.test(normalized)
+      ? "Respeto la exclusión que mencionaste: no la des por incluida en este hito."
+      : "Lo que no esté escrito aquí no forma parte de este hito.";
   return [
     "## Hito para contrato",
     "",
@@ -621,6 +655,10 @@ function renderMilestoneDraft(message: string, intake: Intake): string {
   ].join("\n");
 }
 
+function isTerminalJob(status: string): boolean {
+  return /complet|cancel|cerrad|archiv|done|void/.test(normalizeProjectText(status));
+}
+
 function statusUrgency(status: string): number {
   const normalized = normalizeProjectText(status);
   if (/overdue|vencid|atras|blocked|bloque|disput/.test(normalized)) return 3;
@@ -630,7 +668,15 @@ function statusUrgency(status: string): number {
 }
 
 function renderPriority(ctx: ProjectManagementContext): string {
-  if (ctx.jobs.recent.length === 0 && !ctx.activeProject) {
+  const openJobs = ctx.jobs.recent.filter((job) => !isTerminalJob(job.status));
+  if (ctx.jobs.recent.length > 0 && openJobs.length === 0) {
+    return [
+      "Los trabajos que veo están cerrados o cancelados. No los uso para priorizar ni para subcontratar.",
+      "",
+      nextStep("pásame los frentes que siguen abiertos, con fecha y monto en riesgo."),
+    ].join("\n");
+  }
+  if (openJobs.length === 0 && !ctx.activeProject) {
     return [
       "No veo trabajos activos en tu contexto de SEMSE, así que no puedo ordenarlos por fecha ni por monto.",
       "",
@@ -642,7 +688,7 @@ function renderPriority(ctx: ProjectManagementContext): string {
       nextStep("pásame esa lista y te la ordeno por urgencia, dinero y gente."),
     ].join("\n");
   }
-  const ranked = [...ctx.jobs.recent].sort((a, b) => statusUrgency(b.status) - statusUrgency(a.status) || a.title.localeCompare(b.title, "es"));
+  const ranked = [...openJobs].sort((a, b) => statusUrgency(b.status) - statusUrgency(a.status) || a.title.localeCompare(b.title, "es"));
   const lines = [
     "## Prioridad de trabajos",
     "",
@@ -714,6 +760,13 @@ function parseNewDate(message: string, now: Date): Date | null {
   return parseStartDate(normalizeProjectText(marker[1]), now);
 }
 
+function paymentStance(message: string): "closed" | "advance" | "neutral" {
+  const normalized = normalizeProjectText(message);
+  if (/no ha comenzado|no ha empezado|aun no empieza|sin empezar|anticipo/.test(normalized)) return "advance";
+  if (/hito cerrado|ya cerramos|trabajo terminado/.test(normalized)) return "closed";
+  return "neutral";
+}
+
 function draftClientMessage(input: {
   kind: ClientMessageKind;
   channel: "whatsapp" | "email";
@@ -723,6 +776,7 @@ function draftClientMessage(input: {
   newDate: Date | null;
   complaint: string | null;
   progress: string | null;
+  payment: "closed" | "advance" | "neutral";
 }): string | null {
   const { kind, channel, label, intake } = input;
   if (kind === "retraso" && (!input.cause || !input.newDate)) return null;
@@ -749,7 +803,14 @@ function draftClientMessage(input: {
     if (kind === "inicio") body = `Confirmo el inicio de ${label}${startText ? ` el ${startText}` : ""}.${durationText ? ` La duración estimada es de ${durationText}.` : ""} Quedo atento a su confirmación.`;
     if (kind === "avance") body = `Le comparto el avance de ${label}: ${input.progress}. Sigo con el frente que sigue y le aviso si cambia la fecha.`;
     if (kind === "retraso") body = `Le informo un retraso en ${label} por ${input.cause}. La nueva fecha estimada es el ${newDateText}. El alcance no cambia por este aviso.`;
-    if (kind === "pago") body = `Le escribo para solicitar el pago de USD ${amountText} correspondiente a ${label}, según el hito acordado. Cuando lo reciba, sigo con el siguiente frente.`;
+    if (kind === "pago") {
+      const purpose = input.payment === "advance"
+        ? "correspondiente al anticipo. El trabajo aún no comienza."
+        : input.payment === "closed"
+          ? "correspondiente al hito que ya cerramos."
+          : "según lo acordado.";
+      body = `Le escribo para solicitar el pago de USD ${amountText} de ${label}, ${purpose} Cuando lo reciba, sigo con el siguiente frente.`;
+    }
     if (kind === "cierre") body = `El trabajo de ${label} está listo para cierre. Si no tiene observaciones abiertas, le pido confirmación para darlo por terminado.`;
     if (kind === "queja") body = `Gracias por decirme esto: «${input.complaint}». Voy a revisarlo en obra y le respondo con la corrección o con la fecha en que queda resuelto. No lo doy por cerrado hasta que usted lo vea.`;
     return `Asunto: ${subject}\n\nEstimado cliente:\n\n${body}\n\nSaludos.`;
@@ -758,7 +819,14 @@ function draftClientMessage(input: {
   if (kind === "inicio") return `Hola. Te confirmo el inicio de ${label}${startText ? ` el ${startText}` : ""}. ${durationText ? `⏱ ${durationText}. ` : ""}📅 ¿Confirmas?`;
   if (kind === "avance") return `Hola. Avance de ${label}: ${input.progress}. ✅ Te aviso el siguiente frente.`;
   if (kind === "retraso") return `Hola. Hay un retraso en ${label} por ${input.cause}. 📅 Nueva fecha: ${newDateText}. El alcance sigue igual.`;
-  if (kind === "pago") return `Hola. Quedo atento al pago de USD ${amountText} de ${label}, del hito que ya cerramos. 💰 Cuando entre, sigo con lo que sigue.`;
+  if (kind === "pago") {
+    const purpose = input.payment === "advance"
+      ? "del anticipo. El trabajo aún no empieza."
+      : input.payment === "closed"
+        ? "del hito que ya cerramos."
+        : "según lo acordado.";
+    return `Hola. Quedo atento al pago de USD ${amountText} de ${label}, ${purpose} 💰 Cuando entre, sigo con lo que sigue.`;
+  }
   if (kind === "cierre") return `Hola. ${label} está listo para cierre. Si no ves pendientes, confírmame y lo damos por terminado. ✅`;
   return `Hola. Gracias por decirme lo de «${input.complaint}». Lo reviso en obra y te confirmo la corrección. No lo cierro hasta que lo veas.`;
 }
@@ -781,6 +849,7 @@ function renderClientMessage(message: string, intake: Intake, ctx: ProjectManage
     newDate,
     complaint: complaintMatch?.[1]?.trim() ?? null,
     progress: progressMatch?.[1]?.trim() ?? null,
+    payment: paymentStance(message),
   });
   if (!draft) {
     const ask = {
@@ -823,12 +892,12 @@ function selectMode(message: string, intake: Intake): Mode | null {
   const priority = /prioriza|priorizar|subcontrata/.test(normalized);
   const bottleneck = /cuello de botella|cuellos de botella/.test(normalized);
   const messageKind = detectClientMessageKind(normalized);
-  if (complete) return "plan";
   if (priority && !schedule) return "priority";
   if (messageKind && !schedule) return "message";
   if (draft && !schedule) return "draft";
   if (deadline && intake.start && intake.durationBusinessDays && !schedule) return "deadline";
   if (bottleneck && !schedule) return "bottleneck";
+  if (complete) return "plan";
   if (schedule || deadline || countPresent(intake) > 0) return countPresent(intake) > 0 || schedule ? "intake" : null;
   return null;
 }
@@ -866,12 +935,14 @@ export function buildProjectManagementAnswer(
 
 export function resolveProjectManagementMessage(message: string, history: ConversationSnippet[] = [], now: Date = new Date()): string {
   const prior = history.filter((turn) => turn.role === "user" && turn.content.trim()).slice(-2).map((turn) => turn.content.trim()).join("\n");
-  if (!prior) return message;
+  if (!prior || message.trim().length > 280) return message;
+  const normalized = normalizeProjectText(message);
+  const currentIsNewProject = hasExplicitProjectManagementCue(message) && detectWork(normalized) !== null;
+  if (currentIsNewProject) return message;
   const currentSignals = countProjectIntakeSignals(message, now);
-  if (hasExplicitProjectManagementCue(message) || currentSignals >= 2) return message;
   const priorHasIntake = hasExplicitProjectManagementCue(prior) || countProjectIntakeSignals(prior, now) >= 2;
-  const addsFact = currentSignals >= 1 || /inspecc|importad|altura|clima|lluvia|ninguna|whatsapp|email|correo/.test(normalizeProjectText(message));
-  if (!priorHasIntake || !addsFact || message.trim().length > 280) return message;
+  const addsFact = currentSignals >= 1 || /inspecc|importad|altura|clima|lluvia|ninguna|whatsapp|email|correo/.test(normalized);
+  if (!priorHasIntake || !addsFact) return message;
   return `${prior}\n${message}`;
 }
 

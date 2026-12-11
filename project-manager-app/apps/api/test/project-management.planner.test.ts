@@ -27,6 +27,18 @@ test("business days skip the weekend", () => {
   assert.equal(isWeekend(new Date("2026-03-14T00:00:00.000Z")), true);
 });
 
+test("a huge duration does not hang the calendar", { timeout: 1000 }, () => {
+  const start = new Date("2026-03-16T00:00:00.000Z");
+  assert.equal(addBusinessDays(start, 1e21).toISOString(), start.toISOString());
+  const answer = buildProjectManagementAnswer(
+    "Proyecto nuevo de pintura, inicio 16/03/2026, 999999999999999999999 dias habiles, monto 8500 USD",
+    EMPTY,
+    NOW,
+  );
+  assert.equal((answer ?? "").includes("| # | Hito |"), false);
+  assert.match(answer ?? "", /duración|días o semanas/i);
+});
+
 test("milestone templates stay inside the contract split rules", () => {
   for (const template of listMilestoneTemplates()) {
     const percents = template.milestones.map((milestone) => milestone.percent);
@@ -161,6 +173,78 @@ test("prioritization uses real jobs and does not invent amounts", () => {
   assert.match(answer ?? "", /Conflicto de agenda/);
   assert.match(answer ?? "", /subcontratar/i);
   assert.match(answer ?? "", /no los invento/i);
+});
+
+test("grouped amounts keep the thousands and the cents", () => {
+  const answer = buildProjectManagementAnswer(
+    "Proyecto nuevo de pintura, inicio 16/03/2026, dura 3 semanas, monto 8,500.75 USD",
+    EMPTY,
+    NOW,
+  );
+  assert.match(answer ?? "", /Contrato: USD 8,500\.75/);
+  assert.equal((answer ?? "").includes("USD 500.75"), false);
+});
+
+test("a delay notice stays a delay notice when the message also has the project facts", () => {
+  const answer = buildProjectManagementAnswer(
+    "Notificación de retraso por lluvia, nueva fecha 20/04/2026. Pintura, inicio 16/03/2026, duración 3 semanas, monto 8500 USD. Por email.",
+    EMPTY,
+    NOW,
+  );
+  assert.match(answer ?? "", /Aviso de retraso/);
+  assert.match(answer ?? "", /lluvia/);
+  assert.equal((answer ?? "").includes("Confirmación de inicio"), false);
+});
+
+test("a contract draft keeps the scope and the exclusions the user wrote", () => {
+  const answer = buildProjectManagementAnswer(
+    'Redacta el hito "Pintura sala" con criterios de aceptación. Alcance: solo dos paredes. No incluye materiales ni el techo.',
+    EMPTY,
+    NOW,
+  );
+  assert.match(answer ?? "", /Pintura sala/);
+  assert.match(answer ?? "", /solo dos paredes/);
+  assert.match(answer ?? "", /materiales ni el techo/);
+  assert.equal((answer ?? "").includes("materiales y mano de obra incluidos"), false);
+});
+
+test("closed and cancelled jobs are not offered for subcontracting", () => {
+  const answer = buildProjectManagementAnswer("Prioriza mis proyectos y dime qué subcontratar", {
+    activeProject: { title: "Cocina", status: "ACTIVE" },
+    jobs: {
+      active: 2,
+      recent: [
+        { title: "Techo norte", status: "IN_PROGRESS" },
+        { title: "Obra vieja", status: "COMPLETED" },
+        { title: "Obra caída", status: "CANCELLED" },
+        { title: "Cerca del fondo", status: "PUBLISHED" },
+      ],
+    },
+    milestones: { active: 1, pendingApproval: 0 },
+    payments: { pendingRelease: 0, escrowFunded: 0 },
+  }, NOW);
+  assert.match(answer ?? "", /Techo norte/);
+  assert.match(answer ?? "", /Cerca del fondo/);
+  assert.equal((answer ?? "").includes("Obra vieja"), false);
+  assert.equal((answer ?? "").includes("Obra caída"), false);
+});
+
+test("an advance payment draft does not claim the milestone is already closed", () => {
+  const answer = buildProjectManagementAnswer(
+    "Solicitud de pago de anticipo de 1200 USD para pintura, el trabajo no ha comenzado",
+    EMPTY,
+    NOW,
+  );
+  assert.match(answer ?? "", /anticipo/i);
+  assert.equal((answer ?? "").includes("ya cerramos"), false);
+});
+
+test("several missing facts in one reply still complete the previous intake", () => {
+  const history = [{ role: "user", content: "Proyecto nuevo de pintura, inicio 16/03/2026" }];
+  const source = resolveProjectManagementMessage("3 semanas, monto 8500 USD", history, NOW);
+  const answer = buildProjectManagementAnswer(source, EMPTY, NOW);
+  assert.match(answer ?? "", /\| # \| Hito \|/);
+  assert.match(answer ?? "", /8,500\.00/);
 });
 
 test("a short follow-up completes the intake from the previous user turn", () => {

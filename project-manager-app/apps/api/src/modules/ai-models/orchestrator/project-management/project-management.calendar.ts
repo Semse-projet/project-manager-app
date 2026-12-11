@@ -1,5 +1,8 @@
 /** Fechas de calendario en UTC, de lunes a viernes. No descuenta feriados. */
 
+/** ~5 años de días hábiles. Por encima de esto el bucle no corre. */
+export const MAX_BUSINESS_DAYS = 1300;
+
 const MONTHS_SHORT = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"] as const;
 
 export function utcDate(year: number, month: number, day: number): Date | null {
@@ -35,8 +38,9 @@ export function alignToBusinessDay(date: Date): Date {
  */
 export function addBusinessDays(start: Date, businessDays: number): Date {
   const origin = utcDate(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate());
-  if (!origin || businessDays <= 0) return origin ?? start;
+  if (!origin || !Number.isFinite(businessDays) || businessDays <= 0) return origin ?? start;
   let left = Math.floor(businessDays);
+  if (left > MAX_BUSINESS_DAYS) return origin;
   let cursor = origin;
   while (left > 0) {
     cursor = addCalendarDays(cursor, 1);
@@ -57,10 +61,13 @@ export function countBusinessDaysInclusive(start: Date, end: Date): number {
   const last = utcDate(end.getUTCFullYear(), end.getUTCMonth() + 1, end.getUTCDate());
   if (!first || !last || last.getTime() < first.getTime()) return 0;
   let count = 0;
+  let steps = 0;
   let cursor = first;
-  while (cursor.getTime() <= last.getTime()) {
+  const maxSteps = MAX_BUSINESS_DAYS * 2;
+  while (cursor.getTime() <= last.getTime() && steps < maxSteps) {
     if (!isWeekend(cursor)) count += 1;
     cursor = addCalendarDays(cursor, 1);
+    steps += 1;
   }
   return count;
 }

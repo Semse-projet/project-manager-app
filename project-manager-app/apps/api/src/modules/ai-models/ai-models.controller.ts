@@ -497,7 +497,7 @@ export class AiModelsController {
       }
     }
 
-    if (intent === "project_management") {
+    if (intent === "project_management" && (route.primaryAgent === "Planner" || route.primaryAgent === "Prometeo")) {
       const managed = this.prometeoOrchestrator.tryBuildProjectManagementAnswer(message, ctx, history);
       if (managed) {
         await this.logger.logSyntheticInteraction({
