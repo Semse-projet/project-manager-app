@@ -361,7 +361,7 @@ export class AiModelsController {
       : randomUUID();
 
     // Acciones de chat: solo propuestas (con confirmación humana); `off` por defecto y nunca rompe el chat.
-    const chatActionsOnly = await this.proposeChatActions(actor, message, rid);
+    const chatActionsOnly = await this.proposeChatActions(actor, message, rid, projectId);
     // Evidencias pendientes: solo lectura; `off` por defecto, y en `shadow` solo audita. Nunca rompe el chat.
     const evidencePrep = await this.prepareChatEvidence(actor, message, rid);
     const chatActions = [...chatActionsOnly, ...(evidencePrep?.actions ?? [])];
@@ -609,10 +609,14 @@ export class AiModelsController {
     }
   }
 
-  private async proposeChatActions(actor: RequestContext, message: string, requestId: string): Promise<PrometeoProposedAction[]> {
+  private async proposeChatActions(actor: RequestContext, message: string, requestId: string, projectId?: string | null): Promise<PrometeoProposedAction[]> {
     if (!this.chatActions) return [];
     try {
-      return await this.chatActions.propose({ actor, message, requestId });
+      const flagged = await this.chatActions.propose({ actor, message, requestId });
+      const inline = typeof this.chatActions.proposeInline === "function"
+        ? await this.chatActions.proposeInline({ actor, message, requestId, projectId })
+        : [];
+      return [...flagged, ...inline];
     } catch {
       return []; // las acciones de chat son un añadido: un fallo nunca rompe la respuesta
     }
