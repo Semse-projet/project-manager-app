@@ -411,6 +411,10 @@ jobs:
           echo "::add-mask::$SIGNING_KEY"
           echo "::add-mask::$BOOTSTRAP_KEY"
           echo "::add-mask::$UPLOADS_KEY"
+          # Audit M6: las invitaciones exigen su propia clave HMAC (≥32) en producción.
+          INVITATION_HASH_KEY="$(openssl rand -hex 32)"
+          echo "::add-mask::$INVITATION_HASH_KEY"
+          echo "SEMSE_INVITATION_HASH_KEY=$INVITATION_HASH_KEY" >> "$GITHUB_ENV"
           echo "AUTH_SECRET=$SIGNING_KEY" >> "$GITHUB_ENV"
           echo "SEMSE_WEB_SESSION_SECRET=$SIGNING_KEY" >> "$GITHUB_ENV"
           echo "SEMSE_BOOTSTRAP_TOKEN=$BOOTSTRAP_KEY" >> "$GITHUB_ENV"
