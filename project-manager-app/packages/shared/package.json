@@ -21,6 +21,11 @@
       "import": "./dist/prometeo-suggestions.js",
       "default": "./dist/prometeo-suggestions.js"
     },
+    "./prometeo-capabilities": {
+      "types": "./dist/prometeo-capabilities.d.ts",
+      "import": "./dist/prometeo-capabilities.js",
+      "default": "./dist/prometeo-capabilities.js"
+    },
     "./prometeo-dictation": {
       "types": "./dist/prometeo-dictation.d.ts",
       "import": "./dist/prometeo-dictation.js",
