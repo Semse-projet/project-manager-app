@@ -3,6 +3,7 @@ import { ConflictException, ForbiddenException, Injectable, NotFoundException, U
 import { hasPermission } from "../../common/rbac.js";
 import { AuditService } from "../../infrastructure/audit/audit.service.js";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
+import { buildDailyReportCsv, DAILY_REPORT_EXPORT_FORMAT, snapshotUserIds } from "./daily-reports-export.js";
 
 /**
  * BO-11 — reporte diario de cuadrilla con manifest hash y revisión humana.
@@ -291,6 +292,68 @@ export class DailyReportsService {
     if (claimed.count !== 1) throw new ConflictException("Solo se publica un reporte revisado");
     await this.record(actor.tenantId, row.orgId, actor.userId, "daily_report.published", row.id, requestId, { contentHash: row.contentHash });
     return { status: "PUBLISHED" as const };
+  }
+
+  /**
+   * T-05 — exporta en CSV un parte PUBLICADO (spec core.daily-reports-export, E-01..E-04).
+   * Mismo alcance que la lectura (supervisor vigente o gestor de cuadrillas); un trabajador
+   * sin ese alcance recibe 403. El snapshot se vuelve a hashear: si no coincide con el
+   * contentHash guardado no se entrega nada.
+   */
+  async exportPublished(actor: ReportActor, crewId: string, reportDate: string, requestId: string) {
+    this.assertEnabled();
+    const crew = await this.requireCrewScope(actor, crewId);
+    const row = await this.prisma.dailyReport.findFirst({ where: { tenantId: actor.tenantId, crewId: crew.id, reportDate } });
+    if (!row) throw new NotFoundException();
+    if (row.status !== "PUBLISHED") {
+      throw new ConflictException("Solo se exporta un parte publicado");
+    }
+    if (hashSnapshot(row.snapshot) !== row.contentHash) {
+      throw new ConflictException("La foto del parte no coincide con su huella; no se exporta");
+    }
+    const userIds = [
+      ...new Set([...snapshotUserIds(row.snapshot), row.generatedByUserId, ...(row.reviewedByUserId ? [row.reviewedByUserId] : [])])
+    ];
+    const [org, worksite, profiles] = await Promise.all([
+      this.prisma.org.findFirst({ where: { id: row.orgId, tenantId: actor.tenantId }, select: { name: true } }),
+      row.worksiteId
+        ? this.prisma.worksite.findFirst({ where: { id: row.worksiteId, tenantId: actor.tenantId }, select: { name: true } })
+        : Promise.resolve(null),
+      this.prisma.userProfile.findMany({ where: { userId: { in: userIds } }, select: { userId: true, displayName: true } })
+    ]);
+    const names = new Map<string, string>();
+    for (const p of profiles) {
+      if (p.displayName) names.set(p.userId, p.displayName);
+    }
+    const label = (userId: string) => names.get(userId) ?? userId;
+    const { content, rows } = buildDailyReportCsv(
+      {
+        companyName: org?.name ?? row.orgId,
+        crewName: crew.name,
+        worksiteName: worksite?.name ?? null,
+        reportDate: row.reportDate,
+        tzOffsetMinutes: row.tzOffsetMinutes,
+        generatedBy: label(row.generatedByUserId),
+        reviewedBy: row.reviewedByUserId ? label(row.reviewedByUserId) : null,
+        publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
+        contentHash: row.contentHash
+      },
+      row.snapshot,
+      names
+    );
+    const fileSha256 = createHash("sha256").update(content).digest("hex");
+    await this.record(actor.tenantId, row.orgId, actor.userId, "daily_report.exported", row.id, requestId, {
+      format: DAILY_REPORT_EXPORT_FORMAT,
+      contentHash: row.contentHash,
+      fileSha256,
+      rows
+    });
+    return {
+      filename: `parte-${row.reportDate}-${row.id}.csv`,
+      content,
+      contentHash: row.contentHash,
+      fileSha256
+    };
   }
 
   private view(row: ReportRow, withSnapshot = true) {

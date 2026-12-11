@@ -602,3 +602,4 @@ Spec: `docs/specs/core/worksite-location-binding.spec.md`. Ningún evento lleva 
 - `daily_report.reviewed`
 - `daily_report.returned`
 - `daily_report.published`
+- `daily_report.exported` (T-05, spec `core.daily-reports-export`: auditoría de cada descarga CSV de un parte publicado; afterJson = format, contentHash, fileSha256, rows; sin datos personales)

@@ -1,5 +1,6 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Req } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Param, Post, Req, Res } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
+import type { FastifyReply } from "fastify";
 import { z } from "zod";
 import { ok } from "../../common/api-response.js";
 import { AuthenticatedAccess } from "../../common/permissions.decorator.js";
@@ -48,6 +49,28 @@ export class CrewDailyReportsController {
     const actor = resolveRequestContext(req);
     const data = await this.reports.listForCrew(actor, parseWithSchema(idSchema, crewId));
     return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+
+  /** T-05 — CSV de un parte PUBLICADO. Spec: docs/specs/core/daily-reports-export.spec.md */
+  @Get(":reportDate/export")
+  @AuthenticatedAccess(CREW_SCOPE)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async export(@Req() req: Req_, @Res() reply: FastifyReply, @Param("crewId") crewId: string, @Param("reportDate") reportDate: string) {
+    const actor = resolveRequestContext(req);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const result = await this.reports.exportPublished(
+      actor,
+      parseWithSchema(idSchema, crewId),
+      parseWithSchema(dateSchema, reportDate),
+      requestId
+    );
+    return reply
+      .header("content-type", "text/csv; charset=utf-8")
+      .header("content-disposition", `attachment; filename="${result.filename}"`)
+      .header("x-semse-content-hash", result.contentHash)
+      .header("x-semse-export-sha256", result.fileSha256)
+      .header("cache-control", "no-store")
+      .send(result.content);
   }
 
   @Get(":reportDate")
