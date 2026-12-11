@@ -7,6 +7,7 @@ import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { messageNeedsProjectPicker, pickerJobs, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { continuePrompt, presentPrometeoReply, prometeoHtmlToPlain, prometeoReplyDocument, prometeoReplyWasCutOff, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
 import { buildPrometeoPdf, plainPrometeoText } from "@semse/shared/prometeo-pdf";
+import { groundingMarks } from "@semse/shared/prometeo-grounding";
 import { preferenceChangeFromMessage, preferenceSummary, type AssistantPreferencePatch } from "@semse/shared/prometeo-preferences";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
@@ -140,6 +141,7 @@ export default function PrometeoScreen({ navigation }: Props) {
     {turns.map((turn) => turn.role === "user" ? <Text key={turn.id} style={styles.responseText}>{turn.text}</Text> : (
       <View key={turn.id}>
         <PrometeoReply response={turn.text} styles={styles} />
+        <Text style={styles.notice}>{groundingMarks(turn.text, jobOptions.map((job) => job.title)).map((mark) => lang === "en" ? (mark === "verified" ? "✅ verified data" : "📚 general knowledge") : (mark === "verified" ? "✅ dato verificado" : "📚 conocimiento general")).join("  ")}</Text>
         {turn.truncated || prometeoReplyWasCutOff(turn.text) ? <View style={styles.hero}>
           <Text style={styles.notice}>{lang === "en" ? "Incomplete reply" : "Respuesta incompleta"}</Text>
           <Pressable accessibilityRole="button" onPress={() => void sendText(continuePrompt(lang))}><Text style={styles.link}>{lang === "en" ? "Continue" : "Continuar"}</Text></Pressable>
