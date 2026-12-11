@@ -3,8 +3,8 @@ id: "core.org-audit-export"
 title: "Exportación de la auditoría por organización (piloto Field Operations, T-06)"
 domain: "core"
 sdd_version: "2.0"
-version: "0.1"
-status: "DRAFT"
+version: "1.0"
+status: "APPROVED"
 owner: "semse-core"
 risk: "high"
 code_status: "NOT_STARTED"
@@ -32,8 +32,9 @@ last_verified: "2026-12-11"
 
 # Spec: Exportación de la auditoría por organización
 
-> Borrador para aprobación del propietario (T-06 de la lista del piloto). No
-> autoriza código hasta que se apruebe. Depende de T-04 (auditar denegaciones),
+> **APROBADO por el propietario el 11-12-2026 03:03 UTC**, con Q1 resuelta: CLIENT
+> y PRO reciben `org:audit:read` (T-06 de la lista del piloto). Autoriza código en PR
+> en borrador; fusión y despliegue requieren OK aparte. Depende de T-04 (auditar denegaciones),
 > que a su vez depende de T-02.
 
 Base inspeccionada: `main` = `93ca995921de8d8650a6a5eadd30b37a9b4d1cf2`.
@@ -83,9 +84,9 @@ propia descarga queda auditada.
 
 - La autoridad sale de la membresía del actor en `:orgId` (ADR-040). La org de la
   sesión no da ni quita este permiso.
-- Permiso nuevo `org:audit:read` en `rbac.ts`. **Pregunta abierta Q1:** se propone
-  darlo a CLIENT y PRO, los roles que hoy ya tienen `org:members:invite` y
-  `org:crews:manage`. El propietario decide antes de aprobar.
+- Permiso nuevo `org:audit:read` en `rbac.ts` para CLIENT y PRO (Q1 resuelta por el
+  propietario el 11-12-2026), los roles que hoy ya tienen `org:members:invite` y
+  `org:crews:manage`.
 - Con la política de T-02, la capacidad `audit.org-read` se añade a la lista del
   piloto en el PR que implemente este spec.
 - Respuestas: 401 sin sesión; 403 sin permiso o sin membresía ACTIVE en una org del
@@ -170,6 +171,6 @@ No aplica: reutiliza patrones del repo (membresía por org, CSV del tracker).
 
 ## 12. Gates de cierre
 
-1. Spec aprobado por el propietario, con Q1 resuelta.
+1. Spec aprobado por el propietario, con Q1 resuelta (hecho, 11-12-2026).
 2. T-04 implementado (para que las denegaciones aparezcan en la exportación).
 3. PR en borrador con CI verde. Fusión y despliegue con OK aparte.
