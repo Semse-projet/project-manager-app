@@ -1312,15 +1312,15 @@ export function AgentChatPanel() {
                   <button type="button" onClick={() => {
                     const patch = pendingPreference;
                     void updateMyProfile(patch).then(() => {
-                      setPreferenceNotice(t("prometeo.preference.saved"));
+                      setPreferenceNotice("prometeo.preference.saved");
                       setPendingPreference(null);
-                    }).catch(() => setPreferenceNotice(t("prometeo.preference.error")));
+                    }).catch(() => setPreferenceNotice("prometeo.preference.error"));
                   }} style={{ border: "none", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.preference.apply")}</button>
                   <button type="button" onClick={() => setPendingPreference(null)} style={{ border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.preference.cancel")}</button>
                 </div>
               </div>
             ) : null}
-            {preferenceNotice ? <div style={{ fontSize: 13, color: "#e2e8f0" }}>{preferenceNotice}</div> : null}
+            {preferenceNotice ? <div style={{ fontSize: 13, color: "#e2e8f0" }}>{t(preferenceNotice)}</div> : null}
             {projectChoices.length > 0 && (
               <div style={{ padding: "12px 16px", borderRadius: 16, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.04)" }}>
                 <div style={{ fontWeight: 800, marginBottom: 4 }}>{t("prometeo.picker.title")}</div>
