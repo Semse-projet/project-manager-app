@@ -326,7 +326,7 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
   if (cycle.status === "SETTLED") return { ok: false, reason: "SETTLED" };
   // Un envío programado vuelve a mirar el horario con la versión que va a escribir: si otro
   // barrido ya lo mandó y dejó el siguiente para más tarde, este no manda un segundo correo.
-  if (options.scheduled && (!cycle.nextSendAt || cycle.nextSendAt.getTime() > now.getTime())) return { ok: false, reason: "NOT_DUE" };
+  if (options.scheduled && (cycle.progress.paused || !cycle.nextSendAt || cycle.nextSendAt.getTime() > now.getTime())) return { ok: false, reason: "NOT_DUE" };
   const def = cycleDefinition(cycle.cycleDate, cycle.timeZone);
   // La planilla solo se pide cuando su semana ya cerró: antes no hay nada completo que aprobar,
   // ni siquiera si el encargado lo manda a mano.
@@ -343,7 +343,9 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
   const pending = pendingAt(def, progress, now);
   const status = settledStatus(progress, def, now);
   if (pending.timesheetDays.length === 0 && pending.planDays.length === 0) {
-    await deps.store.commitManagerChange({ cycleId, expectedVersion: cycle.version, progress, events, nextSendAt: null });
+    const cleared = await deps.store.commitManagerChange({ cycleId, expectedVersion: cycle.version, progress, events, nextSendAt: null });
+    // Este ciclo deja de programar correos: una planilla anterior que viajaba con él recupera los suyos.
+    if (cleared) await handOffReminders(deps, cycle, now);
     return { ok: false, reason: "NOTHING_PENDING" };
   }
 
@@ -582,7 +584,8 @@ export async function actOnOwnerLink(deps: Pick<FlowDeps, "store">, input: ActIn
   if (stored.action === "timesheet.approve") {
     const current = await freshManifest(deps.store, cycle, def, now);
     if (!cycle.manifest || current.header.rowsDigest !== cycle.manifest.header.rowsDigest) {
-      await deps.store.recordDelivery({ cycleId: cycle.id, events: [], nextSendAt: now, expectedVersion: cycle.version });
+      // Pide un correo nuevo con la planilla al día, salvo que el encargado haya pausado el ciclo.
+      if (!cycle.progress.paused) await deps.store.recordDelivery({ cycleId: cycle.id, events: [], nextSendAt: now, expectedVersion: cycle.version });
       return { ok: false, reason: "SUPERSEDED_MANIFEST" };
     }
   }
