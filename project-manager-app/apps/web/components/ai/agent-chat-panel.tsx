@@ -18,6 +18,7 @@ import {
 } from "../../app/semse-api";
 import { useAgentPanelState, type PanelAgentId } from "./agent-panel-state";
 import { DraftPreviewCard } from "./draft-preview-card";
+import { PrometeoMemoryPanel } from "./prometeo-memory-panel";
 import { trackProductEvent } from "@/lib/product-intelligence";
 import { buildChatHistory } from "@/lib/prometeo-widget-chat";
 import { safeChatRoute, toChatActionViews, type ChatActionView } from "@/lib/prometeo-chat-actions";
@@ -1072,6 +1073,8 @@ export function AgentChatPanel() {
               </div>
             )}
           </div>
+
+          <PrometeoMemoryPanel projectId={liveContext?.activeProject?.id ?? null} />
 
           {/* Messages area */}
           <div style={{

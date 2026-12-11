@@ -23,6 +23,10 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "role.worker": "Profesional",
     "role.client": "Cliente",
     "role.admin": "Admin",
+    "prometeo.memory.title": "Memoria",
+    "prometeo.memory.empty": "Prometeo aún no guardó datos de esta cuenta.",
+    "prometeo.memory.delete": "Borrar",
+    "prometeo.memory.hint": "Hechos de esta cuenta. No se comparten con otros usuarios.",
 
     // ── Capacidad activa (F10, selector de capacidad) ────────────────────────
     "capability.CLIENT": "Cliente",
@@ -1730,6 +1734,10 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "role.worker": "Worker",
     "role.client": "Client",
     "role.admin": "Admin",
+    "prometeo.memory.title": "Memory",
+    "prometeo.memory.empty": "Prometeo has not saved anything for this account yet.",
+    "prometeo.memory.delete": "Delete",
+    "prometeo.memory.hint": "Facts for this account. They are not shared with other users.",
 
     // ── Active capability (F10, capability selector) ─────────────────────────
     "capability.CLIENT": "Client",
