@@ -19,6 +19,8 @@ test("hora de inicio: de 6:00 a 9:00 en pasos de 30 minutos", () => {
   assert.deepEqual(validateStartTime({ hour: 7, minute: 15 }), { ok: false, reason: "START_TIME_NOT_ON_STEP" });
   assert.deepEqual(validateStartTime({ hour: 9, minute: 30 }), { ok: false, reason: "START_TIME_OUT_OF_RANGE" });
   assert.deepEqual(validateStartTime({ hour: 5, minute: 30 }), { ok: false, reason: "START_TIME_OUT_OF_RANGE" });
+  assert.deepEqual(validateStartTime({ hour: 6, minute: 60 }), { ok: false, reason: "START_TIME_OUT_OF_RANGE" });
+  assert.deepEqual(validateStartTime({ hour: 7, minute: -30 }), { ok: false, reason: "START_TIME_OUT_OF_RANGE" });
 });
 
 test("K4: sin cuenta verificada la aprobación es declarada; con permiso vigente es final; caduca a los 12 meses", () => {
@@ -31,13 +33,13 @@ test("K4: sin cuenta verificada la aprobación es declarada; con permiso vigente
 
 test("aprobar una planilla atrasada sigue funcionando y lo marca como atrasada", () => {
   const late = new Date("2026-12-21T14:00:00.000Z");
-  const result = applyOwnerDecision(cycle, fresh(), { kind: "timesheet.approve" }, late, null);
+  const result = applyOwnerDecision(cycle, fresh(), { kind: "timesheet.approve", manifestComplete: true }, late, null);
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.equal(result.events[0].eventName, "owner_review.attested");
   assert.equal(result.events[0].payload.overdue, true);
   assert.ok(result.progress.timesheet.every((row) => row.state === "APPROVED"));
-  assert.deepEqual(applyOwnerDecision(cycle, result.progress, { kind: "timesheet.approve" }, late, null), { ok: false, reason: "NOTHING_PENDING" });
+  assert.deepEqual(applyOwnerDecision(cycle, result.progress, { kind: "timesheet.approve", manifestComplete: true }, late, null), { ok: false, reason: "NOTHING_PENDING" });
 });
 
 test("devolver exige motivo y el motivo no viaja en el evento", () => {
@@ -93,4 +95,17 @@ test("enlaces: token de un uso, alcance cerrado, rotación en cada recordatorio 
   assert.throws(() => issueOwnerLink({ ...scope, action: "plan.confirm_day" }, thursdayAfternoon));
   const later = new Date(thursdayAfternoon.getTime() + 8 * 86_400_000);
   assert.deepEqual(checkOwnerLink([issued.record], issued.token, "timesheet.approve", "m1", later), { ok: false, reason: "EXPIRED" });
+});
+
+test("una hora con minutos fuera de rango sale como error de validación, no como excepción", () => {
+  const day = fresh().plan[0].day;
+  assert.deepEqual(applyOwnerDecision(cycle, fresh(), { kind: "plan.change_start", day, start: { hour: 6, minute: 60 } }, thursdayAfternoon, null), { ok: false, reason: "START_TIME_OUT_OF_RANGE" });
+  assert.deepEqual(applyOwnerDecision(cycle, fresh(), { kind: "plan.change_start", day, start: { hour: 7, minute: -30 } }, thursdayAfternoon, null), { ok: false, reason: "START_TIME_OUT_OF_RANGE" });
+});
+
+test("con permiso vigente, una planilla incompleta solo queda atestiguada", () => {
+  const complete = applyOwnerDecision(cycle, fresh(), { kind: "timesheet.approve", manifestComplete: true }, thursdayAfternoon, verifiedGrant);
+  assert.equal(complete.ok && complete.events[0].eventName, "labor_hours.final_approved");
+  const incomplete = applyOwnerDecision(cycle, fresh(), { kind: "timesheet.approve", manifestComplete: false }, thursdayAfternoon, verifiedGrant);
+  assert.equal(incomplete.ok && incomplete.events[0].eventName, "owner_review.attested");
 });

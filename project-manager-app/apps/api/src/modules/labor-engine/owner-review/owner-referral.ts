@@ -72,10 +72,15 @@ export function createOwnerReferral(
   };
 }
 
-/** Reenviar rota el token (el anterior deja de servir) y renueva los 7 días. */
-export function resendOwnerReferral(referral: OwnerReferral, now: Date): ReferralDecision {
-  if (referral.status === "OPTED_OUT") return { ok: false, reason: "OPTED_OUT" };
-  if (referral.status === "ACCEPTED") return { ok: false, reason: "ALREADY_ACCEPTED" };
+/**
+ * Reenviar rota el token (el anterior deja de servir) y renueva los 7 días. `existing` son
+ * las demás invitaciones del tenant: una baja o aceptación en cualquiera del mismo contacto
+ * bloquea el reenvío, igual que al crear.
+ */
+export function resendOwnerReferral(referral: OwnerReferral, now: Date, existing: readonly OwnerReferral[]): ReferralDecision {
+  const sameContact = [referral, ...existing].filter((other) => other.tenantId === referral.tenantId && other.contactHash === referral.contactHash);
+  if (sameContact.some((other) => other.status === "OPTED_OUT")) return { ok: false, reason: "OPTED_OUT" };
+  if (sameContact.some((other) => other.status === "ACCEPTED")) return { ok: false, reason: "ALREADY_ACCEPTED" };
   if (referral.resendCount >= REFERRAL_MAX_RESENDS) return { ok: false, reason: "RESEND_LIMIT" };
   if (now.getTime() - referral.sentAt.getTime() < REFERRAL_MIN_RESEND_GAP_MS) return { ok: false, reason: "RESEND_TOO_SOON" };
   const token = newOpaqueToken();

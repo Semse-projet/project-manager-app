@@ -514,10 +514,10 @@ export type ActOutcome =
   | { ok: true; action: OwnerLinkAction; events: string[] }
   | { ok: false; reason: LinkProblem | "CONFLICT" | "INPUT_INVALID" | string };
 
-function decisionFor(link: StoredLink, input: ActInput): OwnerDecision | { error: string } {
+function decisionFor(link: StoredLink, input: ActInput, manifestComplete: boolean): OwnerDecision | { error: string } {
   switch (link.action) {
     case "timesheet.approve":
-      return { kind: "timesheet.approve" };
+      return { kind: "timesheet.approve", manifestComplete };
     case "timesheet.return":
       return { kind: "timesheet.return", reason: input.reason ?? "" };
     case "plan.confirm_day":
@@ -555,7 +555,7 @@ export async function actOnOwnerLink(deps: Pick<FlowDeps, "store">, input: ActIn
     }
   }
 
-  const decision = decisionFor(stored, input);
+  const decision = decisionFor(stored, input, cycle.manifest?.header.complete === true);
   if ("error" in decision) return { ok: false, reason: decision.error };
   const grant = await deps.store.authorityGrant(cycle.orgId);
   const applied = applyOwnerDecision(def, cycle.progress, decision, now, grant);

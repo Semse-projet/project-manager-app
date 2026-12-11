@@ -64,16 +64,24 @@ export type EmailSendResult = {
   providerMessageId?: string;
 };
 
-function toResendAttachment(attachment: EmailAttachment): { filename: string; content: string | Buffer; contentType?: string } {
+/**
+ * Resend solo acepta el contenido como Buffer o Base64: un texto se manda como bytes UTF-8
+ * para que el adjunto llegue idéntico (y su SHA-256 coincida con el anunciado).
+ */
+export function toResendAttachment(attachment: EmailAttachment): { filename: string; content: Buffer; contentType?: string } {
   return {
     filename: attachment.filename,
-    content: attachment.content,
+    content: typeof attachment.content === "string" ? Buffer.from(attachment.content, "utf8") : attachment.content,
     ...(attachment.contentType ? { contentType: attachment.contentType } : {})
   };
 }
 
 function toNodemailerAttachment(attachment: EmailAttachment): { filename: string; content: string | Buffer; contentType?: string } {
-  return toResendAttachment(attachment);
+  return {
+    filename: attachment.filename,
+    content: attachment.content,
+    ...(attachment.contentType ? { contentType: attachment.contentType } : {})
+  };
 }
 
 @Injectable()

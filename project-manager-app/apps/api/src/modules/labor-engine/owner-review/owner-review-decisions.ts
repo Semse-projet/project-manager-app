@@ -24,6 +24,7 @@ export const ORG_AUTHORITY_GRANT_TTL_DAYS = 365;
 
 export function validateStartTime(time: ClockTime): { ok: true } | { ok: false; reason: string } {
   if (!Number.isInteger(time.hour) || !Number.isInteger(time.minute)) return { ok: false, reason: "START_TIME_NOT_INTEGER" };
+  if (time.hour < 0 || time.hour > 23 || time.minute < 0 || time.minute > 59) return { ok: false, reason: "START_TIME_OUT_OF_RANGE" };
   const minutes = time.hour * 60 + time.minute;
   const min = START_TIME_MIN.hour * 60 + START_TIME_MIN.minute;
   const max = START_TIME_MAX.hour * 60 + START_TIME_MAX.minute;
@@ -49,7 +50,11 @@ export function approvalClassFor(grant: OrgAuthorityGrant | null, now: Date): Ap
 }
 
 export type OwnerDecision =
-  | { kind: "timesheet.approve" }
+  /**
+   * `manifestComplete` viene del manifiesto que el dueño revisó. Si falta algún registro
+   * (entradas abiertas o revisiones no disponibles), la aprobación nunca es final.
+   */
+  | { kind: "timesheet.approve"; manifestComplete: boolean }
   | { kind: "timesheet.return"; reason: string }
   | { kind: "plan.confirm_day"; day: string }
   | { kind: "plan.decline_day"; day: string; reason?: string }
@@ -85,7 +90,12 @@ export function applyOwnerDecision(
       return {
         ok: true,
         progress: { ...progress, timesheet },
-        events: [{ eventName: approvalClassFor(grant, now), payload: { cycleDate: cycle.cycleDate, days: pending, overdue } }],
+        events: [
+          {
+            eventName: decision.manifestComplete === true ? approvalClassFor(grant, now) : "owner_review.attested",
+            payload: { cycleDate: cycle.cycleDate, days: pending, overdue },
+          },
+        ],
       };
     }
     case "timesheet.return": {

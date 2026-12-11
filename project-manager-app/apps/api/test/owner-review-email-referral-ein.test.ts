@@ -64,8 +64,8 @@ test("invitación al patrón: una activa por contacto, reenvío rota el token, b
   assert.equal(first.ok, true);
   if (!first.ok) return;
   assert.deepEqual(createOwnerReferral([first.referral], { id: "r2", tenantId: "t", workerRef: "w1", invitedByRef: "m", contactHash }, now), { ok: false, reason: "ACTIVE_REFERRAL_EXISTS" });
-  assert.deepEqual(resendOwnerReferral(first.referral, now), { ok: false, reason: "RESEND_TOO_SOON" });
-  const resent = resendOwnerReferral(first.referral, new Date(now.getTime() + 2 * 86_400_000));
+  assert.deepEqual(resendOwnerReferral(first.referral, now, []), { ok: false, reason: "RESEND_TOO_SOON" });
+  const resent = resendOwnerReferral(first.referral, new Date(now.getTime() + 2 * 86_400_000), []);
   assert.equal(resent.ok, true);
   if (!resent.ok) return;
   assert.deepEqual(respondToOwnerReferral(resent.referral, first.token, "accept", now), { ok: false, reason: "TOKEN_MISMATCH" });
@@ -107,4 +107,33 @@ test("EIN: veredicto y los cuatro controles de la firma del encargado", () => {
 test("los nombres de evento propuestos siguen el formato dominio.accion del catálogo", () => {
   for (const name of OWNER_REVIEW_EVENT_NAMES) assert.match(name, /^[a-z_]+\.[a-z_]+$/);
   assert.equal(new Set(OWNER_REVIEW_EVENT_NAMES).size, OWNER_REVIEW_EVENT_NAMES.length);
+});
+
+test("una baja por una invitación vieja bloquea el reenvío de otra al mismo contacto", () => {
+  const contactHash = referralContactHash(KEY, "owner@example.com");
+  const now = new Date("2026-12-17T17:00:00Z");
+  const old = createOwnerReferral([], { id: "r1", tenantId: "t", workerRef: "w1", invitedByRef: "m", contactHash }, now);
+  assert.equal(old.ok, true);
+  if (!old.ok) return;
+  const later = new Date(now.getTime() + 8 * 86_400_000);
+  const replacement = createOwnerReferral([old.referral], { id: "r2", tenantId: "t", workerRef: "w1", invitedByRef: "m", contactHash }, later);
+  assert.equal(replacement.ok, true);
+  if (!replacement.ok) return;
+  const optOut = respondToOwnerReferral(old.referral, old.token, "opt_out", later);
+  assert.equal(optOut.ok, true);
+  if (!optOut.ok) return;
+  const resendAt = new Date(later.getTime() + 2 * 86_400_000);
+  assert.deepEqual(resendOwnerReferral(replacement.referral, resendAt, [optOut.referral]), { ok: false, reason: "OPTED_OUT" });
+  const otherContact = { ...optOut.referral, contactHash: referralContactHash(KEY, "otro@example.com") };
+  assert.equal(resendOwnerReferral(replacement.referral, resendAt, [otherContact]).ok, true);
+});
+
+test("el adjunto de texto va a Resend como bytes UTF-8 idénticos", async () => {
+  const { toResendAttachment } = await import("../dist/infrastructure/email/email.service.js");
+  const { createHash } = await import("node:crypto");
+  const text = '{"día":"jueves","horas":8}\n';
+  const converted = toResendAttachment({ filename: "planilla.jsonl", content: text, contentType: "application/x-ndjson" });
+  assert.ok(Buffer.isBuffer(converted.content));
+  assert.equal(createHash("sha256").update(converted.content).digest("hex"), createHash("sha256").update(text, "utf8").digest("hex"));
+  assert.equal(converted.contentType, "application/x-ndjson");
 });
