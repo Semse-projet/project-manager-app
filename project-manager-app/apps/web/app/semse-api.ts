@@ -2595,6 +2595,22 @@ export async function chatWithPrometeo(input: PrometeoChatInput): Promise<Promet
   return mutateSemse<PrometeoChatResponse>("/api/semse/cortex/chat", input as Record<string, unknown>);
 }
 
+export type PrometeoMemoryView = {
+  id: string;
+  projectId: string | null;
+  kind: string;
+  text: string;
+};
+
+export async function fetchPrometeoMemories(projectId?: string | null): Promise<{ memories: PrometeoMemoryView[] }> {
+  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+  return fetchSemse<{ memories: PrometeoMemoryView[] }>(`/api/semse/prometeo/memories${query}`);
+}
+
+export async function deletePrometeoMemory(id: string): Promise<{ deleted: boolean }> {
+  return fetchSemse<{ deleted: boolean }>(`/api/semse/prometeo/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 export async function fetchPrometeoToolRegistry(): Promise<{ generatedAt: string; tools: PrometeoToolDescriptor[] }> {
   return fetchSemse<{ generatedAt: string; tools: PrometeoToolDescriptor[] }>("/api/semse/prometeo/tools");
 }
