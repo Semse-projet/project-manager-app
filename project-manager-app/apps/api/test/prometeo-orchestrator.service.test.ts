@@ -162,7 +162,7 @@ test("project management answer is deterministic and does not require a selected
     new Date("2026-03-01T12:00:00.000Z"),
   );
   assert.ok(answer);
-  assert.match(answer!, /\| # \| Hito \|/);
+  assert.match(answer!, /<th[^>]*>Hito<\/th>/);
   assert.match(answer!, /Siguiente paso recomendado:/);
 });
 

@@ -10,6 +10,7 @@
     "@react-navigation/native-stack": "^7.19.2",
     "@semse/design-tokens": "workspace:*",
     "@semse/schemas": "workspace:*",
+    "@semse/shared": "workspace:*",
     "@stripe/stripe-react-native": "0.64.0",
     "expo": "~57.0.34",
     "expo-constants": "~57.0.25",

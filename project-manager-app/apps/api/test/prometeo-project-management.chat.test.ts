@@ -13,7 +13,7 @@ function actorHeaders() {
   };
 }
 
-function createController() {
+function createController(output = "Respuesta del especialista, sin tabla de hitos.") {
   const calls = { generate: 0, synthetic: [] as Array<Record<string, unknown>> };
   const controller = new AiModelsController(
     {
@@ -21,7 +21,7 @@ function createController() {
         calls.generate += 1;
         return {
           success: true,
-          output: "Respuesta del especialista, sin tabla de hitos.",
+          output,
           provider: "test",
           modelName: "test",
           modelSlug: "test-model",
@@ -79,10 +79,11 @@ test("POST /v1/ai-models/prometeo/chat plans a new project without calling the m
   );
 
   assert.equal(result.data.mode, "report");
-  assert.match(result.data.response, /\| # \| Hito \|/);
-  assert.equal((result.data.response.match(/^- /gm) ?? []).length, 3);
-  assert.match(result.data.response, /```/);
+  assert.match(result.data.response, /<th[^>]*>Hito<\/th>/);
+  assert.equal((result.data.response.match(/<li>/g) ?? []).length, 3);
+  assert.match(result.data.response, /<pre /);
   assert.match(result.data.response, /Siguiente paso recomendado:/);
+  assert.equal(result.data.response.includes("<script"), false);
   assert.equal(calls.generate, 0);
   assert.equal(calls.synthetic[0]?.modelSlug, "prometeo-project-management");
   assert.equal(calls.synthetic[0]?.mode, "report");
@@ -115,4 +116,20 @@ test("a project report without planning data still asks for a selected project",
   assert.equal(result.data.mode, "context_only");
   assert.match(result.data.response, /proyecto/i);
   assert.equal(calls.generate, 0);
+});
+
+test("HTML from the model is sanitized before the client sees it", async () => {
+  const { controller } = createController(
+    `<div style="font-family: Arial, sans-serif" onclick="alert(1)"><script>alert(1)</script><p>Hola</p></div>`,
+  );
+  const result = await controller.prometeoChat(
+    { headers: actorHeaders() } as never,
+    {
+      message: "Proyecto nuevo de pintura, inicio 16/03/2026, dura 3 semanas, monto 8500 USD",
+      agentId: "marta",
+    },
+  );
+  assert.equal(result.data.response.includes("<script"), false);
+  assert.equal(result.data.response.includes("onclick"), false);
+  assert.match(result.data.response, /Hola/);
 });

@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
+import { looksLikePrometeoHtml } from "@semse/shared";
+import { AssistantReply } from "../../app/components/prometeo/AssistantReply";
 import {
   chatWithPrometeo,
   fetchPrometeoOperationalContext,
@@ -1074,8 +1076,10 @@ export function AgentChatPanel() {
                   )}
                   <div
                     style={{
-                      maxWidth: "75%", padding: "12px 16px", borderRadius: 18, fontSize: 14,
-                      lineHeight: 1.7, whiteSpace: "pre-wrap",
+                      maxWidth: message.role === "assistant" && looksLikePrometeoHtml(displayText(message.content)) ? "100%" : "75%",
+                      padding: "12px 16px", borderRadius: 18, fontSize: 14,
+                      lineHeight: 1.7,
+                      whiteSpace: message.role === "assistant" && looksLikePrometeoHtml(displayText(message.content)) ? "normal" : "pre-wrap",
                       background: message.role === "user"
                         ? `linear-gradient(135deg, ${agent.color}33, ${agent.color}22)`
                         : "rgba(255,255,255,0.06)",
@@ -1087,7 +1091,7 @@ export function AgentChatPanel() {
                       borderTopLeftRadius: message.role === "assistant" ? 4 : 18,
                     }}
                   >
-                    {displayText(message.content)}
+                    {message.role === "assistant" ? <AssistantReply text={displayText(message.content)} /> : displayText(message.content)}
                     {message.attachments ? <SentAttachmentPills attachments={message.attachments} /> : null}
                   </div>
                 </div>

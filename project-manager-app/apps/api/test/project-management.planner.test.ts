@@ -61,29 +61,32 @@ test("a complete new-project request builds the table, 3 risks and a client conf
   );
   assert.ok(answer);
   const text = answer!;
-  assert.match(text, /\| # \| Hito \| Descripción \| Fecha inicio \| Fecha fin \| % del total \| Monto USD \|/);
-  const rows = text.split("\n").filter((line) => /^\| \d+ \|/.test(line));
+  assert.match(text, /font-family: Arial, sans-serif/);
+  assert.match(text, /<th[^>]*>Hito<\/th>/);
+  assert.match(text, /background:#2563eb/);
+  const rows = tableRows(text);
   assert.ok(rows.length >= 3 && rows.length <= 6);
-  const percents = rows.map((row) => Number(row.split("|")[6]?.replace("%", "").trim()));
+  const percents = rows.map((row) => Number(row[5]?.replace("%", "").trim()));
   assert.ok(percents[0]! >= 20 && percents[0]! <= 30);
   assert.ok(percents.at(-1)! >= 10 && percents.at(-1)! <= 15);
   assert.equal(percents.reduce((sum, value) => sum + value, 0), 100);
-  const amounts = rows.map((row) => Number(row.split("|")[7]?.replace(/,/g, "").trim()));
+  const amounts = rows.map((row) => Number(row[6]?.replace(/,/g, "").trim()));
   assert.ok(Math.abs(amounts.reduce((sum, value) => sum + value, 0) - 8500) < 0.001);
   assert.match(text, /2,125\.00/);
   assert.match(text, /1,275\.00/);
   for (const row of rows) {
-    for (const cell of [row.split("|")[4], row.split("|")[5]]) {
+    for (const cell of [row[3], row[4]]) {
       const parsed = parseSpanishDate(cell ?? "");
       assert.equal(isWeekend(parsed), false, cell);
     }
   }
-  const risks = text.split("## Mensaje de confirmación")[0]?.split("\n").filter((line) => line.startsWith("- ")) ?? [];
-  assert.equal(risks.length, 3);
-  assert.match(text, /```/);
+  const riskHtml = text.split(">Riesgos principales<")[1]?.split("<h2")[0] ?? "";
+  assert.equal((riskHtml.match(/<li>/g) ?? []).length, 3);
+  assert.match(text, /<pre /);
   assert.match(text, /📅/);
   assert.match(text, /Siguiente paso recomendado:/);
   assert.match(text, /No mueve pagos ni libera escrow/);
+  assert.doesNotMatch(text.replace(/<[^>]+>/g, "").trim(), /^(entendido|por supuesto)\b/i);
 });
 
 test("missing contract data asks only for what is missing and does not invent a schedule", () => {
@@ -118,8 +121,9 @@ test("deadline calculation returns an end date and a buffer without inventing mo
   );
   assert.match(answer ?? "", /Término estimado:/);
   assert.match(answer ?? "", /Buffer recomendado:/);
-  assert.match(answer ?? "", /\| 100% \|/);
-  assert.equal((answer ?? "").includes("| # | Hito |"), false);
+  assert.match(answer ?? "", />100%<\/td>/);
+  assert.equal((answer ?? "").includes("<th"), true);
+  assert.equal((answer ?? "").includes(">Hito<"), false);
 });
 
 test("client messages follow the channel: WhatsApp may use an emoji, email does not", () => {
@@ -149,7 +153,7 @@ test("contract milestone title stays within 50 characters", () => {
     EMPTY,
     NOW,
   );
-  const title = answer?.match(/\*\*Título:\*\* (.+) \((\d+)\/50 caracteres\)/);
+  const title = answer?.match(/Título: (.+?) \((\d+)\/50 caracteres\)/);
   assert.ok(title, answer);
   assert.ok(Number(title![2]) <= 50);
   assert.match(answer!, /Criterios de aceptación/);
@@ -243,7 +247,7 @@ test("several missing facts in one reply still complete the previous intake", ()
   const history = [{ role: "user", content: "Proyecto nuevo de pintura, inicio 16/03/2026" }];
   const source = resolveProjectManagementMessage("3 semanas, monto 8500 USD", history, NOW);
   const answer = buildProjectManagementAnswer(source, EMPTY, NOW);
-  assert.match(answer ?? "", /\| # \| Hito \|/);
+  assert.match(answer ?? "", /<th[^>]*>Hito<\/th>/);
   assert.match(answer ?? "", /8,500\.00/);
 });
 
@@ -251,8 +255,42 @@ test("a short follow-up completes the intake from the previous user turn", () =>
   const history = [{ role: "user", content: "Proyecto nuevo de pintura, inicio 16/03/2026, dura 3 semanas" }];
   const source = resolveProjectManagementMessage("monto 8500 USD", history, NOW);
   const answer = buildProjectManagementAnswer(source, EMPTY, NOW);
-  assert.match(answer ?? "", /\| # \| Hito \|/);
+  assert.match(answer ?? "", /<th[^>]*>Hito<\/th>/);
   assert.match(answer ?? "", /8,500\.00/);
+});
+
+test("an English request uses the same HTML with English titles and badges", () => {
+  const answer = buildProjectManagementAnswer(
+    "New painting project, start 03/16/2026, lasts 3 weeks, amount 8500 USD",
+    EMPTY,
+    NOW,
+  );
+  assert.match(answer ?? "", /<th[^>]*>Milestone<\/th>/);
+  assert.match(answer ?? "", /background:#f1f5f9/);
+  assert.match(answer ?? "", /Pending/);
+  assert.match(answer ?? "", />Top risks</);
+  assert.match(answer ?? "", /Recommended next step:/);
+  assert.match(answer ?? "", /16 mar 2026|16 mar 2026|16 mar/);
+  assert.match(answer ?? "", /2,125\.00/);
+  assert.equal((answer ?? "").includes(">Cronograma de hitos<"), false);
+  assert.doesNotMatch((answer ?? "").replace(/<[^>]+>/g, "").trim(), /^(understood|of course)\b/i);
+});
+
+test("blocked work is called out first with the red alert badge", () => {
+  const answer = buildProjectManagementAnswer(
+    "Proyecto nuevo de pintura, inicio 16/03/2026, dura 3 semanas, monto 8500 USD",
+    {
+      ...EMPTY,
+      jobs: { active: 1, recent: [{ title: "Techo bloqueado", status: "BLOCKED" }] },
+    },
+    NOW,
+  );
+  const html = answer ?? "";
+  const alertAt = html.indexOf("background:#fee2e2");
+  const headingAt = html.indexOf("<h2");
+  assert.ok(alertAt >= 0 && headingAt >= 0 && alertAt < headingAt, html.slice(0, 400));
+  assert.match(html, /Techo bloqueado/);
+  assert.match(html, /🚩 Alerta/);
 });
 
 test("the stored prompt keeps the product rules, including the completed closing line", () => {
@@ -263,6 +301,13 @@ test("the stored prompt keeps the product rules, including the completed closing
   assert.match(PROJECT_MANAGEMENT_SYSTEM_PROMPT, /Da siempre una acción concreta al final de cada respuesta \(siguiente paso recomendado\)/);
   assert.match(PROJECT_MANAGEMENT_SYSTEM_PROMPT, /No liberas escrow/);
 });
+
+function tableRows(html: string): string[][] {
+  const body = html.split("<tbody>")[1]?.split("</tbody>")[0] ?? "";
+  return [...body.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((row) =>
+    [...row[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((cell) => cell[1].replace(/<[^>]+>/g, "").trim()),
+  );
+}
 
 function parseSpanishDate(cell: string): Date {
   const months: Record<string, number> = { ene: 1, feb: 2, mar: 3, abr: 4, may: 5, jun: 6, jul: 7, ago: 8, sep: 9, oct: 10, nov: 11, dic: 12 };

@@ -72,8 +72,15 @@ export function countBusinessDaysInclusive(start: Date, end: Date): number {
   return count;
 }
 
+const EN_MONTHS_SHORT = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"] as const;
+
 export function formatSpanishDate(date: Date): string {
-  return `${date.getUTCDate()} ${MONTHS_SHORT[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+  return formatProjectDate(date, "es");
+}
+
+export function formatProjectDate(date: Date, lang: "es" | "en" = "es"): string {
+  const months = lang === "en" ? EN_MONTHS_SHORT : MONTHS_SHORT;
+  return `${date.getUTCDate()} ${months[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }
 
 export function formatUsd(amount: number): string {

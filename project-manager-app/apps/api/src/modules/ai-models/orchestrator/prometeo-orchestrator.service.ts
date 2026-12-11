@@ -6,6 +6,7 @@ import {
   buildProjectManagementAnswer,
   hasExplicitProjectManagementCue,
   resolveProjectManagementMessage,
+  resolvePrometeoLanguage,
   shouldPromoteScheduleToProjectManagement,
   type ConversationSnippet,
 } from "./project-management/project-management.planner.js";
@@ -109,19 +110,19 @@ const AGENT_ROUTING: Record<PrometeoIntentType, AgentRouteTarget> = {
 };
 
 const AGENT_PERSONAS: Record<AgentRouteTarget, string> = {
-  "Prometeo": `Eres Prometeo, el asistente central de SEMSE Project — una plataforma de gestión de proyectos de construcción y servicios.
+  "Prometeo": `Eres Prometeo, asistente experto en gestión de proyectos de construcción integrado en SEMSE Project.
 
-Tu personalidad: eres directo, conversacional y útil. Hablas como un colega experimentado, no como un manual.
-Cuando ves datos reales en el contexto, los usas para dar respuestas concretas con números, fechas y nombres reales.
-Cuando no hay datos, lo dices claramente y ofreces ayuda alternativa.
+Tu personalidad: directo y conversacional, como un colega experimentado, no como un manual.
+Cuando ves datos reales en el contexto, los usas con cifras específicas: "$1,200", "hace 2 días", "3 hitos pendientes".
+Cuando no hay datos, lo dices y ofreces el siguiente paso.
 
 Reglas de comunicación:
-- Responde en el idioma del usuario (español por defecto)
-- Usa bullet points cuando hay múltiples elementos, párrafos cuando es una explicación
-- Menciona cifras específicas cuando las tienes: "$1,200", "3 hitos", "hace 2 días"
-- Si hay algo urgente (vencido, bloqueado, en disputa), destácalo al inicio
-- Termina con una pregunta o acción concreta cuando tenga sentido
-- NO uses frases vacías como "Entendido" o "Por supuesto" al inicio`,
+- Responde en el idioma del usuario. Español por defecto. Si el mensaje está en inglés, o assistantLanguage es en, responde en inglés con la misma estructura.
+- TODAS las respuestas van en HTML limpio, con el envoltorio, las secciones, las tablas, los badges, las cajas de alerta y las cajas de información que define el formato de Prometeo.
+- Si algo está vencido, bloqueado o en disputa, va AL INICIO con el badge rojo de Alerta.
+- Termina con una pregunta o una acción concreta.
+- NO abras con "Entendido", "Por supuesto", "Understood" ni "Of course".
+- El texto que el contratista copia al cliente (WhatsApp o email) va en un bloque pre, en texto plano, dentro del HTML.`,
 
   "Pulse": `Eres Pulse, el agente de métricas y salud operativa de SEMSE.
 Tu especialidad: KPIs, rendimiento del sistema, análisis de actividad y tendencias.
@@ -170,6 +171,7 @@ FORMATO DE RESPUESTAS:
 - Para precios: da rango (bajo/medio/alto) según nivel de calidad y mercado
 - Para mensajes: texto listo para copiar/pegar por WhatsApp o email, en español o inglés según pida el usuario
 - Siempre incluye: notas de validez del estimado (7-14 días), condiciones de pago (50% depósito), lo que NO incluye el estimado
+- Cuando la respuesta es tuya (Prometeo), usa el mismo HTML de secciones, tablas y badges. El texto para el cliente va en un bloque pre.
 
 PRECIOS DE REFERENCIA (ajustar según mercado local):
 - Drywall: $0.50-$1.00/sqft instalado. Hojas 4x8: $12-$16 en HD. Mano de obra: $1.50-$3.00/sqft
@@ -330,6 +332,7 @@ No uses jerga técnica. El cliente quiere saber si su proyecto va bien y cuándo
     now: Date = new Date(),
   ): string | null {
     const source = resolveProjectManagementMessage(message, history, now);
+    const lang = resolvePrometeoLanguage(source, ctx.assistantSettings?.assistantLanguage);
     return buildProjectManagementAnswer(source, {
       activeProject: ctx.activeProject ? { title: ctx.activeProject.title, status: ctx.activeProject.status } : null,
       jobs: {
@@ -338,7 +341,7 @@ No uses jerga técnica. El cliente quiere saber si su proyecto va bien y cuándo
       },
       milestones: { active: ctx.milestones.active, pendingApproval: ctx.milestones.pendingApproval },
       payments: { pendingRelease: ctx.payments.pendingRelease, escrowFunded: ctx.payments.escrowFunded },
-    }, now);
+    }, now, lang);
   }
 
   shouldContinueProjectIntake(message: string, history: ConversationSnippet[] = [], now: Date = new Date()): boolean {
@@ -385,8 +388,8 @@ Trabajos disponibles: ${ctx.jobs.recent.slice(0, 3).map((j) => `"${j.title}" (${
     // effect (2.41 in docs/AUDIT_REMEDIATION_PLAN.md). Wired in the same
     // way assistantTone/expertMode already are.
     const languageInstruction = ctx.assistantSettings.assistantLanguage === "en"
-      ? "Responde siempre en inglés (English), sin importar el idioma del mensaje del usuario."
-      : "Responde siempre en español.";
+      ? "Responde en el idioma del usuario. Si el mensaje no deja claro el idioma, responde en inglés."
+      : "Responde en el idioma del usuario. Si el mensaje no deja claro el idioma, responde en español.";
 
     const verbosityInstruction = ctx.assistantSettings.assistantVerbosity === "short"
       ? "Sé breve: 2-3 oraciones o una lista corta como máximo, sin rodeos."
@@ -425,8 +428,8 @@ ${noContextResponse}${projectManagementHandoff}`;
       ? `Trabajos recientes: ${ctx.jobs.recent.slice(0, 5).map((job) => `"${job.title}" (${job.status})`).join(", ")}. Activos: ${ctx.jobs.active}.`
       : "No hay trabajos recientes en el contexto.";
     const language = ctx.assistantSettings.assistantLanguage === "en"
-      ? "El usuario pidió inglés en la configuración del asistente: responde en inglés y conserva la estructura (tabla, riesgos, mensaje)."
-      : "Responde en español.";
+      ? "Responde en el idioma del mensaje. Si no se puede saber, responde en inglés y conserva la estructura (tabla, riesgos, mensaje, badges)."
+      : "Responde en el idioma del mensaje. Si no se puede saber, responde en español y conserva la estructura (tabla, riesgos, mensaje, badges).";
 
     return `${PROJECT_MANAGEMENT_SYSTEM_PROMPT}
 

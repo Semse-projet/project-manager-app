@@ -46,6 +46,7 @@ import {
   resolveChatIntent,
 } from "./decision/agent-router.js";
 import { RateLimitTier } from "../../common/rate-limit-tiers.js";
+import { sanitizePrometeoHtml } from "@semse/shared";
 
 type PrometeoChatMode = "runtime" | "report" | "context_only" | "fallback";
 
@@ -766,8 +767,9 @@ export class AiModelsController {
       proposedActions,
       executionResults,
     });
+    const safeResponse = sanitizePrometeoHtml(input.response);
     const structured = prometeoResponseSchema.parse({
-      message: input.response,
+      message: safeResponse,
       blocks: this.buildResponseBlocks({
         mode: input.mode,
         route: input.route,

@@ -44,7 +44,7 @@ last_verified: "2026-12-11"
 
 **Problema:** Prometeo ya estima precios, lista materiales y redacta mensajes sueltos, pero no sigue el oficio de un project manager de obra: no pide los datos de un trabajo nuevo, no arma un cronograma de hitos con reglas de porcentaje, y no cierra con una acción concreta.
 
-**Resultado esperado:** ante un proyecto nuevo, Prometeo pide lo que falta (tipo de trabajo, inicio, duración, monto, condiciones) y, con esos datos, entrega la tabla de hitos, 3 riesgos y un mensaje de confirmación listo para copiar. El texto de cara al usuario va en español.
+**Resultado esperado:** ante un proyecto nuevo, Prometeo pide lo que falta (tipo de trabajo, inicio, duración, monto, condiciones) y, con esos datos, entrega la tabla de hitos, 3 riesgos y un mensaje de confirmación listo para copiar. La respuesta es HTML con los estilos de producto (secciones, tabla, badges, alerta). El idioma sigue al mensaje: español por defecto, inglés si el usuario escribe en inglés.
 
 ## 2. Alcance
 
@@ -85,7 +85,7 @@ CUANDO escribe "Proyecto nuevo de pintura, inicio 16/03/2026, dura 3 semanas, mo
 ENTONCES Prometeo responde en modo report, sin llamar al modelo
 Y la respuesta trae la tabla (#, Hito, Descripción, Fecha inicio, Fecha fin, % del total, Monto USD)
 Y hay entre 3 y 6 hitos, el primero entre 20% y 30%, el último entre 10% y 15%, y los montos suman 8500
-Y hay 3 riesgos y un mensaje de confirmación dentro de un bloque de código
+Y hay 3 riesgos y un mensaje de confirmación dentro de un bloque pre (texto plano para copiar)
 Y la última acción es un siguiente paso recomendado
 ```
 
@@ -94,7 +94,7 @@ Y la última acción es un siguiente paso recomendado
 ```gherkin
 DADO un pedido de cronograma sin monto ni duración
 CUANDO Prometeo clasifica project_management
-ENTONCES pregunta solo lo que falta, en español
+ENTONCES pregunta solo lo que falta, en el idioma del mensaje (español por defecto)
 Y no inventa la tabla de montos
 ```
 
@@ -135,6 +135,7 @@ states:
   - ready
 required_behavior:
   - "El subtítulo y el placeholder, en español, indican que se puede pedir un cronograma de hitos"
+  - "Si la respuesta es HTML de Prometeo, la web la pinta como árbol React y el móvil en un WebView sin JavaScript"
 ```
 
 ### Agente/Prometeo
@@ -142,7 +143,7 @@ required_behavior:
 ```yaml
 tools: []
 input_schema: mensaje de usuario + contexto operativo de solo lectura
-output_schema: markdown en español
+output_schema: HTML saneado (lista blanca de etiquetas y estilos inline). Español por defecto; inglés cuando el mensaje está en inglés. El texto para WhatsApp o email va en un pre.
 source_citations_required: false
 approval_policy: sin herramientas; los cobros no se ejecutan
 forbidden_behavior:
