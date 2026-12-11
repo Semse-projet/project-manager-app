@@ -43,10 +43,31 @@ import { ClientPageHeader } from "../../../../components/client/ClientPageHeader
 import { EscrowFundModal } from "../../../../components/payments/EscrowFundModal";
 import { EscrowReleaseModal } from "../../../../components/payments/EscrowReleaseModal";
 import { NotificationBanner } from "../../../../components/notifications/NotificationBanner";
+import { useLanguage } from "@/lib/language-context";
+import { milestoneFundingCopy, type MilestoneFundingStatus } from "@/lib/milestone-funding-copy";
 import { CLIENT_ROUTES, clientDisputesHref } from "../../../../lib/client-routes";
 
 type JobDetail = JobRecordView & Record<string, unknown>;
 type JobMilestone = Record<string, unknown>;
+type JobReleaseReadiness = { ready: boolean; funding?: MilestoneFundingStatus };
+async function fetchReleaseReadiness(id: string, signal: AbortSignal): Promise<JobReleaseReadiness | null> {
+  try {
+    const response = await fetch(`/api/semse/milestones/${encodeURIComponent(id)}/payment-governance`, {
+      cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    });
+    if (!response.ok) return null;
+    const { data } = await response.json();
+    if (data?.milestoneId !== id || typeof data.canRelease !== "boolean") return null;
+    const { fundingStatus } = data;
+    const funding: MilestoneFundingStatus | undefined =
+      fundingStatus === "funded" || fundingStatus === "missing_deposit" ||
+      fundingStatus === "insufficient_funds" || fundingStatus === "unverified" ? fundingStatus : undefined;
+    return { ready: data.canRelease === true && data.releaseStatus === "ready" && funding === "funded", funding };
+  } catch {
+    return null;
+  }
+}
+
 type JobEvidence = Record<string, unknown>;
 type JobPayment = Record<string, unknown>;
 type ReleaseCandidate = {
@@ -220,6 +241,7 @@ function presentValidationStatus(value?: string) {
 }
 
 export default function ClientJobDetailPage() {
+  const { language, t } = useLanguage();
   const params = useParams<{ jobId: string }>();
   const jobId = typeof params?.jobId === "string" ? params.jobId : "";
 
@@ -227,6 +249,9 @@ export default function ClientJobDetailPage() {
   const [bids, setBids] = useState<BidView[]>([]);
   const [acceptingBidId, setAcceptingBidId] = useState<string | null>(null);
   const [milestones, setMilestones] = useState<JobMilestone[]>([]);
+  const [releaseCheck, setReleaseCheck] = useState<{
+    jobId: string; milestones: JobMilestone[]; results: Record<string, JobReleaseReadiness | null>;
+  } | null>(null);
   const [escrow, setEscrow] = useState<Record<string, unknown> | null>(null);
   const [payments, setPayments] = useState<JobPayment[]>([]);
   const [evidence, setEvidence] = useState<JobEvidence[]>([]);
@@ -281,6 +306,39 @@ export default function ClientJobDetailPage() {
   useEffect(() => {
     void loadDetail();
   }, [loadDetail]);
+
+  useEffect(() => {
+    if (!jobId || loading) return;
+    const controller = new AbortController();
+    const ids = milestones.flatMap((item) => {
+      const id = asString(item.id);
+      return id && asString(item.status) === "APPROVED" ? [id] : [];
+    });
+    async function check() {
+      const results: Record<string, JobReleaseReadiness | null> = Object.create(null);
+      for (let offset = 0; offset < ids.length; offset += 8) {
+        if (controller.signal.aborted) return;
+        await Promise.all(ids.slice(offset, offset + 8).map(async (id) => {
+          results[id] = await fetchReleaseReadiness(id, controller.signal);
+        }));
+      }
+      if (!controller.signal.aborted) setReleaseCheck({ jobId, milestones, results });
+    }
+    void check();
+    return () => controller.abort();
+  }, [jobId, loading, milestones]);
+
+  const releaseResults = !loading && releaseCheck?.jobId === jobId && releaseCheck.milestones === milestones
+    ? releaseCheck.results : undefined;
+  const releaseCounts = Object.values(releaseResults ?? {}).reduce(
+    (counts, result) => ({
+      ready: counts.ready + Number(result?.ready === true),
+      unverified: counts.unverified + Number(result === null || result.funding === "unverified"),
+    }),
+    { ready: 0, unverified: 0 },
+  );
+  const releaseLabel = language === "en" ? "Ready for release" : "Listos para liberar";
+  const unverifiedLabel = language === "en" ? "Not verified" : "Sin verificar";
 
   const milestoneSummary = useMemo(() => {
     const approved = milestones.filter((item) => asString(item.status) === "APPROVED").length;
@@ -367,6 +425,7 @@ export default function ClientJobDetailPage() {
 
   async function confirmRelease(milestoneId: string) {
     if (pendingAction) return;
+    if (releaseResults?.[milestoneId]?.ready !== true) throw new Error(t("governance.action.recheck"));
     setPendingAction(`release:${milestoneId}`);
     setActionError(null);
     try {
@@ -538,7 +597,7 @@ export default function ClientJobDetailPage() {
         />
       ) : null}
 
-      {releaseCandidate ? (
+      {releaseCandidate && releaseResults?.[releaseCandidate.id]?.ready === true ? (
         <EscrowReleaseModal
           milestoneTitle={releaseCandidate.title}
           amount={releaseCandidate.amount}
@@ -963,7 +1022,13 @@ export default function ClientJobDetailPage() {
                   const milestoneTitle = asString(milestone.title) ?? "Hito";
                   const milestoneAmount = asNumber(milestone.amount) ?? 0;
                   const canReview = status === "SUBMITTED" || status === "AWAITING_REVIEW";
-                  const canRelease = status === "APPROVED";
+                  const readiness = releaseResults?.[milestoneId];
+                  const canRelease = status === "APPROVED" && readiness?.ready === true;
+                  const paymentStatusCopy = !releaseResults
+                    ? t("governance.loading")
+                    : !readiness
+                      ? t("governance.action.recheck")
+                      : milestoneFundingCopy(readiness.funding, language) ?? t("governance.status.blocked");
                   const isBusy = pendingAction?.includes(milestoneId);
                   return (
                     <div key={milestoneId} style={{ padding: "14px 16px", borderRadius: "14px", background: "var(--bg)", border: "1px solid var(--border)" }}>
@@ -1022,13 +1087,13 @@ export default function ClientJobDetailPage() {
                         </div>
                       ) : null}
 
+                      {status === "APPROVED" && !canRelease ? (
+                        <p data-testid={`client-job-payment-status-${milestoneId}`} role="status" style={{ color: "var(--muted)", fontSize: 12, marginTop: 12 }}>
+                          {paymentStatusCopy}
+                        </p>
+                      ) : null}
                       {canRelease ? (
                         <div style={{ marginTop: "12px" }}>
-                          {escrowStatus === "PENDING" && (
-                            <p style={{ color: "var(--muted)", fontSize: 12 }}>
-                              El hito está aprobado, pero el fondeo figura pendiente. La aprobación no confirma un pago.
-                            </p>
-                          )}
                           <button
                             data-testid={`client-job-open-release-confirmation-${milestoneId}`}
                             onClick={() => setReleaseCandidate({
@@ -1040,7 +1105,7 @@ export default function ClientJobDetailPage() {
                             disabled={isBusy}
                             style={{ padding: "8px 12px", borderRadius: "8px", border: "none", background: "var(--brand)", color: "#fff", fontSize: "12px", fontWeight: 700, cursor: "pointer" }}
                           >
-                            Liberar pago
+                            {language === "en" ? "Release payment" : "Liberar pago"}
                           </button>
                         </div>
                       ) : null}
@@ -1277,7 +1342,8 @@ export default function ClientJobDetailPage() {
             { label: "Aprobados", value: String(milestoneSummary.approved) },
             { label: "Totales", value: String(milestoneSummary.total) },
             { label: "Pendientes de review", value: String(milestones.filter((item) => ["SUBMITTED", "AWAITING_REVIEW"].includes(asString(item.status) ?? "")).length) },
-            { label: "Listos para release", value: String(milestones.filter((item) => (asString(item.status) ?? "") === "APPROVED").length) },
+            { label: releaseLabel, value: releaseResults || milestoneSummary.approved === 0 ? String(releaseCounts.ready) : "—" },
+            ...(releaseCounts.unverified > 0 ? [{ label: unverifiedLabel, value: String(releaseCounts.unverified) }] : []),
           ].map((item) => (
             <div key={item.label} style={drawerMetricStyle}>
               <div style={{ fontSize: "11px", color: "var(--muted)", marginBottom: "4px" }}>{item.label}</div>
