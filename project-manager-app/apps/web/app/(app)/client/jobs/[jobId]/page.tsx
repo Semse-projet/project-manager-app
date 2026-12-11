@@ -44,6 +44,7 @@ import { EscrowFundModal } from "../../../../components/payments/EscrowFundModal
 import { EscrowReleaseModal } from "../../../../components/payments/EscrowReleaseModal";
 import { NotificationBanner } from "../../../../components/notifications/NotificationBanner";
 import { useLanguage } from "@/lib/language-context";
+import { messageKey, UiMessageError } from "@/lib/ui-message";
 import { milestoneFundingCopy, type MilestoneFundingStatus } from "@/lib/milestone-funding-copy";
 import { CLIENT_ROUTES, clientDisputesHref } from "../../../../lib/client-routes";
 
@@ -425,7 +426,7 @@ export default function ClientJobDetailPage() {
 
   async function confirmRelease(milestoneId: string) {
     if (pendingAction) return;
-    if (releaseResults?.[milestoneId]?.ready !== true) throw new Error(t("governance.action.recheck"));
+    if (releaseResults?.[milestoneId]?.ready !== true) throw new UiMessageError(messageKey("governance.action.recheck"));
     setPendingAction(`release:${milestoneId}`);
     setActionError(null);
     try {
