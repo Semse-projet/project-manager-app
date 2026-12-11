@@ -14,6 +14,7 @@ import {
 import { buildChatHistory, buildWidgetChatRequest, classifyChatReply, describeChatFailure } from "../../../lib/prometeo-widget-chat";
 import { safeChatRoute, toChatActionViews, type ChatActionView } from "../../../lib/prometeo-chat-actions";
 import { requestEvidenceAnalysis, type EvidenceAnalysisState } from "../../../lib/prometeo-chat-evidence";
+import { invokePrometeoTool } from "../../semse-api";
 
 /** Tope de espera del chat real: pasado este tiempo la consulta termina como fallo visible, no queda colgada. */
 const CHAT_TIMEOUT_MS = 45_000;
@@ -135,7 +136,7 @@ export function PrometeoCopilot() {
         if (reply.kind === "answer") {
           if (real.threadId) setChatThreadId(real.threadId);
           // El widget solo puede ofrecer acciones con una pantalla a la que ir (la ruta se valida otra vez al pulsar).
-          const actions = toChatActionViews(real.proposedActions).filter((a) => a.route || a.kind === "analyze_evidence");
+          const actions = toChatActionViews(real.proposedActions).filter((a) => a.route || a.kind === "analyze_evidence" || a.confirmText);
           setMessages((prev) => [...prev, { id: newId(), role: "assistant", content: reply.text, ...(actions.length > 0 ? { actions } : {}) }]);
           flashMood("answered");
           return;
@@ -175,6 +176,24 @@ export function PrometeoCopilot() {
       setUsedActions((prev) => new Set(prev).add(key));
       setEvidenceResults((prev) => ({ ...prev, [key]: { state: "loading" } }));
       void requestEvidenceAnalysis(action.evidenceId).then((outcome) => setEvidenceResults((prev) => ({ ...prev, [key]: outcome })));
+      return;
+    }
+    if (action.confirmText) {
+      if (!window.confirm(action.confirmText)) return;
+      if ((action.kind === "approve_milestone" || action.kind === "propose_release") && !action.milestoneId) return;
+      if (action.kind === "send_client_message" && !action.body) return;
+      if (!action.registryNamespace || !action.registryTool) return;
+      setUsedActions((prev) => new Set(prev).add(`${messageId}:${action.id}`));
+      void invokePrometeoTool({
+        namespace: action.registryNamespace,
+        name: action.registryTool,
+        input: {
+          ...(action.milestoneId ? { milestoneId: action.milestoneId } : {}),
+          ...(action.body ? { body: action.body } : {}),
+          ...(action.projectId ? { projectId: action.projectId } : {}),
+          ...(action.jobId ? { jobId: action.jobId } : {}),
+        },
+      });
       return;
     }
     const route = safeChatRoute(action.route);

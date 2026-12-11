@@ -70,16 +70,19 @@ test("las líneas seguidas forman un solo párrafo", () => {
 
 test("la página del copiloto de proyecto pinta las respuestas con MarkdownLite y el chat nunca colapsa a 1 px", () => {
   const page = readFileSync(path.join(repoRoot, "apps/web/app/(app)/client/projects/[projectId]/copilot/page.tsx"), "utf8");
-  assert.match(page, /msg\.role === "assistant" \? <MarkdownLite text=\{msg\.content\} \/> : msg\.content/);
+  assert.match(page, /msg\.role === "assistant" \? <AssistantReply text=\{msg\.content\} \/> : msg\.content/);
   // Con `height` fijo y `minHeight: 0` el panel del chat medía 1 px en ventanas bajas y el campo quedaba recortado.
   assert.doesNotMatch(page, /gap: "16px", height: "calc\(100vh - 120px\)"/);
   assert.match(page, /gap: "16px", minHeight: "calc\(100vh - 120px\)"/);
   assert.match(page, /flex: 1, minHeight: 420,/);
   const component = readFileSync(path.join(repoRoot, "apps/web/app/components/prometeo/MarkdownLite.tsx"), "utf8");
   assert.doesNotMatch(component, /dangerouslySetInnerHTML/);
+  const reply = readFileSync(path.join(repoRoot, "apps/web/app/components/prometeo/AssistantReply.tsx"), "utf8");
+  assert.doesNotMatch(reply, /dangerouslySetInnerHTML/);
+  assert.match(reply, /MarkdownLite/);
 });
 
-test("el widget flotante también pinta las respuestas del asistente con MarkdownLite (los mensajes del usuario, como texto)", () => {
+test("el widget flotante también pinta las respuestas del asistente con AssistantReply (los mensajes del usuario, como texto)", () => {
   const chat = readFileSync(path.join(repoRoot, "apps/web/app/components/prometeo/CopilotChat.tsx"), "utf8");
-  assert.match(chat, /m\.role === "assistant" \? <MarkdownLite text=\{m\.content\} \/> : m\.content/);
+  assert.match(chat, /m\.role === "assistant" \? <AssistantReply text=\{m\.content\} \/> : m\.content/);
 });

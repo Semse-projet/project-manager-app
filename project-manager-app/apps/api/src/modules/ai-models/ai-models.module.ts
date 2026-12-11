@@ -14,6 +14,8 @@ import { AiModelRouterService } from "./router/ai-model-router.service.js";
 import { AiModelsController } from "./ai-models.controller.js";
 import { ChatActionsService } from "./chat-actions/chat-actions.service.js";
 import { ChatEvidenceChatService } from "./chat-evidence/chat-evidence-chat.service.js";
+import { PrometeoFeedbackService } from "./feedback/prometeo-feedback.service.js";
+import { PrometeoMemoryService } from "./memory/prometeo-memory.service.js";
 import { ChatEvidenceService } from "./chat-evidence/chat-evidence.service.js";
 import { OperationalContextService } from "./context/operational-context.service.js";
 import { PrometeoOrchestratorService } from "./orchestrator/prometeo-orchestrator.service.js";
@@ -35,6 +37,8 @@ import { DecisionLayerModule } from "./decision/decision-layer.module.js";
     ChatActionsService,
     ChatEvidenceService,
     ChatEvidenceChatService,
+    PrometeoFeedbackService,
+    PrometeoMemoryService,
   ],
   exports: [
     AiModelGatewayService,

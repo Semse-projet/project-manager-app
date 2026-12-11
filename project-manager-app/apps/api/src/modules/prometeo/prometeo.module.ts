@@ -1,8 +1,10 @@
-import { Module } from "@nestjs/common";
+import { Module, forwardRef } from "@nestjs/common";
 import { LLMModule } from "../../infrastructure/llm/llm.module.js";
 import { AgroModule } from "../agro/agro.module.js";
 import { FieldOpsModule } from "../field-ops/field-ops.module.js";
 import { GraphifyModule } from "../graphify/graphify.module.js";
+import { CommunicationsModule } from "../communications/communications.module.js";
+import { MilestonesModule } from "../milestones/milestones.module.js";
 import { PaymentsModule } from "../payments/payments.module.js";
 import { VisionModule } from "../vision/vision.module.js";
 import { ChunkerService } from "./chunker.service.js";
@@ -21,7 +23,7 @@ import { ToolGovernanceRepository } from "./tool-governance/tool-governance.repo
 import { ToolExecutionQueryService } from "./tool-governance/tool-execution-query.service.js";
 
 @Module({
-  imports: [ResourceScopeModule, LLMModule, GraphifyModule, FieldOpsModule, AgroModule, VisionModule, PaymentsModule],
+  imports: [ResourceScopeModule, LLMModule, GraphifyModule, FieldOpsModule, AgroModule, VisionModule, PaymentsModule, forwardRef(() => MilestonesModule), forwardRef(() => CommunicationsModule)],
   controllers: [PrometeoController],
   providers: [PrometeoAccessPolicy, PrometeoDocumentGrantService, ChunkerService, DocumentParserService, EmbeddingService, PrometeoRepository, PrometeoService, PrometeoToolExecutionService, TradeGuideService, ToolGovernanceRepository, ToolExecutionQueryService, BusinessOsToolsService],
   exports: [PrometeoService, EmbeddingService, ChunkerService, DocumentParserService, PrometeoToolExecutionService, TradeGuideService, ToolGovernanceRepository],

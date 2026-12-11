@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import {
   ConflictException,
   ForbiddenException,
@@ -9,6 +8,7 @@ import {
   UnprocessableEntityException
 } from "@nestjs/common";
 import { hasPermission } from "../../common/rbac.js";
+import { hashOpaqueToken, keyedHash, newOpaqueToken } from "../../common/opaque-token.js";
 import { hashPassword } from "../../common/auth-password.js";
 import { AuditService } from "../../infrastructure/audit/audit.service.js";
 import { EmailService } from "../../infrastructure/email/email.service.js";
@@ -81,7 +81,7 @@ export function maskEmail(email: string): string {
 }
 
 export function hashToken(token: string): string {
-  return crypto.createHash("sha256").update(token).digest("hex");
+  return hashOpaqueToken(token);
 }
 
 // Audit M6 / SEC-05: invitation contact hashes use a dedicated HMAC key with no
@@ -116,11 +116,11 @@ function assertInvitationSecureConfig(): void {
 }
 
 function hashContact(email: string): string {
-  return crypto.createHmac("sha256", invitationHashKey()).update(email).digest("hex");
+  return keyedHash(invitationHashKey(), email);
 }
 
 function newToken(): string {
-  return crypto.randomBytes(32).toString("base64url");
+  return newOpaqueToken();
 }
 
 function expiryFromNow(days: number): Date {
