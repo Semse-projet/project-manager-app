@@ -169,6 +169,8 @@ model Tenant {
   agentRunIdempotency           AgentRunIdempotency[]
   agentWorkPlans                AgentWorkPlan[]
   agentMemories                 AgentMemory[]
+  prometeoUserMemories          PrometeoUserMemory[]
+  prometeoReplyFeedback         PrometeoReplyFeedback[]
   agentSkills                   AgentSkill[]
   agentDelegations              AgentDelegation[]
   jobTasks                      JobTask[]
@@ -2381,6 +2383,23 @@ model AgentMemory {
   @@index([tenantId, retentionUntil])
 }
 
+/// Hechos que Prometeo recuerda entre sesiones. Siempre de un usuario dentro de su tenant.
+model PrometeoUserMemory {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String
+  projectId String?
+  kind      String
+  text      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId, updatedAt])
+  @@index([tenantId, userId, projectId])
+}
+
 /// Procedural memory for agents — inspired by Hermes skill_manager_tool.py.
 /// Each AgentSkill captures HOW to do a specific type of task from proven experience.
 /// General memory (AgentMemory) is broad. Skills are narrow and actionable.
@@ -2796,6 +2815,25 @@ model PrometeoChunkFeedback {
 
   @@index([tenantId, chunkId])
   @@index([tenantId, documentId])
+  @@index([tenantId, userId])
+}
+
+/// Valoración de una respuesta completa de Prometeo, con el contexto que la produjo.
+model PrometeoReplyFeedback {
+  id              String   @id @default(cuid())
+  tenantId        String
+  userId          String
+  rating          String
+  comment         String?
+  prompt          String
+  response        String
+  contextSnapshot String?
+  model           String?
+  createdAt       DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, rating, createdAt])
   @@index([tenantId, userId])
 }
 
