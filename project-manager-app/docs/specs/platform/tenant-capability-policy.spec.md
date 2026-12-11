@@ -25,6 +25,7 @@ related_files:
   - "apps/api/src/modules/domain-events/agent-trigger-router.service.ts"
   - "apps/worker/src/main.mjs"
   - "packages/auth/src/rbac.ts"
+  - "docs/architecture/ADR-040-ws01c-identity-organization-context.md"
 related_tests: []
 related_endpoints: []
 related_events: []
@@ -102,6 +103,10 @@ Para cada petición o trabajo que actúa en nombre de un tenant:
    Si cualquiera de los dos es restringido, se aplica la lista. Esto cubre S5
    (usuario con varias membresías) y S6 (actor de otro tenant que intenta actuar
    sobre datos del piloto; además `resource-scope.ts` ya impide cruzar tenants).
+   Compatibilidad con ADR-040 (decisión del propietario del 18-09-2026): el tenant
+   de la sesión solo puede **restar** capacidades, nunca concederlas. Lo que
+   autoriza sigue siendo la membresía del actor en la organización del recurso
+   más `rbac.ts`; esta política es un filtro adicional que solo deniega.
 4. Sin excepciones por rol: OPS_ADMIN, EVENT_CONSUMER, AGENT_RUNNER y cualquier
    identidad de servicio están sujetos a la misma lista (Y1c).
 5. Las rutas `@Public()` no tienen tenant y no cambian. Si una ruta pública escribe
