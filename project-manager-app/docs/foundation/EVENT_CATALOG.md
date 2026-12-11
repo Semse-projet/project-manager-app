@@ -561,6 +561,26 @@ Spec: `docs/specs/labor/weekly-reconciliation.spec.md` (v0.24, §10.22.3). Está
 - `labor_hours.final_approved`
 - `labor_hours.client_confirmed`
 
+## Labor — confirmación del dueño por correo (`labor.owner-email-confirmation`, PROPUESTOS)
+
+Spec: `docs/specs/labor/owner-email-confirmation.spec.md` (DRAFT v0.1). **Propuestos, no emitidos, pendientes de aprobación.** Los nombres viven en `apps/api/src/modules/labor-engine/owner-review/owner-review.events.ts`; nadie los emite hasta que el spec se apruebe. Reutiliza `labor_hours.final_approved`. Ningún payload lleva tarifas, montos, ubicación, notas, motivos libres, correos ni EIN.
+
+- `owner_review.requested`
+- `owner_review.attested`
+- `owner_review.returned`
+- `owner_review.reminders_paused`
+- `crew_work_plan.confirmed`
+- `crew_work_plan.changed`
+- `crew_work_plan.expired`
+- `owner_notice.published`
+- `owner_notice.acknowledged`
+- `owner_referral.sent`
+- `owner_referral.accepted`
+- `owner_referral.declined`
+- `org_authority.granted`
+- `business_identity.ein_submitted`
+- `business_identity.ein_checked`
+
 ## Business OS — cuadrillas y obras (BO-07)
 
 - `worksite.created`

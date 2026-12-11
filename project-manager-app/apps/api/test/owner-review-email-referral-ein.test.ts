@@ -1,0 +1,110 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildOwnerReviewEmail, escapeHtml } from "../dist/modules/labor-engine/owner-review/owner-review-email.js";
+import { createOwnerReferral, normalizeOwnerEmail, referralContactHash, resendOwnerReferral, respondToOwnerReferral } from "../dist/modules/labor-engine/owner-review/owner-referral.js";
+import { aggregateEinChecks, einFingerprint, maskEin, normalizeEin, redactForModel, signEinReport } from "../dist/modules/labor-engine/owner-review/ein-verification.js";
+import { OWNER_REVIEW_EVENT_NAMES } from "../dist/modules/labor-engine/owner-review/owner-review.events.js";
+
+const link = (label: string) => ({ label, url: `https://app.semse.example/owner-review#t=${label}` });
+const sheet = (overdue: boolean) => ({
+  periodLabel: "10 al 16 de diciembre",
+  workerCount: 4,
+  totalHoursLabel: "152 h 30 min",
+  complete: true,
+  manifestSha256: "a".repeat(64),
+  overdue,
+  approve: link("Aprobar"),
+  returnLink: link("Devolver"),
+});
+const baseEmail = {
+  kind: "weekly" as const,
+  cycleId: "c1",
+  cycleDate: "2026-12-17",
+  sendSeq: 0,
+  ownerFirstName: "Alex",
+  orgName: "Cuadrilla Demo",
+  managerName: "Encargado",
+  previousPending: null,
+  timesheet: sheet(false),
+  planDays: [{ day: "2026-12-18", dayLabel: "Viernes 18", startLabel: "7:00", crewLabel: "4 personas", confirm: link("Confirmar"), decline: link("No se trabaja"), changeStart: link("Cambiar hora") }],
+  notices: [{ title: "Aviso", body: "Traer <casco>" }],
+  invitation: null,
+  manifestJsonl: "{}\n",
+};
+const KEY = "k".repeat(32);
+
+test("correo: orden de secciones, escape de HTML, adjunto y clave de idempotencia", () => {
+  const email = buildOwnerReviewEmail({ ...baseEmail, previousPending: sheet(true) });
+  assert.ok(email.text.indexOf("Planilla anterior todavía pendiente") < email.text.indexOf("Planilla de esta semana"));
+  assert.ok(email.text.indexOf("Planilla de esta semana") < email.text.indexOf("Plan de trabajo"));
+  assert.ok(email.text.indexOf("Plan de trabajo") < email.text.indexOf("Avisos"));
+  assert.ok(email.html.includes("Traer &lt;casco&gt;"));
+  assert.equal(email.html.includes("<casco>"), false);
+  assert.match(email.subject, /^Pendiente: /);
+  assert.equal(email.idempotencyKey, "owner-review/c1/weekly/0");
+  assert.equal(email.attachments[0].filename, "planilla-2026-12-17.jsonl");
+  assert.equal(escapeHtml(`"&'`), "&quot;&amp;&#39;");
+});
+
+test("correo: los recordatorios avisan que los enlaces viejos ya no sirven y exigen https", () => {
+  const reminder = buildOwnerReviewEmail({ ...baseEmail, kind: "reminder", sendSeq: 2, timesheet: sheet(true) });
+  assert.match(reminder.text, /ya no sirven/);
+  assert.match(reminder.subject, /planilla atrasada/);
+  assert.throws(() => buildOwnerReviewEmail({ ...baseEmail, kind: "reminder", sendSeq: 0 }));
+  assert.throws(() => buildOwnerReviewEmail({ ...baseEmail, timesheet: { ...sheet(false), approve: { label: "x", url: "http://x.example" } } }));
+  assert.throws(() => buildOwnerReviewEmail({ ...baseEmail, timesheet: null, planDays: [], notices: [] }));
+});
+
+test("invitación al patrón: una activa por contacto, reenvío rota el token, baja respetada", () => {
+  assert.equal(normalizeOwnerEmail(" Owner@Example.COM "), "owner@example.com");
+  const contactHash = referralContactHash(KEY, "owner@example.com");
+  assert.equal(contactHash, referralContactHash(KEY, "OWNER@example.com"));
+  const now = new Date("2026-12-17T17:00:00Z");
+  const first = createOwnerReferral([], { id: "r1", tenantId: "t", workerRef: "w1", invitedByRef: "m", contactHash }, now);
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  assert.deepEqual(createOwnerReferral([first.referral], { id: "r2", tenantId: "t", workerRef: "w1", invitedByRef: "m", contactHash }, now), { ok: false, reason: "ACTIVE_REFERRAL_EXISTS" });
+  assert.deepEqual(resendOwnerReferral(first.referral, now), { ok: false, reason: "RESEND_TOO_SOON" });
+  const resent = resendOwnerReferral(first.referral, new Date(now.getTime() + 2 * 86_400_000));
+  assert.equal(resent.ok, true);
+  if (!resent.ok) return;
+  assert.deepEqual(respondToOwnerReferral(resent.referral, first.token, "accept", now), { ok: false, reason: "TOKEN_MISMATCH" });
+  const optOut = respondToOwnerReferral(resent.referral, resent.token, "opt_out", new Date(now.getTime() + 30 * 86_400_000));
+  assert.equal(optOut.ok, true);
+  if (!optOut.ok) return;
+  assert.deepEqual(createOwnerReferral([optOut.referral], { id: "r3", tenantId: "t", workerRef: "w2", invitedByRef: "m", contactHash }, now), { ok: false, reason: "OPTED_OUT" });
+  assert.throws(() => referralContactHash("corta", "owner@example.com"));
+});
+
+test("EIN: formato, prefijos imposibles, máscara, huella y redacción antes del modelo", () => {
+  const parsed = normalizeEin("12-3456789");
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(maskEin(parsed.ein), "XX-XXX6789");
+  assert.equal(einFingerprint(KEY, parsed.ein), einFingerprint(KEY, (normalizeEin("123456789") as any).ein));
+  assert.deepEqual(normalizeEin("00-1234567"), { ok: false, reason: "EIN_PREFIX" });
+  assert.deepEqual(normalizeEin("12-345678"), { ok: false, reason: "EIN_FORMAT" });
+  assert.equal(redactForModel("EIN 12-3456789 y SSN 123-45-6789"), "EIN [REDACTED_EIN] y SSN [REDACTED_SSN]");
+});
+
+test("EIN: veredicto y los cuatro controles de la firma del encargado", () => {
+  const pass = [{ id: "format", outcome: "pass", detail: "" }, { id: "duplicate", outcome: "pass", detail: "" }, { id: "name_match", outcome: "pass", detail: "" }] as any;
+  assert.equal(aggregateEinChecks(pass).verdict, "pass_ready");
+  assert.equal(aggregateEinChecks([...pass.slice(0, 2), { id: "name_match", outcome: "warn", detail: "" }]).verdict, "needs_review");
+  assert.equal(aggregateEinChecks(pass.slice(0, 2)).verdict, "needs_review");
+  assert.equal(aggregateEinChecks([...pass, { id: "duplicate", outcome: "fail", detail: "" }]).verdict, "blocked");
+  const now = new Date("2026-12-17T17:00:00Z");
+  const sign = { signerRole: "manager" as const, ownerNoticeQueued: true, externalReviewerCopyQueued: true, now };
+  assert.deepEqual(signEinReport({ ...sign, verdict: "blocked" }), { ok: false, reason: "VERDICT_BLOCKED" });
+  assert.deepEqual(signEinReport({ ...sign, verdict: "needs_review" }), { ok: false, reason: "REASON_REQUIRED" });
+  assert.deepEqual(signEinReport({ ...sign, verdict: "pass_ready", ownerNoticeQueued: false }), { ok: false, reason: "OWNER_NOTICE_REQUIRED" });
+  assert.deepEqual(signEinReport({ ...sign, verdict: "pass_ready", externalReviewerCopyQueued: false }), { ok: false, reason: "EXTERNAL_COPY_REQUIRED" });
+  const ok = signEinReport({ ...sign, verdict: "needs_review", reason: "Nombre comercial distinto del legal, confirmado por teléfono" });
+  assert.equal(ok.ok, true);
+  if (ok.ok) assert.equal(ok.grantExpiresAt.toISOString(), "2027-12-17T17:00:00.000Z");
+});
+
+test("los nombres de evento propuestos siguen el formato dominio.accion del catálogo", () => {
+  for (const name of OWNER_REVIEW_EVENT_NAMES) assert.match(name, /^[a-z_]+\.[a-z_]+$/);
+  assert.equal(new Set(OWNER_REVIEW_EVENT_NAMES).size, OWNER_REVIEW_EVENT_NAMES.length);
+});
