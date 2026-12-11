@@ -358,3 +358,60 @@ dbTest("G2-REPORT: parte diario (D4) — genera el supervisor, revisa y publica 
     await rejectsWith(reports.listForCrew(w.A.boss, w.crewA), 404, "flag apagada");
   });
 });
+
+dbTest("T05-EXPORT: CSV solo de un parte PUBLISHED, sin trabajadores ni otras orgs/tenants, con hash y auditoría", async () => {
+  await withWorld(async (w) => {
+    const { hashSnapshot } = await import("../dist/modules/daily-reports/daily-reports.service.js");
+    const reports = w.services.reports;
+    const day = "2026-11-22";
+    await w.prisma.userProfile.createMany({ data: [
+      { userId: w.u.ana, displayName: "Persona Ana" },
+      { userId: w.u.sup, displayName: "Persona Supervisor" },
+      { userId: w.u.boss, displayName: "Persona Dueño" }
+    ] });
+    // Datos sensibles en el registro que nunca deben salir en el archivo.
+    await w.prisma.timeEntry.create({ data: {
+      tenantId: w.tA, orgId: w.orgA, createdBy: w.u.ana, status: "completed",
+      startedAt: at(`${day}T08:00:00Z`), endedAt: at(`${day}T16:00:00Z`), breakMinutes: 30,
+      hourlyRate: "99.99", location: "Calle Secreta 123", checkInLatitude: "30.4383000", checkInLongitude: "-84.2807000"
+    } });
+
+    const generated = await reports.generate(w.A.sup, w.crewA, rid(), { reportDate: day });
+    const reportId = (generated as { reportId: string }).reportId;
+    await rejectsWith(reports.exportPublished(w.A.boss, w.crewA, day, rid()), 409, "exportar un DRAFT");
+    await reports.review(w.A.boss, reportId, "APPROVE", undefined, rid());
+    await rejectsWith(reports.exportPublished(w.A.boss, w.crewA, day, rid()), 409, "exportar un REVIEWED");
+    await reports.publish(w.A.boss, reportId, rid());
+
+    await rejectsWith(reports.exportPublished(w.A.ana, w.crewA, day, rid()), 403, "trabajador (E-03)");
+    await rejectsWith(reports.exportPublished(w.A.outsider, w.crewA, day, rid()), 404, "OPS_ADMIN en sesión sin membresía");
+    await rejectsWith(reports.exportPublished(w.A.ghost, w.crewA, day, rid()), 404, "gestor SUSPENDED");
+    await rejectsWith(reports.exportPublished(w.A.bossA2, w.crewA, day, rid()), 404, "dueño de otra org de la misma tenant");
+    await rejectsWith(reports.exportPublished(w.B.boss, w.crewA, day, rid()), 404, "dueño de otra tenant");
+    await rejectsWith(reports.exportPublished(w.A.boss, w.crewA, "2026-11-23", rid()), 404, "parte inexistente");
+
+    const out = await reports.exportPublished(w.A.boss, w.crewA, day, rid());
+    const row = await w.prisma.dailyReport.findUniqueOrThrow({ where: { id: reportId } });
+    assert.equal(out.contentHash, row.contentHash);
+    assert.equal(hashSnapshot(row.snapshot), out.contentHash, "el hash del snapshot exportado coincide");
+    assert.ok(out.content.includes("# empresa: G2 Org A\n"));
+    assert.ok(out.content.includes("# cuadrilla: Cuadrilla A\n"));
+    assert.ok(out.content.includes("# generadoPor: Persona Supervisor\n"));
+    assert.ok(out.content.includes("# revisadoPor: Persona Dueño\n"));
+    assert.ok(out.content.includes(`Persona Ana,${w.u.ana},`), "E-01: nombre de la persona");
+    assert.ok(out.content.includes(",450,completed,no\n"), "8 h menos 30 min de descanso");
+    for (const leak of ["99.99", "Calle Secreta", "30.4383", "-84.2807", "MXN"]) {
+      assert.ok(!out.content.includes(leak), `no exporta ${leak}`);
+    }
+    const audits = await w.prisma.auditLog.findMany({ where: { tenantId: w.tA, action: "daily_report.exported" } });
+    assert.equal(audits.length, 1, "una sola auditoría: los intentos denegados no exportan");
+    assert.equal(audits[0].entityId, reportId);
+    assert.equal(audits[0].actorUserId, w.u.boss);
+
+    // El supervisor de la cuadrilla también puede exportar.
+    await reports.exportPublished(w.A.sup, w.crewA, day, rid());
+
+    process.env.SEMSE_DAILY_REPORTS_ENABLED = "false";
+    await rejectsWith(reports.exportPublished(w.A.boss, w.crewA, day, rid()), 404, "flag apagada");
+  });
+});

@@ -62,6 +62,7 @@ const COPY = {
     approve: "Aprobar",
     returnIt: "Devolver",
     publish: "Publicar",
+    exportCsv: "Descargar parte publicado (CSV)",
     note: "Nota de revisión (obligatoria al devolver)",
     status: { DRAFT: "Borrador", REVIEWED: "Revisado", PUBLISHED: "Publicado" } as Record<string, string>,
     hoursShort: "h",
@@ -96,6 +97,7 @@ const COPY = {
     approve: "Approve",
     returnIt: "Return",
     publish: "Publish",
+    exportCsv: "Download published report (CSV)",
     note: "Review note (required when returning)",
     status: { DRAFT: "Draft", REVIEWED: "Reviewed", PUBLISHED: "Published" } as Record<string, string>,
     hoursShort: "h",
@@ -402,6 +404,15 @@ export function DailyReportPanel({ mode }: { mode: "supervisor" | "manager" }) {
                   >
                     {c.publish}
                   </Button>
+                ) : null}
+                {selected.status === "PUBLISHED" ? (
+                  // T-05: la API revalida el alcance y solo entrega partes PUBLICADOS.
+                  <a
+                    href={`/api/semse/crews/${encodeURIComponent(crewId)}/daily-reports/${encodeURIComponent(selected.reportDate)}/export`}
+                    download
+                  >
+                    {c.exportCsv}
+                  </a>
                 ) : null}
               </div>
             </Panel>
