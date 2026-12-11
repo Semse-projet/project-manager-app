@@ -14,11 +14,12 @@ function actorHeaders() {
 }
 
 function createController(output = "Respuesta del especialista, sin tabla de hitos.") {
-  const calls = { generate: 0, synthetic: [] as Array<Record<string, unknown>> };
+  const calls = { generate: 0, maxTokens: undefined as number | undefined, synthetic: [] as Array<Record<string, unknown>> };
   const controller = new AiModelsController(
     {
-      async generate() {
+      async generate(request: { maxTokens?: number }) {
         calls.generate += 1;
+        calls.maxTokens = request?.maxTokens;
         return {
           success: true,
           output,
@@ -119,7 +120,7 @@ test("a project report without planning data still asks for a selected project",
 });
 
 test("HTML from the model is sanitized before the client sees it", async () => {
-  const { controller } = createController(
+  const { controller, calls } = createController(
     `<div style="font-family: Arial, sans-serif" onclick="alert(1)"><script>alert(1)</script><p>Hola</p></div>`,
   );
   const result = await controller.prometeoChat(
@@ -132,4 +133,19 @@ test("HTML from the model is sanitized before the client sees it", async () => {
   assert.equal(result.data.response.includes("<script"), false);
   assert.equal(result.data.response.includes("onclick"), false);
   assert.match(result.data.response, /Hola/);
+  assert.equal(calls.maxTokens, 8192);
+});
+
+test("a reply cut mid-attribute does not leak the raw tag", async () => {
+  const { controller } = createController(
+    `<div style="font-family: Arial, sans-serif"><p>Contingenciatd style="padding: 10px; border-bottom:</p>`,
+  );
+  const result = await controller.prometeoChat(
+    { headers: actorHeaders() } as never,
+    { message: "¿Cuáles son tus capacidades de cotización?", agentId: "assistant" },
+  );
+  assert.equal(result.data.response.includes("border-bottom"), false);
+  assert.equal(result.data.response.includes("td style"), false);
+  assert.match(result.data.response, /Contingencia/);
+  assert.equal(result.data.route.intent, "estimate_generation");
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { createElement, type CSSProperties, type ReactNode } from "react";
-import { looksLikePrometeoHtml, parsePrometeoHtml, sanitizePrometeoHtml, type PrometeoHtmlNode } from "@semse/shared/prometeo-html";
+import { parsePrometeoHtml, presentPrometeoReply, shouldRenderPrometeoHtml, type PrometeoHtmlNode } from "@semse/shared/prometeo-html";
 import { MarkdownLite } from "./MarkdownLite";
 
 function renderNode(node: PrometeoHtmlNode, key: number): ReactNode {
@@ -12,7 +12,7 @@ function renderNode(node: PrometeoHtmlNode, key: number): ReactNode {
 
 /** HTML de Prometeo se pinta como árbol React (la misma idea que MarkdownLite: sin innerHTML). El resto sigue en MarkdownLite. */
 export function AssistantReply({ text }: { text: string }) {
-  const safe = sanitizePrometeoHtml(text);
-  if (!looksLikePrometeoHtml(safe)) return <MarkdownLite text={text} />;
+  const safe = presentPrometeoReply(text);
+  if (!shouldRenderPrometeoHtml(safe)) return <MarkdownLite text={safe} />;
   return <>{parsePrometeoHtml(safe).map((node, index) => renderNode(node, index))}</>;
 }

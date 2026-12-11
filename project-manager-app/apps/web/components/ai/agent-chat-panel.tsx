@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
-import { looksLikePrometeoHtml } from "@semse/shared/prometeo-html";
+import { shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
 import { AssistantReply } from "../../app/components/prometeo/AssistantReply";
 import {
   chatWithPrometeo,
@@ -401,7 +401,23 @@ function EvidenceAnalysisResult({ result }: { result: EvidenceAnalysisState }) {
   );
 }
 
-function StructuredResponseCards({ message, color }: { message: ChatMessage; color: string }) {
+function usePrometeoDebugDetails(): boolean {
+  const pathname = usePathname();
+  const [debug, setDebug] = useState(false);
+  useEffect(() => {
+    const onAdminRoute = (pathname ?? "").startsWith("/admin");
+    let cookieAdmin = false;
+    try {
+      cookieAdmin = document.cookie.split(";").some((part) => part.trim().startsWith("semse_app_role=admin"));
+    } catch {
+      cookieAdmin = false;
+    }
+    setDebug(onAdminRoute || cookieAdmin);
+  }, [pathname]);
+  return debug;
+}
+
+function StructuredResponseCards({ message, color, debug }: { message: ChatMessage; color: string; debug: boolean }) {
   const actions = (message.proposedActions ?? []).filter((action) => action.namespace !== "chat");
   const mission = message.mission;
   const blocks = message.blocks ?? [];
@@ -413,10 +429,28 @@ function StructuredResponseCards({ message, color }: { message: ChatMessage; col
     && !(mission && block.type === "mission_status")
   ));
 
-  if (!mission && actions.length === 0 && blocks.length === 0 && results.length === 0 && citations.length === 0) return null;
+  const hasDebug = Boolean(mission) || actions.length > 0 || genericBlocks.length > 0 || results.length > 0 || citations.length > 0;
+  if (!attachmentBlock && !(debug && hasDebug)) return null;
 
   return (
     <div style={{ marginTop: 8, display: "grid", gap: 8, width: "min(620px, 100%)" }}>
+      {attachmentBlock && (
+        <div style={{
+          border: "1px solid rgba(255,255,255,0.10)",
+          background: "rgba(255,255,255,0.035)",
+          borderRadius: 12,
+          padding: "10px 12px",
+          fontSize: 11,
+          color: "rgba(255,255,255,0.58)",
+        }}>
+          <strong style={{ color: "rgba(255,255,255,0.75)" }}>{attachmentBlock.title ?? "Adjuntos"}</strong>
+          {attachmentBlock.summary ? <div style={{ marginTop: 4 }}>{attachmentBlock.summary}</div> : null}
+        </div>
+      )}
+      {debug && hasDebug ? (
+        <details>
+          <summary style={{ cursor: "pointer", fontSize: 11, color: "rgba(255,255,255,0.5)" }}>Detalles</summary>
+          <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
       {mission && (
         <div style={{
           border: "1px solid rgba(255,255,255,0.10)",
@@ -446,20 +480,6 @@ function StructuredResponseCards({ message, color }: { message: ChatMessage; col
               </div>
             ))}
           </div>
-        </div>
-      )}
-
-      {attachmentBlock && (
-        <div style={{
-          border: "1px solid rgba(255,255,255,0.10)",
-          background: "rgba(255,255,255,0.035)",
-          borderRadius: 12,
-          padding: "10px 12px",
-          fontSize: 11,
-          color: "rgba(255,255,255,0.58)",
-        }}>
-          <strong style={{ color: "rgba(255,255,255,0.75)" }}>{attachmentBlock.title ?? "Adjuntos"}</strong>
-          {attachmentBlock.summary ? <div style={{ marginTop: 4 }}>{attachmentBlock.summary}</div> : null}
         </div>
       )}
 
@@ -570,6 +590,9 @@ function StructuredResponseCards({ message, color }: { message: ChatMessage; col
           })}
         </div>
       )}
+          </div>
+        </details>
+      ) : null}
     </div>
   );
 }
@@ -754,6 +777,7 @@ export function AgentChatPanel() {
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const attachmentDraftsRef = useRef<AttachmentDraft[]>([]);
   const pathname = usePathname();
+  const showDebug = usePrometeoDebugDetails();
   const router = useRouter();
   const [usedChatActions, setUsedChatActions] = useState<ReadonlySet<string>>(new Set());
   const [evidenceResults, setEvidenceResults] = useState<Readonly<Record<string, EvidenceAnalysisState>>>({});
@@ -1041,7 +1065,7 @@ export function AgentChatPanel() {
               <div style={{ fontWeight: 800, fontSize: 16, color: agent.color }}>{agent.name}</div>
               <div style={{ fontSize: 12, color: "rgba(255,255,255,0.45)" }}>{agent.desc}</div>
             </div>
-            {lastReplyMeta?.route && (
+            {showDebug && lastReplyMeta?.route && (
               <div style={{ marginLeft: "auto", fontSize: 11, color: "rgba(100,200,255,0.6)", textAlign: "right" }}>
                 via {lastReplyMeta.route.primaryAgent} · {lastReplyMeta.mode}
                 {lastReplyMeta.provider ? ` · ${lastReplyMeta.provider}` : ""}
@@ -1076,10 +1100,10 @@ export function AgentChatPanel() {
                   )}
                   <div
                     style={{
-                      maxWidth: message.role === "assistant" && looksLikePrometeoHtml(displayText(message.content)) ? "100%" : "75%",
+                      maxWidth: message.role === "assistant" && shouldRenderPrometeoHtml(displayText(message.content)) ? "100%" : "75%",
                       padding: "12px 16px", borderRadius: 18, fontSize: 14,
                       lineHeight: 1.7,
-                      whiteSpace: message.role === "assistant" && looksLikePrometeoHtml(displayText(message.content)) ? "normal" : "pre-wrap",
+                      whiteSpace: message.role === "assistant" && shouldRenderPrometeoHtml(displayText(message.content)) ? "normal" : "pre-wrap",
                       background: message.role === "user"
                         ? `linear-gradient(135deg, ${agent.color}33, ${agent.color}22)`
                         : "rgba(255,255,255,0.06)",
@@ -1106,7 +1130,7 @@ export function AgentChatPanel() {
                 )}
                 {message.role === "assistant" && (
                   <div style={{ marginLeft: 42 }}>
-                    <StructuredResponseCards message={message} color={agent.color} />
+                    <StructuredResponseCards message={message} color={agent.color} debug={showDebug} />
                     <ChatActionButtons
                       actions={toChatActionViews(message.proposedActions)}
                       used={(actionId) => usedChatActions.has(`${message.id}:${actionId}`)}

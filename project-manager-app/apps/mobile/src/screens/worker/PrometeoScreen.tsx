@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { WebView } from "react-native-webview";
-import { looksLikePrometeoHtml, prometeoHtmlToPlain, sanitizePrometeoHtml } from "@semse/shared/prometeo-html";
+import { presentPrometeoReply, prometeoHtmlToPlain, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { chatWithPrometeo, type PrometeoChatResponse } from "../../api/prometeo";
 import { useTheme } from "../../theme/theme";
@@ -22,9 +22,9 @@ export default function PrometeoScreen(_props: Props) {
   </ScrollView>;
 }
 function PrometeoReply({ response, styles }: { response: string; styles: ReturnType<typeof buildStyles> }) {
-  const safe = sanitizePrometeoHtml(response);
-  if (!looksLikePrometeoHtml(safe)) {
-    return <View style={styles.response}><Text style={styles.responseLabel}>Respuesta</Text><Text style={styles.responseText}>{response}</Text></View>;
+  const safe = presentPrometeoReply(response);
+  if (!shouldRenderPrometeoHtml(safe)) {
+    return <View style={styles.response}><Text style={styles.responseLabel}>Respuesta</Text><Text style={styles.responseText}>{safe}</Text></View>;
   }
   const document = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0">${safe}</body></html>`;
   return <View style={styles.response}>

@@ -33,6 +33,8 @@ test("orchestrator classifies estimate request as estimate_generation", () => {
   assert.equal(service.classifyIntent("Hazme un estimado para reparar el techo"), "estimate_generation");
   assert.equal(service.classifyIntent("Crea un estimado para trabajo de construcción"), "estimate_generation");
   assert.equal(service.classifyIntent("Prepara el estimado para este cliente"), "estimate_generation");
+  assert.equal(service.classifyIntent("¿Cuáles son tus capacidades de cotización?"), "estimate_generation");
+  assert.equal(service.classifyIntent("Quiero una cotizacion para el baño"), "estimate_generation");
 });
 
 test("orchestrator classifies materials question as materials_list", () => {
