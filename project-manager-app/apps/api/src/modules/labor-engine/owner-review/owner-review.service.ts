@@ -10,12 +10,17 @@ import { AuditService } from "../../../infrastructure/audit/audit.service.js";
 import { EmailService } from "../../../infrastructure/email/email.service.js";
 import { SemseLoggerService } from "../../../infrastructure/observability/semse-logger.service.js";
 import { PrismaService } from "../../../infrastructure/prisma/prisma.service.js";
+import { NotificationsService } from "../../notifications/notifications.service.js";
 import { isValidTimeZone } from "../labor-summary-timezone.js";
 import { isOwnerEmailApprovalEnabled } from "./owner-review.flags.js";
 import { OwnerReviewRepository } from "./owner-review.repository.js";
 import {
   actOnOwnerLink,
+  addManagerNotice,
   pauseCycleReminders,
+  previewReferral,
+  respondReferral,
+  type PostedOwnerNotice,
   prepareNewCycle,
   previewOwnerLink,
   sendCycleEmail,
@@ -39,6 +44,17 @@ export function resolveOwnerReviewWebBase(env: Record<string, string | undefined
   return (env.SEMSE_WEB_BASE_URL?.trim() || "https://semseproject.com").replace(/\/+$/, "");
 }
 
+export const OWNER_REFERRAL_HASH_KEY_ENV = "SEMSE_OWNER_REFERRAL_HASH_KEY";
+
+/**
+ * Clave HMAC dedicada para el contacto de las invitaciones. Sin clave (o con una de menos de
+ * 32 caracteres) el correo sale igual, pero sin invitación: nunca se guarda el correo en claro.
+ */
+export function resolveOwnerReferralHashKey(env: Record<string, string | undefined> = process.env): string | null {
+  const value = env[OWNER_REFERRAL_HASH_KEY_ENV]?.trim();
+  return value && value.length >= 32 ? value : null;
+}
+
 /**
  * Confirmación por correo del dueño: el encargado crea el ciclo de la semana, el correo
  * sale el jueves con recordatorios, y el dueño responde con enlaces de un solo uso.
@@ -53,13 +69,14 @@ export class OwnerReviewService {
     private readonly audit: AuditService,
     private readonly email: EmailService,
     private readonly logger: SemseLoggerService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private deps(): FlowDeps {
     const mailer: OwnerReviewMailer = {
       send: (input) => this.email.send(input),
     };
-    return { store: this.repository, mailer, webBaseUrl: resolveOwnerReviewWebBase() };
+    return { store: this.repository, mailer, webBaseUrl: resolveOwnerReviewWebBase(), referralHashKey: resolveOwnerReferralHashKey() };
   }
 
   private assertEnabled(): void {
@@ -170,7 +187,7 @@ export class OwnerReviewService {
   async getCycle(actor: OwnerReviewActor, orgId: string, cycleId: string) {
     this.assertEnabled();
     await this.requireCycle(actor, orgId, cycleId);
-    const view = await this.repository.managerView(cycleId);
+    const [view, extras] = await Promise.all([this.repository.managerView(cycleId), this.repository.noticesAndInvitation(cycleId)]);
     if (!view) throw new NotFoundException();
     const progress = view.row.progressJson as unknown as CycleProgress;
     const pending = pendingAt(cycleDefinition(view.row.cycleDate, view.row.timeZone), progress, new Date());
@@ -189,6 +206,10 @@ export class OwnerReviewService {
       lastSentAt: view.row.lastSentAt,
       nextSendAt: view.row.nextSendAt,
       returnReason: view.row.returnReason,
+      notices: extras?.notices ?? [],
+      invitation: extras?.invitation ?? { workerUserId: null, referral: null },
+      crewMembers: extras?.crewMembers ?? [],
+      invitationKeyConfigured: resolveOwnerReferralHashKey() !== null,
       ledger: {
         entries: view.ledger.map((entry) => ({ seq: entry.seq, eventName: entry.eventName, actor: entry.actor, occurredAt: entry.occurredAt })),
         integrity: verifyLedgerChain(view.ledger),
@@ -225,6 +246,37 @@ export class OwnerReviewService {
     return { cycleId, paused: true };
   }
 
+  /** Aviso del encargado para el dueño; sale en el siguiente correo con su botón "Enterado". */
+  async postNotice(actor: OwnerReviewActor, orgId: string, cycleId: string, body: string, requestId: string) {
+    this.assertEnabled();
+    await this.requireCycle(actor, orgId, cycleId);
+    const outcome = await addManagerNotice({ store: this.repository }, { cycleId, body, userId: actor.userId }, new Date());
+    if (!outcome.ok) {
+      if (outcome.reason === "NOT_FOUND") throw new NotFoundException();
+      if (outcome.reason === "CONFLICT") throw new ConflictException("CYCLE_CHANGED");
+      throw new UnprocessableEntityException(outcome.reason);
+    }
+    // El texto del aviso no va a la auditoría.
+    await this.record(actor, orgId, "owner_review.notice_posted", cycleId, requestId, { noticeId: outcome.noticeId });
+    return { cycleId, noticeId: outcome.noticeId };
+  }
+
+  /** Activa (con un trabajador de la cuadrilla) o quita la invitación del primer correo. */
+  async setInvitation(actor: OwnerReviewActor, orgId: string, cycleId: string, workerUserId: string | null, requestId: string) {
+    this.assertEnabled();
+    await this.requireCycle(actor, orgId, cycleId);
+    const view = await this.repository.noticesAndInvitation(cycleId);
+    if (!view) throw new NotFoundException();
+    if (workerUserId) {
+      const cycle = await this.repository.getCycle(cycleId);
+      if (!cycle || !(await this.repository.isActiveCrewMember(cycle.crewId, workerUserId))) throw new UnprocessableEntityException("WORKER_NOT_IN_CREW");
+    }
+    const result = await this.repository.setInvitationWorker(cycleId, workerUserId);
+    if (result === "ALREADY_SENT") throw new UnprocessableEntityException("ALREADY_SENT");
+    await this.record(actor, orgId, "owner_review.invitation_set", cycleId, requestId, { workerUserId, keyConfigured: resolveOwnerReferralHashKey() !== null });
+    return { cycleId, workerUserId, keyConfigured: resolveOwnerReferralHashKey() !== null };
+  }
+
   // ── Dueño (enlace del correo, sin sesión) ─────────────────────────────────
 
   async preview(token: string) {
@@ -235,7 +287,45 @@ export class OwnerReviewService {
   async act(input: ActInput) {
     this.assertEnabled();
     const outcome = await actOnOwnerLink({ store: this.repository }, input, new Date());
-    if (!outcome.ok) this.logger.warn("owner_review.act rejected", { reason: outcome.reason });
+    if (!outcome.ok) {
+      this.logger.warn("owner_review.act rejected", { reason: outcome.reason });
+      return outcome;
+    }
+    // El aviso del dueño se reparte aquí y nunca vuelve en la respuesta pública.
+    const { ownerNotice, ...publicOutcome } = outcome;
+    if (ownerNotice) await this.deliverOwnerNotice(ownerNotice);
+    return publicOutcome;
+  }
+
+  /** A la vez a la cuadrilla y al encargado: en la app, en tiempo real y push. */
+  private async deliverOwnerNotice(notice: PostedOwnerNotice): Promise<void> {
+    const members = await this.prisma.crewMember.findMany({ where: { crewId: notice.crewId, status: "ACTIVE" }, select: { userId: true } });
+    const recipients = [...new Set([notice.managerUserId, ...members.map((member) => member.userId)])];
+    const title = `Aviso de ${notice.ownerFirstName} (${notice.orgName})`;
+    await this.notifications.notifyUsers(
+      notice.tenantId,
+      "owner_notice.published",
+      recipients.map((userId) => ({
+        userId,
+        type: "owner_notice.published",
+        title,
+        body: notice.body,
+        payload: { noticeId: notice.noticeId, orgId: notice.orgId, crewId: notice.crewId },
+      })),
+    );
+  }
+
+  // ── Invitación (sin sesión) ───────────────────────────────────────────────
+
+  async referralPreview(token: string) {
+    this.assertEnabled();
+    return previewReferral({ store: this.repository }, token, new Date());
+  }
+
+  async referralRespond(input: { token: string; response: "accept" | "decline" | "opt_out" }) {
+    this.assertEnabled();
+    const outcome = await respondReferral({ store: this.repository }, input, new Date());
+    if (!outcome.ok) this.logger.warn("owner_referral.respond rejected", { reason: outcome.reason });
     return outcome;
   }
 

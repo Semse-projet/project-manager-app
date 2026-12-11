@@ -35,6 +35,6 @@ date: "2026-12-11"
 - [x] [OEC-108] Pantallas del encargado: lista, crear ciclo, detalle, enviar ahora y pausar.
 - [ ] [OEC-104] Agente del EIN.
 - [ ] [OEC-105] Revisión externa R-C317-31 antes del sello HMAC.
-- [ ] [OEC-107] Avisos e invitación dentro del correo.
+- [x] [OEC-107] Avisos e invitación dentro del correo (falta el reenvío de la invitación por el encargado).
 - [ ] [OEC-109] Confirmar que el login del worker emite `OPS_ADMIN` + `EVENT_CONSUMER` y que la migración está en la base.
 - [ ] [OEC-106] Encender los flags en piloto (solo con el sí del encargado).

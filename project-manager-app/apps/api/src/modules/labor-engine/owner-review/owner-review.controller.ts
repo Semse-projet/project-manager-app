@@ -30,7 +30,11 @@ const actSchema = z.object({
   token: z.string().trim().min(20).max(200),
   reason: z.string().trim().min(3).max(500).optional(),
   start: clock.optional(),
+  message: z.string().trim().min(3).max(500).optional(),
 });
+const noticeSchema = z.object({ body: z.string().trim().min(3).max(500) });
+const invitationSchema = z.object({ workerUserId: idSchema.nullable() });
+const referralRespondSchema = z.object({ token: z.string().trim().min(20).max(200), response: z.enum(["accept", "decline", "opt_out"]) });
 
 /**
  * Confirmación por correo del dueño, lado del encargado.
@@ -79,6 +83,28 @@ export class OrgOwnerReviewController {
     return ok(requestId, data);
   }
 
+  @Post("cycles/:cycleId/notices")
+  @RequirePermissions("org:labor:manage")
+  @RateLimitTier("invite", { limit: 20 })
+  async notice(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(noticeSchema, body);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.postNotice(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input.body, requestId);
+    return ok(requestId, data);
+  }
+
+  @Post("cycles/:cycleId/invitation")
+  @HttpCode(200)
+  @RequirePermissions("org:labor:manage")
+  async invitation(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(invitationSchema, body);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.setInvitation(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input.workerUserId, requestId);
+    return ok(requestId, data);
+  }
+
   @Post("cycles/:cycleId/pause-reminders")
   @HttpCode(200)
   @RequirePermissions("org:labor:manage")
@@ -115,6 +141,35 @@ export class OwnerReviewLinkController {
   async act(@Req() req: Req_, @Body() body: unknown) {
     const input = parseWithSchema(actSchema, body);
     const data = await this.ownerReview.act(input);
+    return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+}
+
+/**
+ * Invitación del dueño a crear su cuenta (/owner-invitation), sin sesión. El token va en el
+ * fragmento de la URL; ver la invitación no cambia nada, responder sí.
+ */
+@Controller("v1/owner-referral")
+export class OwnerReferralController {
+  constructor(private readonly ownerReview: OwnerReviewService) {}
+
+  @Post("preview")
+  @Public()
+  @HttpCode(200)
+  @RateLimitTier("invite", { limit: 20 })
+  async preview(@Req() req: Req_, @Body() body: unknown) {
+    const { token } = parseWithSchema(tokenSchema, body);
+    const data = await this.ownerReview.referralPreview(token);
+    return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+
+  @Post("respond")
+  @Public()
+  @HttpCode(200)
+  @RateLimitTier("invite", { limit: 10 })
+  async respond(@Req() req: Req_, @Body() body: unknown) {
+    const input = parseWithSchema(referralRespondSchema, body);
+    const data = await this.ownerReview.referralRespond(input);
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 }
