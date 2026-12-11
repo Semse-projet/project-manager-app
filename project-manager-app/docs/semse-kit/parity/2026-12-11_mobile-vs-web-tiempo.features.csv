@@ -1,0 +1,22 @@
+feature,area,priority,original,clone,notes
+Iconos reconocibles en la barra de pestañas,navegación,must,yes,no,WorkerTabNavigator.tsx y ClientTabNavigator.tsx no definen tabBarIcon; React Navigation pinta un triángulo de relleno. @expo/vector-icons ya está instalado (EmptyState.tsx)
+Iniciar/pausar/reanudar/detener reloj,reloj,must,yes,yes,TimerScreen.tsx:88 y :133; tests TimerScreen.test.tsx
+Reloj ligado a un job real,reloj,must,yes,partial,Solo desde Jobs → detalle (worker/JobDetailScreen.tsx:96); la pantalla Reloj solo inicia purpose personal. JobPickerChips.tsx existe con test pero ninguna pantalla lo usa
+Reloj ligado a un proyecto libre,reloj,should,yes,no,FreeProjectsScreen solo crea/edita; ninguna pantalla llama startTimer con freeProjectId
+Modo Solo calcular,reloj,could,yes,no,
+Nota rápida en la sesión,reloj,should,yes,no,TimerScreen no tiene campo de nota
+Registro manual de horas pasadas (fecha/entrada/salida/descanso),registros,should,yes,no,createManualEntry solo se usa para sincronizar sesiones locales
+Historial con destino/nota/estado,registros,should,yes,partial,"Memoria del reloj: 5 últimas, solo fecha y duración; la fecha mostrada es la de fin (formatHistoryDate(entry.endedAt)) sin indicarlo"
+Filtros por días/estado/destino y exportar CSV,registros,could,yes,no,
+Totales semana/mes/días trabajados/liberado,resumen,should,yes,no,
+Tiempo por día (resumen semanal) y libreta,resumen,could,yes,no,
+Trabajo conectado: estado del job/escrow/fondeado,resumen,could,yes,partial,Estado del job en JobDetailScreen; escrow/fondeo no
+Pestañas Reportes y Asistente del tracker,resumen,could,yes,partial,Prometeo existe en Más (PrometeoScreen.tsx) pero no ligado al reloj
+Tema oscuro,apariencia,should,yes,partial,theme.ts soporta oscuro pero app.json fuerza userInterfaceStyle light
+Selector de idioma ES/EN,apariencia,should,yes,no,Textos en español fijos
+Campana de notificaciones,notificaciones,could,yes,no,
+Ajustes del modo Cliente,cliente,should,yes,no,ClientSettingsScreen.tsx solo tiene Cerrar sesión
+Modo Cliente: publicar y gestionar jobs,cliente,should,yes,partial,Lista y detalle de jobs; no publicar
+Aviso de sesión olvidada (sesiones de 26-59 h),reloj,should,no,no,Falta en web y móvil; capturas del 11-12 muestran 59:12:34 y 35:40:25 en web y 26:22:00 en móvil
+Reloj sin conexión con cola local,offline,must,no,yes,Diferenciador móvil: localTimer.ts + syncLocalHistory.ts; tests syncLocalHistory.test.ts
+Aviso por proximidad con la app cerrada,geocerca,must,no,yes,Diferenciador móvil: TimerScreen Aviso por proximidad + proximity tracking; Gate 5 filas 2-14 pendientes en dispositivo

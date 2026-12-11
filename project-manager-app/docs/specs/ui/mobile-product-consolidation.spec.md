@@ -25,6 +25,8 @@ related_tests:
   - apps/mobile/src/api/client.test.ts
   - apps/mobile/src/config/environment.test.ts
 related_endpoints:
+  - GET /v1/time-tracker/jobs
+  - POST /v1/labor/timer/start
   - POST /v1/auth/login
   - POST /v1/auth/refresh
   - POST /v1/auth/logout
@@ -68,6 +70,7 @@ CLIENT, PRO, WORKER y OPS_ADMIN se resuelven con `GET /v1/auth/me`. El móvil no
 6. Todos los roles mantienen sus pantallas existentes. Las funciones consolidadas tienen estados de carga, vacío, error y reintento; no usan datos simulados en la interfaz normal.
 7. Expo Go carga las funciones compatibles sin importar módulos nativos no disponibles. Videollamadas y ubicación en segundo plano se prueban en builds nativos y se explican como capacidades no disponibles cuando corresponda.
 8. Cada fuente y build queda asociado a su identificador, hash o limitación observable. Ninguna carpeta se elimina; ningún cambio local se pisa.
+9. *(Ampliación 2026-12-11, piloto Gate 5.)* Cada pestaña inferior de todos los roles muestra un icono reconocible. En la pantalla Reloj el trabajador puede elegir, de forma opcional, uno de los jobs que el servidor le permite fichar (`GET /v1/time-tracker/jobs`, la misma regla `jobAssignmentWhere` que aplica `POST /v1/labor/timer/start` y que usa el selector web) y escribir una nota de hasta 500 caracteres. Sin job la sesión sigue siendo personal. Si no hay red, la sesión local conserva el job y la nota y los envía al sincronizar. Si el servidor rechaza el inicio (400/403/404/409/422), el teléfono descarta su copia local y muestra el motivo: no lo convierte en una sesión local que fallaría después (§5).
 
 ## 5. Contratos
 
@@ -95,6 +98,7 @@ Canary: login, trabajos, temporizador, evidencia, notificaciones y Prometeo con 
 - Adaptadores de las funciones recuperadas contra contratos reales.
 - Exportación Metro para iOS y Android, TypeScript, suite móvil y validación SDD.
 - Canary en dispositivos y entrega EAS desde una misma revisión.
+- Iconos en todas las pestañas; inicio con job y nota, vuelta a personal, rechazo del servidor sin copia local, y sincronización offline que conserva job y nota (escenario 9).
 
 ## 10. Implementación y fuentes
 
