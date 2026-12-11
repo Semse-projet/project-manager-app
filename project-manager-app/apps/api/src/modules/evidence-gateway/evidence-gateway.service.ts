@@ -1,3 +1,4 @@
+import { isRestrictedTenant } from "../../common/tenant-capability.js";
 import { Injectable, Logger, BadRequestException, NotFoundException } from "@nestjs/common";
 import { assertEvidenceReadable, assertEvidenceWritable, type EvidenceActor } from "../evidence/evidence.policy.js";
 import { normalizeEvidenceBucketKey } from "../evidence/evidence.repository.js";
@@ -158,6 +159,11 @@ export class EvidenceGatewayService {
       const evidence = await this.repository.getEvidence(evidenceId);
       if (!evidence) {
         throw new Error(`Evidence ${evidenceId} not found`);
+      }
+
+      // T-02 (S10): sin análisis automático para tenants restringidos; aiQualityScore queda nulo.
+      if (isRestrictedTenant(evidence.project?.tenantId)) {
+        return;
       }
 
       // Simulate quality assessment

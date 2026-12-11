@@ -57,6 +57,7 @@ import {
 } from "@semse/shared";
 import { describeError, getCurrentTraceId, processJobWithLogging } from "./observability/job-logging.mjs";
 import { executeSpecializedWorkerRun, shouldUseSpecializedWorkerHandler } from "./agent-run-handlers.mjs";
+import { isRestrictedTenant, TENANT_CAPABILITY_DENY_REASON } from "./tenant-capability.mjs";
 import { loadClaimedJobContext } from "./claimed-job-context.mjs";
 import { processDomainEventQueueJob } from "./domain-event-worker.mjs";
 import { executeDeveloperRuntimeJob } from "./modules/developer-runtime/runtime.executor.mjs";
@@ -481,6 +482,13 @@ async function processQueuedRun(queueRun) {
         logger.warn({ runId: run.id, error }, "heartbeat failed");
       });
     }, config.heartbeatIntervalMs);
+
+    const runTenantId = run.tenantId ?? queueRun.tenantId;
+    if (isRestrictedTenant(runTenantId)) {
+      logger.warn({ runId: run.id, tenantId: runTenantId }, "agent run denied by tenant capability policy");
+      await failRun(run.id, TENANT_CAPABILITY_DENY_REASON, runTenantId, expectedAttempts, claimToken);
+      return { failed: true, denied: true };
+    }
 
     if (shouldFail()) {
       await failRun(run.id, "simulated worker failure", run.tenantId ?? queueRun.tenantId, expectedAttempts, claimToken);

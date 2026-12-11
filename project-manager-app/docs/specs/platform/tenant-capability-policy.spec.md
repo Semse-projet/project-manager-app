@@ -24,6 +24,10 @@ related_files:
   - "apps/api/src/common/resource-scope.ts"
   - "apps/api/src/modules/domain-events/agent-trigger-router.service.ts"
   - "apps/worker/src/main.mjs"
+  - "apps/worker/src/tenant-capability.mjs"
+  - "apps/api/src/modules/agents/agents.repository.ts"
+  - "apps/api/src/modules/knowledge/agent-memory.service.ts"
+  - "apps/api/src/modules/evidence-gateway/evidence-gateway.repository.ts"
   - "packages/auth/src/rbac.ts"
   - "apps/api/src/common/tenant-capability.ts"
   - "apps/api/src/common/tenant-capability.decorator.ts"
@@ -32,6 +36,7 @@ related_files:
 related_tests:
   - "apps/api/test/tenant-capability.test.ts"
   - "apps/api/test/tenant-capability-integration.test.ts"
+  - "apps/api/test/tenant-capability-phase-b.test.ts"
 related_endpoints: []
 related_events:
   - "platform.capability.denied"

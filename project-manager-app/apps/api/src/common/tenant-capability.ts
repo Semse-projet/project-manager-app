@@ -1,3 +1,5 @@
+import { ForbiddenException } from "@nestjs/common";
+
 /**
  * T-02 — Política de capacidades por tenant, denegada por defecto.
  * Spec: docs/specs/platform/tenant-capability-policy.spec.md (APPROVED 2026-12-11).
@@ -68,4 +70,28 @@ export function evaluateTenantCapability(input: {
   if (!restricted) return { allowed: true };
   if (isPilotCapability(input.capability)) return { allowed: true };
   return { allowed: false, restrictedTenantId: restricted as string };
+}
+
+export function tenantCapabilityDenied(surface: CapabilitySurface): ForbiddenException {
+  return new ForbiddenException({
+    message: "Capability not enabled for this tenant",
+    policy: TENANT_CAPABILITY_DENY_POLICY,
+    surface
+  });
+}
+
+/**
+ * Revalidación fuera de HTTP (fase B: eventos, worker, memoria, evidencias).
+ * Lanza 403 visible; nunca devuelve un resultado vacío silencioso.
+ */
+export function assertTenantCapability(input: {
+  tenantIds: Array<string | null | undefined>;
+  capability?: string | null;
+  surface: CapabilitySurface;
+  env?: NodeJS.ProcessEnv;
+}): void {
+  const decision = evaluateTenantCapability({ tenantIds: input.tenantIds, capability: input.capability ?? null, env: input.env });
+  if (!decision.allowed) {
+    throw tenantCapabilityDenied(input.surface);
+  }
 }

@@ -21,6 +21,7 @@ import { BrowserAgentController } from "../dist/modules/browser-agent/browser-ag
 import { OrchestrationController } from "../dist/modules/orchestration/orchestration.controller.js";
 import { LiveSessionsController } from "../dist/modules/live-sessions/live-sessions.controller.js";
 import { SemseAgentsController } from "../dist/modules/semse-agents/semse-agents.controller.js";
+import { AgentsRepository } from "../dist/modules/agents/agents.repository.js";
 import { CrewDailyReportsController } from "../dist/modules/daily-reports/daily-reports.controller.js";
 import { LaborEngineController } from "../dist/modules/labor-engine/labor-engine.controller.js";
 
@@ -131,6 +132,32 @@ test("T-02 política de capacidades con Postgres real: IA denegada y auditada en
     await db.org.deleteMany({ where: { id: { in: [org, freeOrg] } } });
     await db.tenant.deleteMany({ where: { id: { in: [tenant, freeTenant] } } });
     await db.user.deleteMany({ where: { id: { in: [worker, admin] } } });
+    await db.$disconnect();
+  }
+});
+
+test("T-02 fase B con Postgres real: cero AgentRun para el tenant restringido (AC-07)", async () => {
+  requireIsolatedCiPostgres();
+  const prefix = "t02b_" + randomUUID().replaceAll("-", "").slice(0, 16);
+  const tenant = prefix + "_tenant", org = prefix + "_org", user = prefix + "_user";
+  const db = new PrismaClient();
+  const oldEnv = process.env[RESTRICTED_TENANTS_ENV];
+  const repo = new AgentsRepository(db as never, new ActorContextService(db as never));
+  const input = { tenantId: tenant, orgId: org, userId: user, agentType: "evidence-coach", triggerType: "event", correlationId: prefix };
+  try {
+    await db.$connect();
+    process.env[RESTRICTED_TENANTS_ENV] = tenant;
+    await assert.rejects(repo.create(input as never), ForbiddenException);
+    await assert.rejects(repo.recordObservedRun({ ...input, input: {} } as never), ForbiddenException);
+    assert.equal(await db.agentRun.count({ where: { tenantId: tenant } }), 0);
+    assert.equal(await db.tenant.count({ where: { id: tenant } }), 0, "ni siquiera se crea el contexto del actor");
+  } finally {
+    if (oldEnv === undefined) delete process.env[RESTRICTED_TENANTS_ENV];
+    else process.env[RESTRICTED_TENANTS_ENV] = oldEnv;
+    await db.agentRun.deleteMany({ where: { tenantId: tenant } });
+    await db.user.deleteMany({ where: { id: user } });
+    await db.org.deleteMany({ where: { id: org } });
+    await db.tenant.deleteMany({ where: { id: tenant } });
     await db.$disconnect();
   }
 });
