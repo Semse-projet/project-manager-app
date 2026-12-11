@@ -7,6 +7,7 @@ import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { parseWithSchema } from "../../common/zod-validation.js";
 import { UsersService } from "./users.service.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 const verificationReviewBodySchema = z.object({
   decision: z.enum(["approved", "rejected"]),
@@ -30,6 +31,7 @@ export class UsersController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("auth.self")
   @Get("me")
   @AuthenticatedAccess("Authenticated users may read their own user record.")
   async getMe(@Req() req: { headers?: Record<string, unknown> }) {
@@ -41,6 +43,7 @@ export class UsersController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("auth.self")
   @Get("me/profile")
   @AuthenticatedAccess("Authenticated users may read their own profile.")
   async getMyProfile(@Req() req: { headers?: Record<string, unknown> }) {
@@ -57,6 +60,7 @@ export class UsersController {
   // docs/specs/core/universal-identity-multi-role.spec.md §5 — must stay
   // registered before @Get(":userId") below, same reasoning as
   // "verify-requests": Nest matches routes in declaration order.
+  @TenantCapability("auth.self")
   @Get("me/capabilities")
   @AuthenticatedAccess("Authenticated users may read their own capabilities.")
   async getMyCapabilities(@Req() req: { headers?: Record<string, unknown> }) {
@@ -70,6 +74,7 @@ export class UsersController {
     return ok(resolveRequestId(req.headers ?? {}), { capabilities });
   }
 
+  @TenantCapability("auth.self")
   @Patch("me/profile")
   @AuthenticatedAccess("Authenticated users may update their own profile.")
   async updateMyProfile(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {

@@ -13,8 +13,8 @@ date: "2026-12-11"
 
 - [x] T-001 Verdad actual en main 93ca9959, spec, plan y tareas en borrador.
 - [x] T-002 Aprobación del spec por el propietario (11-12-2026 03:03 UTC).
-- [ ] T-010 Tests rojos fase A: guard, tabla, inventario de rutas, integración AC-01/02/05/06/11.
-- [ ] T-020 Fase A: módulo, decorador, guard, rutas decoradas, evento en catálogo.
+- [x] T-010 Tests fase A: unitarias del guard, inventario exacto de 61 rutas e integración con Postgres (AC-01, AC-03, AC-06, AC-11, AC-12). AC-02 y AC-05 de extremo a extremo quedan para la fase C.
+- [x] T-020 Fase A: módulo, decorador, guard, rutas decoradas, evento en catálogo.
 - [ ] T-030 Tests rojos y código fase B: AC-07, AC-08, AC-09, AC-10.
 - [ ] T-040 Fase C: regresión con variable vacía y E2E del recorrido con tenant restringido.
 - [ ] T-050 PRs en borrador con CI terminal verde.

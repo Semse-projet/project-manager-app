@@ -7,6 +7,7 @@ import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { parseWithSchema } from "../../common/zod-validation.js";
 import { TaskAllocationsService } from "./task-allocations.service.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 type Req_ = { headers?: Record<string, unknown> };
 
@@ -35,6 +36,7 @@ const SCOPE_REASON =
 export class CrewTasksController {
   constructor(private readonly allocations: TaskAllocationsService) {}
 
+  @TenantCapability("fieldops.crews")
   @Post()
   @AuthenticatedAccess(SCOPE_REASON)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
@@ -45,6 +47,7 @@ export class CrewTasksController {
     return ok(requestId, data);
   }
 
+  @TenantCapability("fieldops.crews")
   @Get()
   @AuthenticatedAccess(SCOPE_REASON)
   async list(@Req() req: Req_, @Param("crewId") crewId: string) {
@@ -59,6 +62,7 @@ export class CrewTasksController {
 export class CrewTaskAllocationsController {
   constructor(private readonly allocations: TaskAllocationsService) {}
 
+  @TenantCapability("fieldops.crews")
   @Post()
   @AuthenticatedAccess(SCOPE_REASON)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
@@ -77,6 +81,7 @@ export class CrewTaskAllocationsController {
     return ok(requestId, data);
   }
 
+  @TenantCapability("fieldops.crews")
   @Get()
   @AuthenticatedAccess(SCOPE_REASON)
   async list(@Req() req: Req_, @Param("crewId") crewId: string, @Param("taskId") taskId: string) {
@@ -85,6 +90,7 @@ export class CrewTaskAllocationsController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("fieldops.crews")
   @Post(":userId/release")
   @HttpCode(200)
   @AuthenticatedAccess(SCOPE_REASON)
@@ -116,6 +122,7 @@ export class CrewTaskAllocationsController {
 export class MyTaskAllocationsController {
   constructor(private readonly allocations: TaskAllocationsService) {}
 
+  @TenantCapability("fieldops.crews")
   @Get("mine")
   @AuthenticatedAccess("La persona lee únicamente las asignaciones dirigidas a su propio userId")
   async mine(@Req() req: Req_) {
@@ -124,6 +131,7 @@ export class MyTaskAllocationsController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("fieldops.crews")
   @Post(":allocationId/status")
   @HttpCode(200)
   @AuthenticatedAccess("La persona avanza únicamente el estado de su propia asignación")

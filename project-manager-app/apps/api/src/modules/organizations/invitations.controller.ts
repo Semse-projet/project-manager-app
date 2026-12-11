@@ -8,6 +8,7 @@ import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { parseWithSchema } from "../../common/zod-validation.js";
 import { InvitationsService } from "./invitations.service.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 type Req_ = { headers?: Record<string, unknown> };
 
@@ -33,6 +34,7 @@ const registerInvitedSchema = z.object({
 export class OrgInvitationsController {
   constructor(private readonly invitations: InvitationsService) {}
 
+  @TenantCapability("org.membership")
   @Post()
   @RequirePermissions("org:members:invite")
   @RateLimitTier("invite", { limit: 30 })
@@ -43,6 +45,7 @@ export class OrgInvitationsController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("org.membership")
   @Get()
   @RequirePermissions("org:invitations:read")
   async list(@Req() req: Req_, @Param("orgId") orgId: string, @Query() query: unknown) {
@@ -52,6 +55,7 @@ export class OrgInvitationsController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("org.membership")
   @Post(":invitationId/cancel")
   @HttpCode(200)
   @RequirePermissions("org:invitations:cancel")
@@ -72,6 +76,7 @@ export class OrgInvitationsController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("org.membership")
   @Post(":invitationId/resend")
   @HttpCode(200)
   @RequirePermissions("org:members:invite")
@@ -113,6 +118,7 @@ export class InvitationsController {
     return ok(requestId, data);
   }
 
+  @TenantCapability("org.membership")
   @Post("accept")
   @HttpCode(200)
   @AuthenticatedAccess("El destinatario acepta su propia invitación; la autorización es el token y su email verificado")

@@ -7,7 +7,7 @@ version: "1.0"
 status: "APPROVED"
 owner: "semse-platform"
 risk: "high"
-code_status: "NOT_STARTED"
+code_status: "IN_PROGRESS"
 ci_status: "NOT_RUN"
 merge_status: "UNMERGED"
 deploy_status: "NOT_DEPLOYED"
@@ -25,10 +25,16 @@ related_files:
   - "apps/api/src/modules/domain-events/agent-trigger-router.service.ts"
   - "apps/worker/src/main.mjs"
   - "packages/auth/src/rbac.ts"
+  - "apps/api/src/common/tenant-capability.ts"
+  - "apps/api/src/common/tenant-capability.decorator.ts"
+  - "apps/api/src/common/tenant-capability.guard.ts"
   - "docs/architecture/ADR-040-ws01c-identity-organization-context.md"
-related_tests: []
+related_tests:
+  - "apps/api/test/tenant-capability.test.ts"
+  - "apps/api/test/tenant-capability-integration.test.ts"
 related_endpoints: []
-related_events: []
+related_events:
+  - "platform.capability.denied"
 related_agents: []
 last_verified: "2026-12-11"
 ---
@@ -195,10 +201,8 @@ excepción.
 
 ## 6. FSM, eventos y reconstrucción
 
-Sin transiciones de FSM. Se propone un evento de auditoría nuevo,
-`platform.capability.denied`, que **debe añadirse a `EVENT_CATALOG.md` en el mismo
-PR** que lo emite (no se emite un nombre fuera del catálogo). Si el propietario
-prefiere reutilizar un evento existente, se cambia aquí antes de aprobar.
+Sin transiciones de FSM. Evento de auditoría nuevo `platform.capability.denied`,
+registrado en `EVENT_CATALOG.md` en el mismo PR que lo emite (fase A).
 
 ## 7. Datos y migración
 
