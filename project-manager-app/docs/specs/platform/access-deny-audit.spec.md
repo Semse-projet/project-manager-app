@@ -3,11 +3,11 @@ id: "platform.access-deny-audit"
 title: "Auditar los accesos denegados (403) en la API (piloto, T-04)"
 domain: "platform"
 sdd_version: "2.0"
-version: "0.1"
-status: "DRAFT"
+version: "1.0"
+status: "APPROVED"
 owner: "semse-platform"
 risk: "high"
-code_status: "NOT_STARTED"
+code_status: "IN_PROGRESS"
 ci_status: "NOT_RUN"
 merge_status: "UNMERGED"
 deploy_status: "NOT_DEPLOYED"
@@ -16,21 +16,27 @@ migration_status: "NOT_APPLICABLE"
 feature_flags: []
 production_evidence: []
 related_files:
+  - "apps/api/src/common/access-deny-audit.ts"
   - "apps/api/src/common/rbac.guard.ts"
+  - "apps/api/src/main.ts"
   - "apps/api/src/common/http-exception.filter.ts"
   - "apps/api/src/infrastructure/audit/audit.service.ts"
   - "docs/foundation/EVENT_CATALOG.md"
-related_tests: []
+related_tests:
+  - "apps/api/test/access-deny-audit.test.ts"
+  - "apps/api/test/access-deny-audit-integration.test.ts"
 related_endpoints: []
-related_events: []
+related_events:
+  - "platform.access.denied"
 related_agents: []
 last_verified: "2026-12-11"
 ---
 
 # Spec: Auditar los accesos denegados (403) en la API
 
-> Borrador para aprobación del propietario (T-04 de la lista del piloto). No autoriza
-> código. Complementa `platform.tenant-capability-policy` (T-02), que ya audita sus
+> **APROBADO por el propietario el 11-12-2026 13:14 UTC** con las recomendaciones
+> D-01..D-04 (siempre activa, sin 404, antirrebote de 60 s con tope de 600 filas por
+> minuto, `orgId` solo con membresía). No autoriza fusionar ni desplegar. Complementa `platform.tenant-capability-policy` (T-02), que ya audita sus
 > propias denegaciones como `platform.capability.denied`.
 
 Base inspeccionada: `main` = `93ca995921de8d8650a6a5eadd30b37a9b4d1cf2`.
@@ -133,11 +139,20 @@ No aplica.
 1. Spec aprobado por el propietario con las decisiones de la sección 13.
 2. PR en borrador con CI verde. Fusión y despliegue con OK aparte.
 
-## 13. Decisiones abiertas para el propietario
+## 13. Decisiones del propietario (resueltas 11-12-2026 13:14 UTC)
 
-| ID | Pregunta | Recomendación |
+| ID | Pregunta | Decisión |
 |---|---|---|
 | D-01 | ¿Se activa siempre o con un interruptor? | Siempre: auditar no cambia lo que ve el usuario. |
 | D-02 | ¿Se registran también los 404 por falta de membresía? | No: revelarían lo que el 404 oculta (Y9). |
 | D-03 | ¿Límite para no llenar la tabla? | 1 fila por actor + ruta + capa cada 60 s, y máximo 600 filas por minuto por proceso. |
 | D-04 | ¿Entra en la descarga de auditoría del dueño (T-06)? | Solo si la ruta trae el `:orgId` de una org donde el actor tiene membresía; si no, solo la ve OPS. |
+
+## 14. Notas de implementación
+
+- `AccessDenyAuditor` (`common/access-deny-audit.ts`) escribe directo en `AuditLog`
+  sin `prepareActorContext`, para que una denegación nunca cree filas de tenant u org.
+- `RbacGuard` marca sus excepciones con un símbolo no enumerable (`markRbacDeny`): el
+  cuerpo de la respuesta 403 no cambia.
+- El filtro global no espera la escritura; un fallo solo deja `access_deny_audit_failed`
+  en el log. El antirrebote vive en memoria por proceso (cada réplica cuenta aparte).

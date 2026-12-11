@@ -99,6 +99,15 @@ activación sigue limitada por flags y allowlists; no es rollout global.
 - `membership.created`
 - `membership.updated`
 
+### Accesos denegados (T-04)
+
+- `platform.access.denied` — un usuario autenticado recibió 403, del `RbacGuard`
+  (`layer: "rbac"`) o de un servicio (`layer: "service"`). `AuditLog` con
+  `entityType: "route"`, `entityId` = `"METHOD /plantilla/de/ruta"`, `orgId` solo si
+  la ruta trae un `:orgId` donde el actor tiene membresía ACTIVE; `afterJson` =
+  `layer`, `roles`, `required?`, `policy?`. Nunca cuerpo, cabeceras, token ni query.
+  Antirrebote de 60 s por actor + ruta + capa. Spec `platform.access-deny-audit`.
+
 ## Jobs & Bids Event Projection
 
 Reconciliación 2026-08-26 (ver
