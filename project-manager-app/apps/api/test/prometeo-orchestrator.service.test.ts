@@ -108,3 +108,81 @@ test("buildContractorSystemPrompt includes construction expertise content", () =
   assert.ok(prompt.includes("estimado") || prompt.includes("ESTIMADO"), "should have estimate instructions");
   assert.ok(prompt.includes("materiales"), "should reference materials");
 });
+
+test("project management intent does not steal estimates, client messages, agenda or payments", () => {
+  const service = new PrometeoOrchestratorService();
+  assert.equal(service.classifyIntent("Hazme un estimado para pintar la sala"), "estimate_generation");
+  assert.equal(service.classifyIntent("Redacta un mensaje para el cliente González sobre el avance"), "client_message");
+  assert.equal(service.classifyIntent("cuál es la agenda y el próximo paso"), "schedule_plan");
+  assert.equal(service.classifyIntent("quiero liberar el pago del hito 2"), "payment_status");
+  assert.equal(service.classifyIntent("revisa la evidencia del hito"), "evidence_review");
+});
+
+test("project management intent routes to Planner and wires the contractor prompt", () => {
+  const service = new PrometeoOrchestratorService();
+  assert.equal(
+    service.classifyIntent("Proyecto nuevo de pintura, inicio 16/03/2026, dura 3 semanas, monto 8500 USD"),
+    "project_management",
+  );
+  assert.equal(service.classifyIntent("Pintura interior, inicio 16/03/2026, dura 3 semanas, monto 8500 USD"), "project_management");
+  assert.equal(service.isContractorIntent("project_management"), false);
+  assert.equal(service.mapIntentToTaskType("project_management"), "project_planning");
+
+  const route = service.routeToAgent("project_management");
+  assert.equal(route.primaryAgent, "Planner");
+  assert.equal(route.selectionSource, "intent");
+  assert.equal(route.supportingAgents.includes("Prometeo"), true);
+  assert.match(route.systemPromptAddition, /20-30%/);
+  assert.match(route.systemPromptAddition, /siguiente paso recomendado/);
+
+  const prompt = service.buildSystemPrompt("assistant", mockOperationalContext(), route);
+  assert.match(prompt, /gestión de proyectos de construcción/);
+  assert.match(prompt, /Da siempre una acción concreta al final de cada respuesta \(siguiente paso recomendado\)/);
+  assert.equal(prompt.includes("Home Depot"), false);
+});
+
+test("opening Marta keeps her persona when the user asks for a project schedule", () => {
+  const service = new PrometeoOrchestratorService();
+  const route = service.routeToAgent("project_management", "marta");
+  assert.equal(route.primaryAgent, "Marta");
+  assert.equal(route.systemPromptAddition.includes("CRONOGRAMAS DE HITOS"), false);
+  const prompt = service.buildSystemPrompt("marta", mockOperationalContext(), route);
+  assert.match(prompt, /Eres Marta/);
+  assert.match(prompt, /No inventes montos/);
+});
+
+test("project management answer is deterministic and does not require a selected project", () => {
+  const service = new PrometeoOrchestratorService();
+  const route = service.routeToAgent("project_management");
+  assert.equal(service.buildNoProjectSelectedResponse(mockOperationalContext(), route), "");
+  const answer = service.tryBuildProjectManagementAnswer(
+    "Proyecto nuevo de pintura, inicio 16/03/2026, dura 3 semanas, monto 8500 USD",
+    mockOperationalContext(),
+    [],
+    new Date("2026-03-01T12:00:00.000Z"),
+  );
+  assert.ok(answer);
+  assert.match(answer!, /<th[^>]*>Hito<\/th>/);
+  assert.match(answer!, /Siguiente paso recomendado:/);
+});
+
+function mockOperationalContext() {
+  return {
+    mode: "local",
+    user: { id: "u1", role: "WORKER", tenantId: "t1", orgId: "o1" },
+    assistantSettings: { unifiedMode: false, expertMode: false },
+    activeProject: null,
+    preferredProfessional: null,
+    jobs: { active: 0, waitingProposals: 0, completed: 0, recent: [] },
+    milestones: { active: 0, pendingApproval: 0, submitted: 0 },
+    payments: { escrowFunded: 0, escrowReleased: 0, pendingRelease: 0 },
+    evidences: { total: 0, pendingReview: 0, approved: 0 },
+    disputes: { open: 0, urgent: 0 },
+    notifications: [],
+    systemHealth: { api: "ok", worker: "ok", redis: "ok" },
+    finance: null,
+    ecosystem5d: null,
+    risk: null,
+    generatedAt: "2026-03-01T12:00:00.000Z",
+  } as never;
+}

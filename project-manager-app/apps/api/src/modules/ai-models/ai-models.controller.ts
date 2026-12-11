@@ -46,6 +46,7 @@ import {
   resolveChatIntent,
 } from "./decision/agent-router.js";
 import { RateLimitTier } from "../../common/rate-limit-tiers.js";
+import { sanitizePrometeoHtml } from "@semse/shared";
 
 type PrometeoChatMode = "runtime" | "report" | "context_only" | "fallback";
 
@@ -373,6 +374,7 @@ export class AiModelsController {
       roles: actor.roles,
       projectId,
     });
+    const history = normalizeConversationHistory(runtimeRequest.history);
     const routed = await this.routeAgentRequest({
       actor,
       message,
@@ -380,7 +382,10 @@ export class AiModelsController {
       attachmentCount: runtimeRequest.attachments.length,
       correlationId: rid,
     });
-    const intent = routed.intent;
+    let intent = routed.intent;
+    if (intent === "unknown" && this.prometeoOrchestrator.shouldContinueProjectIntake(message, history)) {
+      intent = "project_management";
+    }
     const route = this.prometeoOrchestrator.routeToAgent(intent, agentId);
     const taskType = this.prometeoOrchestrator.mapIntentToTaskType(intent);
     const executionResults = await this.resolvePrometeoReadToolExecution(actor, rid, runtimeRequest);
@@ -394,6 +399,7 @@ export class AiModelsController {
 
     const NO_PROJECT_REQUIRED: string[] = ["operational_summary", "system_health", "developer_diagnostics", "budget_estimate", "unknown"];
     const noProjectGuardSkipped = NO_PROJECT_REQUIRED.includes(intent)
+      || intent === "project_management"
       || this.prometeoOrchestrator.isContractorIntent(intent)
       || Boolean(evidencePrep)
       || runtimeRequest.attachments.length > 0
@@ -492,6 +498,37 @@ export class AiModelsController {
       }
     }
 
+    if (intent === "project_management" && (route.primaryAgent === "Planner" || route.primaryAgent === "Prometeo")) {
+      const managed = this.prometeoOrchestrator.tryBuildProjectManagementAnswer(message, ctx, history);
+      if (managed) {
+        await this.logger.logSyntheticInteraction({
+          tenantId: actor.tenantId,
+          agentId,
+          projectId: ctx.activeProject?.id ?? projectId,
+          userId: actor.userId,
+          taskType,
+          provider: "semse-context",
+          modelSlug: "prometeo-project-management",
+          modelName: "Prometeo Gestión de Proyectos",
+          input: message,
+          output: managed,
+          routeReason: `${route.primaryAgent}: project_management`,
+          mode: "report",
+        });
+        return ok(rid, this.buildPrometeoChatEnvelope({
+          threadId,
+          agentId,
+          mode: "report",
+          response: managed,
+          route,
+          ctx,
+          runtimeRequest,
+          executionResults,
+          chatActions,
+        }));
+      }
+    }
+
     // Inject domain skill knowledge relevant to this intent
     const skillContext = this.skillMatcher?.buildForIntent(intent, message);
     const baseSystemPrompt = this.prometeoOrchestrator.buildSystemPrompt(agentId, ctx, route);
@@ -509,7 +546,7 @@ export class AiModelsController {
       threadId,
       taskType,
       input: message,
-      history: normalizeConversationHistory(runtimeRequest.history),
+      history,
       systemPrompt: systemPromptWithSkills,
       context: fullContextBlock,
       metadata: {
@@ -730,8 +767,9 @@ export class AiModelsController {
       proposedActions,
       executionResults,
     });
+    const safeResponse = sanitizePrometeoHtml(input.response);
     const structured = prometeoResponseSchema.parse({
-      message: input.response,
+      message: safeResponse,
       blocks: this.buildResponseBlocks({
         mode: input.mode,
         route: input.route,
