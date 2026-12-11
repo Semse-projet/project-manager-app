@@ -15,5 +15,6 @@ module.exports = {
     "^@semse/shared/prometeo-project-picker$": "<rootDir>/../../packages/shared/dist/prometeo-project-picker.js",
     "^@semse/shared/prometeo-session-recap$": "<rootDir>/../../packages/shared/dist/prometeo-session-recap.js",
     "^@semse/shared/prometeo-pdf$": "<rootDir>/../../packages/shared/dist/prometeo-pdf.js",
+    "^@semse/shared/prometeo-preferences$": "<rootDir>/../../packages/shared/dist/prometeo-preferences.js",
   },
 };

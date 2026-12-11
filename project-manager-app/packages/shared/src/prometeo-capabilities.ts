@@ -8,17 +8,18 @@ export type PrometeoCapability = {
  * Cada función nueva se agrega aquí, en el mismo cambio que la implementa.
  */
 export const PROMETEO_CAPABILITIES: readonly PrometeoCapability[] = [
-  { id: "inline-actions", summary: "botones en la respuesta; lo que cambia datos pide confirmación y no mueve dinero solo" },
+  { id: "inline-actions", summary: "botones en la respuesta; lo sensible pide confirmación" },
   { id: "reply-feedback", summary: "pulgar arriba o abajo en cada respuesta" },
-  { id: "user-memory", summary: "memoria por usuario y proyecto, visible y borrable" },
-  { id: "proactive-suggestions", summary: "chips al abrir el chat con conteos reales" },
+  { id: "user-memory", summary: "memoria por usuario, visible y borrable" },
+  { id: "proactive-suggestions", summary: "chips al abrir con conteos reales" },
   { id: "portfolio-summary", summary: "resumen de cartera sin proyecto activo" },
-  { id: "responsive-tables", summary: "tablas apiladas en pantallas angostas y deviceType" },
-  { id: "voice-dictation", summary: "dictado en el campo; el mensaje no se envía solo" },
+  { id: "responsive-tables", summary: "tablas apiladas en pantallas angostas" },
+  { id: "voice-dictation", summary: "dictado en el campo, sin envío automático" },
   { id: "project-picker", summary: "selector de trabajos dentro del chat" },
-  { id: "reply-continuation", summary: "continuar o regenerar una respuesta cortada, también en el historial" },
-  { id: "session-recap", summary: "al abrir, una tarjeta con la última memoria guardada" },
-  { id: "pdf-export", summary: "PDF de la conversación o de una respuesta, con la marca SEMSE" },
+  { id: "reply-continuation", summary: "continuar o regenerar una respuesta cortada" },
+  { id: "session-recap", summary: "tarjeta con la última memoria al abrir" },
+  { id: "pdf-export", summary: "PDF de la conversación o de una respuesta" },
+  { id: "preference-commands", summary: "cambiar idioma o modo desde el chat, con confirmación" },
 ];
 
 const MANIFEST_CHAR_BUDGET = 900;

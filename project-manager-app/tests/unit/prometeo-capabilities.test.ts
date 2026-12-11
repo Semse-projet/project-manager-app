@@ -15,6 +15,7 @@ const REQUIRED = [
   "reply-continuation",
   "session-recap",
   "pdf-export",
+  "preference-commands",
 ];
 
 test("el manifiesto nombra las capacidades que ya existen y cabe en el presupuesto", () => {

@@ -47,6 +47,11 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "prometeo.recap.continue": "Sí, continuemos",
     "prometeo.pdf.reply": "PDF de esta respuesta",
     "prometeo.pdf.conversation": "Exportar PDF",
+    "prometeo.preference.confirm": "¿Aplico este cambio?",
+    "prometeo.preference.apply": "Confirmar",
+    "prometeo.preference.cancel": "Cancelar",
+    "prometeo.preference.saved": "Listo. El cambio quedó guardado.",
+    "prometeo.preference.error": "No se pudo guardar el cambio.",
 
     // ── Capacidad activa (F10, selector de capacidad) ────────────────────────
     "capability.CLIENT": "Cliente",
@@ -1778,6 +1783,11 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "prometeo.recap.continue": "Yes, let's continue",
     "prometeo.pdf.reply": "PDF of this reply",
     "prometeo.pdf.conversation": "Export PDF",
+    "prometeo.preference.confirm": "Apply this change?",
+    "prometeo.preference.apply": "Confirm",
+    "prometeo.preference.cancel": "Cancel",
+    "prometeo.preference.saved": "Done. The change is saved.",
+    "prometeo.preference.error": "The change could not be saved.",
 
     // ── Active capability (F10, capability selector) ─────────────────────────
     "capability.CLIENT": "Client",
