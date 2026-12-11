@@ -133,6 +133,7 @@ export class OwnerReviewRepository implements OwnerReviewStore {
           ? { sha256: row.manifestSha256, jsonl: row.manifestJsonl, header: row.manifestHeader as unknown as ManifestHeader }
           : null,
       sentCount: row.sentCount,
+      nextSendAt: row.nextSendAt,
     };
   }
 

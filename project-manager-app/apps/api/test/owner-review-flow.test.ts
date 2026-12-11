@@ -437,3 +437,26 @@ test("un recordatorio solo del plan conserva el manifiesto que el dueño aprobó
   assert.equal(outcome.kind, "reminder");
   assert.equal((store.cycles.get(id) as AnyRecord).manifest.sha256, approvedSha);
 });
+
+test("si el dueño cierra la semana nueva, la planilla anterior sin respuesta recupera sus recordatorios", async () => {
+  const { store, sent, deps } = setup();
+  const prev = store.addCycle(PREVIOUS, new Date("2026-12-10T15:00:00.000Z"), []);
+  await sendCycleEmail(deps, prev, new Date("2026-12-10T17:00:00.000Z"));
+  const id = store.addCycle(CYCLE, beforeEmail, []);
+  await sendCycleEmail(deps, id, atEmail);
+  assert.equal((store.cycles.get(prev) as AnyRecord).nextSendAt, null);
+  const now = new Date("2026-12-17T18:00:00.000Z");
+  const acted = (await actOnOwnerLink(deps, { token: tokenFor(sent[1].html, "Aprobar la planilla", 1) }, now)) as AnyRecord;
+  assert.equal(acted.ok, true);
+  assert.equal((store.cycles.get(id) as AnyRecord).nextSendAt, null);
+  const handed = (store.cycles.get(prev) as AnyRecord).nextSendAt as Date;
+  assert.ok(handed && handed.getTime() >= now.getTime(), "la anterior vuelve a tener próximo recordatorio");
+});
+
+test("un envío programado que ya salió en otro barrido no vuelve a mandar", async () => {
+  const { store, sent, deps } = setup();
+  const id = store.addCycle(CYCLE, beforeEmail);
+  assert.equal(((await sendCycleEmail(deps, id, atEmail, { scheduled: true })) as AnyRecord).ok, true);
+  assert.deepEqual(await sendCycleEmail(deps, id, atEmail, { scheduled: true }), { ok: false, reason: "NOT_DUE" });
+  assert.equal(sent.length, 1);
+});

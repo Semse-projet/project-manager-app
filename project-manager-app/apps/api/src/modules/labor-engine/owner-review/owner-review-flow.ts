@@ -51,6 +51,7 @@ export type CycleSnapshot = {
   version: number;
   manifest: CycleManifestState | null;
   sentCount: number;
+  nextSendAt: Date | null;
 };
 
 export type StoredLink = OwnerLinkRecord & { id: string };
@@ -311,7 +312,7 @@ function settledStatus(progress: CycleProgress, def: ThursdayCycle, now: Date): 
 
 export type SendOutcome =
   | { ok: true; kind: "weekly" | "reminder"; sendSeq: number; delivered: boolean; nextSendAt: Date | null; includedPrevious: boolean }
-  | { ok: false; reason: "NOT_FOUND" | "SETTLED" | "NOTHING_PENDING" | "CONFLICT" };
+  | { ok: false; reason: "NOT_FOUND" | "SETTLED" | "NOT_DUE" | "NOTHING_PENDING" | "CONFLICT" };
 
 /**
  * Envía el correo del ciclo: el del jueves si es el primero, un recordatorio si no.
@@ -319,10 +320,13 @@ export type SendOutcome =
  * dejan de servir) y deja programado el siguiente recordatorio. Si la planilla de la
  * semana anterior sigue abierta, va arriba con sus propios enlaces nuevos.
  */
-export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date): Promise<SendOutcome> {
+export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date, options: { scheduled?: boolean } = {}): Promise<SendOutcome> {
   const cycle = await deps.store.getCycle(cycleId);
   if (!cycle) return { ok: false, reason: "NOT_FOUND" };
   if (cycle.status === "SETTLED") return { ok: false, reason: "SETTLED" };
+  // Un envío programado vuelve a mirar el horario con la versión que va a escribir: si otro
+  // barrido ya lo mandó y dejó el siguiente para más tarde, este no manda un segundo correo.
+  if (options.scheduled && (!cycle.nextSendAt || cycle.nextSendAt.getTime() > now.getTime())) return { ok: false, reason: "NOT_DUE" };
   const def = cycleDefinition(cycle.cycleDate, cycle.timeZone);
   const kind: "weekly" | "reminder" = cycle.sentCount === 0 ? "weekly" : "reminder";
   const sendSeq = cycle.sentCount;
@@ -601,7 +605,20 @@ export async function actOnOwnerLink(deps: Pick<FlowDeps, "store">, input: ActIn
     nextSendAt: next ? next.at : null,
   });
   if (!committed) return { ok: false, reason: "CONFLICT" };
+  if (!next) await handOffReminders(deps, cycle, now);
   return { ok: true, action: stored.action, events: events.map((event) => event.eventName) };
+}
+
+/**
+ * Las planillas anteriores viajan dentro del correo del ciclo más nuevo y no llevan
+ * recordatorios propios. Cuando ese ciclo deja de programar correos, el horario pasa
+ * a la planilla anterior pendiente más reciente, que a su vez lleva a las más viejas.
+ */
+async function handOffReminders(deps: Pick<FlowDeps, "store">, cycle: CycleSnapshot, now: Date): Promise<void> {
+  const previous = (await deps.store.previousPendingCycles(cycle)).filter((row) => row.ownerEmail === cycle.ownerEmail).at(-1);
+  if (!previous || previous.nextSendAt) return;
+  const next = nextReminder(cycleDefinition(previous.cycleDate, previous.timeZone), previous.progress, now);
+  await deps.store.recordDelivery({ cycleId: previous.id, events: [], nextSendAt: next ? next.at : now, expectedVersion: previous.version });
 }
 
 // ── Encargado ───────────────────────────────────────────────────────────────

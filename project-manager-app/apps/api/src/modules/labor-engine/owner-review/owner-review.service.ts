@@ -239,7 +239,7 @@ export class OwnerReviewService implements OnModuleInit, OnModuleDestroy {
     let delivered = 0;
     let skipped = 0;
     for (const id of ids) {
-      const outcome = await sendCycleEmail(this.deps(), id, now);
+      const outcome = await sendCycleEmail(this.deps(), id, now, { scheduled: true });
       if (outcome.ok && outcome.delivered) delivered += 1;
       else if (!outcome.ok) skipped += 1;
       if (outcome.ok && !outcome.delivered) this.logger.error("owner_review email not delivered", { cycleId: id, sendSeq: outcome.sendSeq });
