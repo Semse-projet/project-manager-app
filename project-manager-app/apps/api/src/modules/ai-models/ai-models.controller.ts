@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { BadRequestException, Body, Controller, Get, Optional, Post, Query, Req } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Optional, Param, Post, Query, Req } from "@nestjs/common";
 import {
   prometeoRequestSchema,
   prometeoResponseSchema,
@@ -48,6 +48,8 @@ import {
 import { RateLimitTier } from "../../common/rate-limit-tiers.js";
 import { presentPrometeoReply } from "@semse/shared";
 import { PrometeoFeedbackService } from "./feedback/prometeo-feedback.service.js";
+import { PrometeoMemoryService } from "./memory/prometeo-memory.service.js";
+import type { PrometeoMemoryKind } from "./memory/prometeo-memory.logic.js";
 
 type PrometeoChatMode = "runtime" | "report" | "context_only" | "fallback";
 
@@ -93,6 +95,7 @@ export class AiModelsController {
     @Optional() private readonly chatActions?: ChatActionsService,
     // Evidencias en el chat (spec prometeo/chat-evidence). Opcional y con flag SEMSE_CHAT_EVIDENCE_MODE (off por defecto).
     @Optional() private readonly chatEvidence?: ChatEvidenceChatService,
+    @Optional() private readonly userMemory?: PrometeoMemoryService,
     @Optional() private readonly replyFeedback?: PrometeoFeedbackService,
   ) {}
 
@@ -368,6 +371,50 @@ export class AiModelsController {
     return ok(rid, { feedback });
   }
 
+  // GET /v1/ai-models/prometeo/memories
+  // POST /v1/ai-models/prometeo/memories
+  // DELETE /v1/ai-models/prometeo/memories/:id
+  @Get("prometeo/memories")
+  @RequirePermissions("agents:run:create")
+  async listPrometeoMemories(
+    @Req() req: { headers?: Record<string, unknown> },
+    @Query("projectId") projectId?: string,
+  ) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    const memories = await this.requireUserMemory().list(actor.tenantId, actor.userId, projectId?.trim() || null);
+    return ok(rid, { memories: memories.map(publicMemory) });
+  }
+
+  @Post("prometeo/memories")
+  @RequirePermissions("agents:run:create")
+  async createPrometeoMemory(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    const input = body && typeof body === "object" ? body as Record<string, unknown> : {};
+    const text = typeof input.text === "string" ? input.text.trim() : "";
+    const kind = input.kind === "decision" || input.kind === "preference" || input.kind === "context" ? input.kind : null;
+    if (!text || text.length < 8 || !kind) throw new BadRequestException("text and kind are required");
+    const memory = await this.requireUserMemory().create({
+      tenantId: actor.tenantId,
+      userId: actor.userId,
+      projectId: typeof input.projectId === "string" ? input.projectId : null,
+      kind: kind as PrometeoMemoryKind,
+      text,
+    });
+    return ok(rid, { memory: publicMemory(memory) });
+  }
+
+  @Delete("prometeo/memories/:id")
+  @RequirePermissions("agents:run:create")
+  async deletePrometeoMemory(@Req() req: { headers?: Record<string, unknown> }, @Param("id") id: string) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    const removed = await this.requireUserMemory().remove(actor.tenantId, actor.userId, id);
+    if (!removed) throw new NotFoundException("memory not found");
+    return ok(rid, { deleted: true });
+  }
+
   @Post("prometeo/chat")
   @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
@@ -386,7 +433,7 @@ export class AiModelsController {
       : randomUUID();
 
     // Acciones de chat: solo propuestas (con confirmación humana); `off` por defecto y nunca rompe el chat.
-    const chatActionsOnly = await this.proposeChatActions(actor, message, rid);
+    const chatActionsOnly = await this.proposeChatActions(actor, message, rid, projectId);
     // Evidencias pendientes: solo lectura; `off` por defecto, y en `shadow` solo audita. Nunca rompe el chat.
     const evidencePrep = await this.prepareChatEvidence(actor, message, rid);
     const chatActions = [...chatActionsOnly, ...(evidencePrep?.actions ?? [])];
@@ -420,7 +467,8 @@ export class AiModelsController {
       ? (ctx.activeProject ? `Proyecto activo: "${ctx.activeProject.title}" (${ctx.activeProject.status})` : "")
       : this.operationalContext.formatContextBlock(ctx);
     const requestContextBlock = this.formatPrometeoRequestContext(runtimeRequest);
-    const fullContextBlock = [contextBlock, requestContextBlock, evidencePrep?.contextBlock].filter(Boolean).join("\n\n");
+    const memoryBlock = await this.captureUserMemory(actor, projectId ?? null, message);
+    const fullContextBlock = [contextBlock, requestContextBlock, evidencePrep?.contextBlock, memoryBlock].filter(Boolean).join("\n\n");
 
     const NO_PROJECT_REQUIRED: string[] = ["operational_summary", "system_health", "developer_diagnostics", "budget_estimate", "unknown"];
     const noProjectGuardSkipped = NO_PROJECT_REQUIRED.includes(intent)
@@ -634,10 +682,37 @@ export class AiModelsController {
     }
   }
 
-  private async proposeChatActions(actor: RequestContext, message: string, requestId: string): Promise<PrometeoProposedAction[]> {
+  private requireUserMemory(): PrometeoMemoryService {
+    if (!this.userMemory) throw new BadRequestException("memory unavailable");
+    return this.userMemory;
+  }
+
+  private async captureUserMemory(
+    actor: { tenantId: string; userId: string },
+    projectId: string | null,
+    message: string,
+  ): Promise<string> {
+    if (!this.userMemory) return "";
+    try {
+      return await this.userMemory.captureAndSummarize({
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        projectId,
+        message,
+      });
+    } catch {
+      return "";
+    }
+  }
+
+  private async proposeChatActions(actor: RequestContext, message: string, requestId: string, projectId?: string | null): Promise<PrometeoProposedAction[]> {
     if (!this.chatActions) return [];
     try {
-      return await this.chatActions.propose({ actor, message, requestId });
+      const flagged = await this.chatActions.propose({ actor, message, requestId });
+      const inline = typeof this.chatActions.proposeInline === "function"
+        ? await this.chatActions.proposeInline({ actor, message, requestId, projectId })
+        : [];
+      return [...flagged, ...inline];
     } catch {
       return []; // las acciones de chat son un añadido: un fallo nunca rompe la respuesta
     }
@@ -1126,4 +1201,8 @@ export class AiModelsController {
     const data = await this.incidents.getRecent(ctx.tenantId, parsePositiveInt(limit, 20));
     return ok(rid, data);
   }
+}
+
+function publicMemory(row: { id: string; projectId: string | null; kind: string; text: string }) {
+  return { id: row.id, projectId: row.projectId, kind: row.kind, text: row.text };
 }

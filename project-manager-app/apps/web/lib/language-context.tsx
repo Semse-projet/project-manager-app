@@ -31,6 +31,10 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "prometeo.feedback.adminTitle": "Respuestas de Prometeo con valoración negativa",
     "prometeo.feedback.empty": "No hay valoraciones negativas.",
     "prometeo.feedback.forbidden": "No tienes permiso para ver estas valoraciones.",
+    "prometeo.memory.title": "Memoria",
+    "prometeo.memory.empty": "Prometeo aún no guardó datos de esta cuenta.",
+    "prometeo.memory.delete": "Borrar",
+    "prometeo.memory.hint": "Hechos de esta cuenta. No se comparten con otros usuarios.",
 
     // ── Capacidad activa (F10, selector de capacidad) ────────────────────────
     "capability.CLIENT": "Cliente",
@@ -1746,6 +1750,10 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "prometeo.feedback.adminTitle": "Negative Prometeo replies",
     "prometeo.feedback.empty": "There are no negative ratings.",
     "prometeo.feedback.forbidden": "You do not have permission to view these ratings.",
+    "prometeo.memory.title": "Memory",
+    "prometeo.memory.empty": "Prometeo has not saved anything for this account yet.",
+    "prometeo.memory.delete": "Delete",
+    "prometeo.memory.hint": "Facts for this account. They are not shared with other users.",
 
     // ── Active capability (F10, capability selector) ─────────────────────────
     "capability.CLIENT": "Client",
