@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { WebView } from "react-native-webview";
+import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
+import { applyDictationTranscript, dictationCopy, dictationLocale } from "@semse/shared/prometeo-dictation";
 import { presentPrometeoReply, prometeoHtmlToPlain, prometeoReplyDocument, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -15,7 +17,29 @@ export default function PrometeoScreen({ navigation }: Props) {
   const [memories, setMemories] = useState<PrometeoMemory[]>([]);
   const lang = deviceLang();
   const [chips, setChips] = useState<string[]>(() => suggestionsFromContext({}, lang));
+  const [listening, setListening] = useState(false);
+  const [dictationNotice, setDictationNotice] = useState<string | null>(null);
+  const dictationBase = useRef("");
+  const dictation = dictationCopy(lang);
   const memoryCopy = MEMORY_COPY[lang];
+  useSpeechRecognitionEvent("result", (event) => {
+    const transcript = event.results[0]?.transcript ?? "";
+    if (!transcript) return;
+    setMessage(applyDictationTranscript(dictationBase.current, transcript));
+  });
+  useSpeechRecognitionEvent("end", () => setListening(false));
+  useSpeechRecognitionEvent("error", () => { setListening(false); setDictationNotice(dictation.unavailable); });
+  const toggleDictation = async () => {
+    if (listening) { ExpoSpeechRecognitionModule.stop(); setListening(false); return; }
+    try {
+      const permission = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+      if (!permission.granted) { setDictationNotice(dictation.unavailable); return; }
+      dictationBase.current = message;
+      setDictationNotice(dictation.listening);
+      setListening(true);
+      ExpoSpeechRecognitionModule.start({ lang: dictationLocale(lang), interimResults: true, continuous: false });
+    } catch { setListening(false); setDictationNotice(dictation.unavailable); }
+  };
   const feedbackCopy = lang === "en"
     ? { up: "Helpful", down: "Not helpful", comment: "Comment (optional)", thanks: "Thanks, it was saved." }
     : { up: "Útil", down: "No útil", comment: "Comentario (opcional)", thanks: "Gracias, quedó registrado." };
@@ -36,6 +60,8 @@ export default function PrometeoScreen({ navigation }: Props) {
     <View style={styles.hero}><Text style={styles.title}>Prometeo</Text><Text style={styles.subtitle}>Asistente de obra: cronograma de hitos, riesgos y mensajes al cliente. Las acciones sensibles siguen requiriendo tu aprobación.</Text></View>
     {!result && !loading ? <View style={styles.chips}>{chips.map((chip) => <Pressable key={chip} accessibilityRole="button" onPress={() => void sendText(chip)} style={styles.chip}><Text style={styles.chipText}>{chip}</Text></Pressable>)}</View> : null}
     <TextInput accessibilityLabel="Mensaje para Prometeo" multiline value={message} onChangeText={setMessage} placeholder="Ej. Proyecto nuevo de pintura, inicio 16/03/2026, 3 semanas, monto 8500 USD" placeholderTextColor={theme.colors.muted} style={styles.input} />
+    <Pressable accessibilityRole="button" accessibilityLabel={listening ? dictation.stop : dictation.start} accessibilityState={{ selected: listening }} onPress={() => void toggleDictation()} style={styles.button}><Text style={styles.buttonText}>{listening ? dictation.stop : dictation.start}</Text></Pressable>
+    {dictationNotice ? <Text style={styles.notice}>{dictationNotice}</Text> : null}
     <Pressable accessibilityRole="button" accessibilityLabel="Enviar mensaje" onPress={() => void sendText(message.trim())} disabled={!message.trim() || loading} style={[styles.button, (!message.trim() || loading) && styles.disabled]}>{loading ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.buttonText}>Consultar a Prometeo</Text>}</Pressable>
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     {result ? <PrometeoReply response={result.response} styles={styles} /> : null}
