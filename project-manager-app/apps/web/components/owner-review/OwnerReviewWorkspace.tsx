@@ -300,7 +300,8 @@ export function OwnerReviewWorkspace() {
     >
       {orgs.length > 1 ? (
         <Field label="Confirmaciones de">
-          <select value={orgId} onChange={(e) => setOrgId(e.target.value)} style={inputStyle}>
+          {/* Mientras se crea, envía o pausa, no se cambia de empresa: la recarga usaría la empresa anterior. */}
+          <select value={orgId} onChange={(e) => setOrgId(e.target.value)} disabled={busy !== null} style={inputStyle}>
             {orgs.map((o) => (
               <option key={o.id} value={o.id}>
                 {o.name ?? o.id}
