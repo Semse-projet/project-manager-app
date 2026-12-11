@@ -13,7 +13,7 @@ export function submitPrometeoFeedback(input: { rating: "up" | "down"; prompt: s
 }
 
 export function chatWithPrometeo(input: PrometeoChatRequest): Promise<PrometeoChatResponse> {
-  return apiFetch<PrometeoChatResponse>("/v1/ai-models/prometeo/chat", { method: "POST", body: JSON.stringify({ ...input, attachments: [], selectedEntities: [] }) });
+  return apiFetch<PrometeoChatResponse>("/v1/ai-models/prometeo/chat", { method: "POST", body: JSON.stringify({ ...input, deviceType: "mobile", attachments: [], selectedEntities: [] }) });
 }
 
 export type PrometeoMemory = { id: string; projectId: string | null; kind: string; text: string };

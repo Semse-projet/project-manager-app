@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { WebView } from "react-native-webview";
-import { presentPrometeoReply, prometeoHtmlToPlain, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
+import { presentPrometeoReply, prometeoHtmlToPlain, prometeoReplyDocument, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { chatWithPrometeo, deletePrometeoMemory, invokePrometeoTool, listPrometeoMemories, submitPrometeoFeedback, type PrometeoChatAction, type PrometeoChatResponse, type PrometeoMemory } from "../../api/prometeo";
 import { useTheme } from "../../theme/theme";
@@ -87,7 +87,7 @@ function PrometeoReply({ response, styles }: { response: string; styles: ReturnT
   if (!shouldRenderPrometeoHtml(safe)) {
     return <View style={styles.response}><Text style={styles.responseLabel}>Respuesta</Text><Text style={styles.responseText}>{safe}</Text></View>;
   }
-  const document = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0">${safe}</body></html>`;
+  const document = prometeoReplyDocument(safe);
   return <View style={styles.response}>
     <Text style={styles.responseLabel}>Respuesta</Text>
     <WebView
