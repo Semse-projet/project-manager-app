@@ -1,0 +1,22 @@
+---
+type: tasks
+feature: "Política de capacidades por tenant (T-02)"
+domain: "platform"
+plan: "docs/specs/platform/tenant-capability-policy.plan.md"
+version: "2.0"
+status: "DRAFT"
+branch: "claude/pilot-t02-capability-policy-spec"
+date: "2026-12-11"
+---
+
+# Tareas T-02 política de capacidades por tenant
+
+- [x] T-001 Verdad actual en main 93ca9959, spec, plan y tareas en borrador.
+- [ ] T-002 Aprobación del spec por el propietario.
+- [ ] T-010 Tests rojos fase A: guard, tabla, inventario de rutas, integración AC-01/02/05/06/11.
+- [ ] T-020 Fase A: módulo, decorador, guard, rutas decoradas, evento en catálogo.
+- [ ] T-030 Tests rojos y código fase B: AC-07, AC-08, AC-09, AC-10.
+- [ ] T-040 Fase C: regresión con variable vacía y E2E del recorrido con tenant restringido.
+- [ ] T-050 PRs en borrador con CI terminal verde.
+- [ ] T-060 Fusión y despliegue (OK aparte).
+- [ ] T-070 Activación: crear tenant del piloto y dar valor a la variable (OK aparte, G6).
