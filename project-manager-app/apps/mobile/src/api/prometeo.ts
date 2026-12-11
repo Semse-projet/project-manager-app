@@ -11,3 +11,13 @@ export function invokePrometeoTool(input: { namespace: string; name: string; inp
 export function chatWithPrometeo(input: PrometeoChatRequest): Promise<PrometeoChatResponse> {
   return apiFetch<PrometeoChatResponse>("/v1/ai-models/prometeo/chat", { method: "POST", body: JSON.stringify({ ...input, attachments: [], selectedEntities: [] }) });
 }
+
+export type PrometeoMemory = { id: string; projectId: string | null; kind: string; text: string };
+
+export function listPrometeoMemories(): Promise<{ memories: PrometeoMemory[] }> {
+  return apiFetch<{ memories: PrometeoMemory[] }>("/v1/ai-models/prometeo/memories");
+}
+
+export function deletePrometeoMemory(id: string): Promise<{ deleted: boolean }> {
+  return apiFetch<{ deleted: boolean }>(`/v1/ai-models/prometeo/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
