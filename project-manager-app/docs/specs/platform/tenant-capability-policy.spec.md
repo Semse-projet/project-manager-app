@@ -3,8 +3,8 @@ id: "platform.tenant-capability-policy"
 title: "Política de capacidades por tenant, denegada por defecto (piloto Field Operations, T-02)"
 domain: "platform"
 sdd_version: "2.0"
-version: "0.1"
-status: "DRAFT"
+version: "1.0"
+status: "APPROVED"
 owner: "semse-platform"
 risk: "high"
 code_status: "NOT_STARTED"
@@ -35,7 +35,8 @@ last_verified: "2026-12-11"
 
 # Spec: Política de capacidades por tenant, denegada por defecto
 
-> Borrador para aprobación del propietario. Es la tarea T-02 de la lista del piloto
+> **APROBADO por el propietario el 11-12-2026 03:03 UTC** (mensaje en el hilo del
+> proyecto: «los apruebo los spec»). Es la tarea T-02 de la lista del piloto
 > (seguimiento v10 r9) y desarrolla el diseño ya ratificado el 9-12-2026 15:02 UTC:
 > Y1-r4 (tenant dedicado + lista permitida + criterios S1–S10), Y1c (nadie, ni
 > OPS_ADMIN, salta la política) e Y9 (401/403/404). La aprobación de este spec

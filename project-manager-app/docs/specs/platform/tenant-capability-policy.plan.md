@@ -4,7 +4,7 @@ feature: "Política de capacidades por tenant (T-02)"
 domain: "platform"
 spec: "docs/specs/platform/tenant-capability-policy.spec.md"
 version: "2.0"
-status: "DRAFT"
+status: "APPROVED"
 branch: "claude/pilot-t02-capability-policy-spec"
 date: "2026-12-11"
 ---
