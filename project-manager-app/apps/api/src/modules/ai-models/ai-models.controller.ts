@@ -656,9 +656,8 @@ export class AiModelsController {
       ctx,
       runtimeRequest,
       executionResults,
-        chatActions,
+      chatActions,
       truncated: prometeoReplyWasCutOff(response.output, response.finishReason),
-    });
       errorMessage: response.errorMessage,
     });
     // Additive routing hint (Agent Router pilot). Clients may offer the
