@@ -312,7 +312,7 @@ function settledStatus(progress: CycleProgress, def: ThursdayCycle, now: Date): 
 
 export type SendOutcome =
   | { ok: true; kind: "weekly" | "reminder"; sendSeq: number; delivered: boolean; nextSendAt: Date | null; includedPrevious: boolean }
-  | { ok: false; reason: "NOT_FOUND" | "SETTLED" | "NOT_DUE" | "NOTHING_PENDING" | "CONFLICT" };
+  | { ok: false; reason: "NOT_FOUND" | "SETTLED" | "PERIOD_OPEN" | "NOT_DUE" | "NOTHING_PENDING" | "CONFLICT" };
 
 /**
  * Envía el correo del ciclo: el del jueves si es el primero, un recordatorio si no.
@@ -328,6 +328,9 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
   // barrido ya lo mandó y dejó el siguiente para más tarde, este no manda un segundo correo.
   if (options.scheduled && (!cycle.nextSendAt || cycle.nextSendAt.getTime() > now.getTime())) return { ok: false, reason: "NOT_DUE" };
   const def = cycleDefinition(cycle.cycleDate, cycle.timeZone);
+  // La planilla solo se pide cuando su semana ya cerró: antes no hay nada completo que aprobar,
+  // ni siquiera si el encargado lo manda a mano.
+  if (now.getTime() < def.timesheetTo.getTime()) return { ok: false, reason: "PERIOD_OPEN" };
   const kind: "weekly" | "reminder" = cycle.sentCount === 0 ? "weekly" : "reminder";
   const sendSeq = cycle.sentCount;
 
@@ -615,10 +618,12 @@ export async function actOnOwnerLink(deps: Pick<FlowDeps, "store">, input: ActIn
  * a la planilla anterior pendiente más reciente, que a su vez lleva a las más viejas.
  */
 async function handOffReminders(deps: Pick<FlowDeps, "store">, cycle: CycleSnapshot, now: Date): Promise<void> {
-  const previous = (await deps.store.previousPendingCycles(cycle)).filter((row) => row.ownerEmail === cycle.ownerEmail).at(-1);
+  // Una planilla que el encargado pausó se queda pausada: no recibe horario de nadie.
+  const previous = (await deps.store.previousPendingCycles(cycle)).filter((row) => row.ownerEmail === cycle.ownerEmail && !row.progress.paused).at(-1);
   if (!previous || previous.nextSendAt) return;
   const next = nextReminder(cycleDefinition(previous.cycleDate, previous.timeZone), previous.progress, now);
-  await deps.store.recordDelivery({ cycleId: previous.id, events: [], nextSendAt: next ? next.at : now, expectedVersion: previous.version });
+  if (!next) return;
+  await deps.store.recordDelivery({ cycleId: previous.id, events: [], nextSendAt: next.at, expectedVersion: previous.version });
 }
 
 // ── Encargado ───────────────────────────────────────────────────────────────

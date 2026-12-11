@@ -460,3 +460,22 @@ test("un envío programado que ya salió en otro barrido no vuelve a mandar", as
   assert.deepEqual(await sendCycleEmail(deps, id, atEmail, { scheduled: true }), { ok: false, reason: "NOT_DUE" });
   assert.equal(sent.length, 1);
 });
+
+test("no se manda la planilla de una semana que todavía no cerró, ni siquiera a mano", async () => {
+  const { store, sent, deps } = setup();
+  const future = store.addCycle("2026-12-24", beforeEmail, []);
+  assert.deepEqual(await sendCycleEmail(deps, future, atEmail), { ok: false, reason: "PERIOD_OPEN" });
+  assert.equal(sent.length, 0);
+});
+
+test("una planilla anterior pausada no recibe horario cuando se cierra la semana nueva", async () => {
+  const { store, sent, deps } = setup();
+  const prev = store.addCycle(PREVIOUS, new Date("2026-12-10T15:00:00.000Z"), []);
+  await sendCycleEmail(deps, prev, new Date("2026-12-10T17:00:00.000Z"));
+  assert.deepEqual(await pauseCycleReminders(deps, prev, new Date("2026-12-10T18:00:00.000Z")), { ok: true });
+  const id = store.addCycle(CYCLE, beforeEmail, []);
+  await sendCycleEmail(deps, id, atEmail);
+  const approve = tokenFor(sent.at(-1)?.html as string, "Aprobar la planilla", sent.at(-1)?.html.includes("semana del 2026-12-10") ? 1 : 0);
+  assert.equal(((await actOnOwnerLink(deps, { token: approve }, new Date("2026-12-17T18:00:00.000Z"))) as AnyRecord).ok, true);
+  assert.equal((store.cycles.get(prev) as AnyRecord).nextSendAt, null);
+});
