@@ -569,6 +569,8 @@ Spec: `docs/specs/labor/owner-email-confirmation.spec.md` (DRAFT v0.1). **Propue
 - `owner_review.attested`
 - `owner_review.returned`
 - `owner_review.reminders_paused`
+- `owner_review.cycle_created` (auditoría del encargado)
+- `owner_review.sent` (auditoría del encargado)
 - `crew_work_plan.confirmed`
 - `crew_work_plan.changed`
 - `crew_work_plan.expired`

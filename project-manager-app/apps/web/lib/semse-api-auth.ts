@@ -7,6 +7,8 @@ export const PUBLIC_SEMSE_API_EXACT_PATHS = [
   "/api/semse/healthz",
   "/api/semse/invitations/preview",
   "/api/semse/invitations/register",
+  "/api/semse/owner-review/act",
+  "/api/semse/owner-review/preview",
   "/api/semse/stats/public",
   "/api/semse/product-intelligence/ingest",
 ] as const;

@@ -16,9 +16,9 @@ date: "2026-12-11"
 | Bloque | Contenido | Estado |
 |---|---|---|
 | B1 | Motores puros con pruebas y conciliación de utilidades existentes (este PR) | En revisión |
-| B2 | Modelos Prisma y migración planificada (sin aplicar en producción) | Pendiente de nivel 2 |
-| B3 | Rutas públicas preview/act con límites de tasa y auditoría | Pendiente de nivel 2 |
-| B4 | Jobs del worker (correo, recordatorios, caducidad) con idempotencia | Pendiente de nivel 2 |
+| B2 | Modelos Prisma y migración planificada (sin aplicar en producción) | En revisión (este PR) |
+| B3 | Rutas públicas preview/act con límites de tasa y auditoría, y página web del dueño | En revisión (este PR) |
+| B4 | Correo, recordatorios y caducidad con idempotencia (barrido en la API); job del worker pendiente | En revisión (este PR) |
 | B5 | Agente del EIN, aviso al dueño y copia al revisor externo | Pendiente de nivel 2 |
 | B6 | Sello HMAC del manifiesto | Bloqueado por R-C317-31 |
 | B7 | Activación en piloto con el flag | Solo con el sí del encargado |

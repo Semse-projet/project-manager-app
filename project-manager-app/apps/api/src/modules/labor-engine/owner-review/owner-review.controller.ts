@@ -1,0 +1,110 @@
+import { Body, Controller, Get, HttpCode, Param, Post, Req } from "@nestjs/common";
+import { z } from "zod";
+import { ok } from "../../../common/api-response.js";
+import { RequirePermissions } from "../../../common/permissions.decorator.js";
+import { Public } from "../../../common/public.decorator.js";
+import { RateLimitTier } from "../../../common/rate-limit-tiers.js";
+import { resolveRequestContext } from "../../../common/request-context.js";
+import { resolveRequestId } from "../../../common/request-id.js";
+import { parseWithSchema } from "../../../common/zod-validation.js";
+import { OwnerReviewService } from "./owner-review.service.js";
+
+type Req_ = { headers?: Record<string, unknown> };
+
+const idSchema = z.string().trim().min(1).max(64);
+const dayKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const clock = z.string().regex(/^\d{2}:\d{2}$/);
+const createCycleSchema = z.object({
+  crewId: idSchema,
+  cycleDate: dayKey,
+  timeZone: z.string().trim().min(1).max(64).optional(),
+  owner: z.object({
+    email: z.string().trim().email().max(254),
+    firstName: z.string().trim().min(1).max(60),
+  }),
+  plan: z.array(z.object({ day: dayKey, start: clock })).max(7),
+});
+const tokenSchema = z.object({ token: z.string().trim().min(20).max(200) });
+const actSchema = z.object({
+  token: z.string().trim().min(20).max(200),
+  reason: z.string().trim().min(3).max(500).optional(),
+  start: clock.optional(),
+});
+
+/**
+ * Confirmación por correo del dueño, lado del encargado.
+ * Spec: docs/specs/labor/owner-email-confirmation.spec.md
+ */
+@Controller("v1/organizations/:orgId/owner-review")
+export class OrgOwnerReviewController {
+  constructor(private readonly ownerReview: OwnerReviewService) {}
+
+  @Post("cycles")
+  @RequirePermissions("org:labor:manage")
+  @RateLimitTier("invite", { limit: 30 })
+  async create(@Req() req: Req_, @Param("orgId") orgId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(createCycleSchema, body);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.createCycle(actor, parseWithSchema(idSchema, orgId), input, requestId);
+    return ok(requestId, data);
+  }
+
+  @Get("cycles/:cycleId")
+  @RequirePermissions("org:labor:manage")
+  async get(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string) {
+    const actor = resolveRequestContext(req);
+    const data = await this.ownerReview.getCycle(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId));
+    return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+
+  @Post("cycles/:cycleId/send")
+  @HttpCode(200)
+  @RequirePermissions("org:labor:manage")
+  @RateLimitTier("invite", { limit: 10 })
+  async send(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string) {
+    const actor = resolveRequestContext(req);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.sendNow(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), requestId);
+    return ok(requestId, data);
+  }
+
+  @Post("cycles/:cycleId/pause-reminders")
+  @HttpCode(200)
+  @RequirePermissions("org:labor:manage")
+  async pause(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string) {
+    const actor = resolveRequestContext(req);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.pauseReminders(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), requestId);
+    return ok(requestId, data);
+  }
+}
+
+/**
+ * Lado del dueño, sin sesión: la autorización es el token del enlace (en el fragmento de la URL,
+ * así no viaja en logs ni en el Referer). `preview` no cambia nada; `act` gasta el enlace.
+ */
+@Controller("v1/owner-review")
+export class OwnerReviewLinkController {
+  constructor(private readonly ownerReview: OwnerReviewService) {}
+
+  @Post("preview")
+  @Public()
+  @HttpCode(200)
+  @RateLimitTier("invite", { limit: 20 })
+  async preview(@Req() req: Req_, @Body() body: unknown) {
+    const { token } = parseWithSchema(tokenSchema, body);
+    const data = await this.ownerReview.preview(token);
+    return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+
+  @Post("act")
+  @Public()
+  @HttpCode(200)
+  @RateLimitTier("invite", { limit: 10 })
+  async act(@Req() req: Req_, @Body() body: unknown) {
+    const input = parseWithSchema(actSchema, body);
+    const data = await this.ownerReview.act(input);
+    return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+}

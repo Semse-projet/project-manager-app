@@ -28,9 +28,11 @@ date: "2026-12-11"
 
 ## B2+ — Pendiente de aprobación
 
-- [ ] [OEC-101] Modelos Prisma y migración planificada.
-- [ ] [OEC-102] Rutas preview/act.
-- [ ] [OEC-103] Jobs del worker.
+- [x] [OEC-101] Modelos Prisma y migración planificada (sin aplicar).
+- [x] [OEC-102] Rutas preview/act, rutas del encargado y página web del dueño.
+- [x] [OEC-103a] Envío, recordatorios y caducidad con barrido por intervalo en la API.
+- [ ] [OEC-103] Job del worker que reemplace el barrido.
 - [ ] [OEC-104] Agente del EIN.
 - [ ] [OEC-105] Revisión externa R-C317-31 antes del sello HMAC.
+- [ ] [OEC-107] Avisos e invitación dentro del correo.
 - [ ] [OEC-106] Encender el flag en piloto (solo con el sí del encargado).

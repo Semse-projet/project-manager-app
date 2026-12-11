@@ -3,7 +3,7 @@ id: "labor.owner-email-confirmation"
 title: "Confirmación semanal del dueño por correo (planilla, plan, avisos, invitación y EIN)"
 domain: "labor"
 sdd_version: "2.0"
-version: "0.1"
+version: "0.2"
 status: "DRAFT"
 owner: "semse-core"
 risk: "critical"
@@ -33,6 +33,16 @@ related_files:
   - apps/api/src/modules/labor-engine/owner-review/owner-referral.ts
   - apps/api/src/modules/labor-engine/owner-review/ein-verification.ts
   - apps/api/src/modules/labor-engine/owner-review/owner-review.events.ts
+  - apps/api/src/modules/labor-engine/owner-review/owner-review-flow.ts
+  - apps/api/src/modules/labor-engine/owner-review/owner-review.repository.ts
+  - apps/api/src/modules/labor-engine/owner-review/owner-review.service.ts
+  - apps/api/src/modules/labor-engine/owner-review/owner-review.controller.ts
+  - apps/api/src/modules/labor-engine/labor-engine.module.ts
+  - packages/db/prisma/schema.prisma
+  - packages/db/prisma/migrations/20261211060000_owner_email_confirmation/migration.sql
+  - apps/web/app/owner-review/page.tsx
+  - apps/web/app/api/semse/owner-review/proxy.ts
+  - apps/web/lib/semse-api-auth.ts
   - apps/api/src/common/opaque-token.ts
   - apps/api/src/modules/labor-engine/labor-summary-timezone.ts
   - apps/api/src/modules/organizations/invitations.service.ts
@@ -43,15 +53,24 @@ related_tests:
   - apps/api/test/owner-review-manifest.test.ts
   - apps/api/test/owner-review-decisions.test.ts
   - apps/api/test/owner-review-email-referral-ein.test.ts
-related_endpoints: []
+  - apps/api/test/owner-review-flow.test.ts
+  - apps/api/test/owner-review-routes.test.ts
+  - tests/unit/web-bff-auth-policy.test.ts
+related_endpoints:
+  - POST /v1/organizations/:orgId/owner-review/cycles
+  - GET /v1/organizations/:orgId/owner-review/cycles/:cycleId
+  - POST /v1/organizations/:orgId/owner-review/cycles/:cycleId/send
+  - POST /v1/organizations/:orgId/owner-review/cycles/:cycleId/pause-reminders
+  - POST /v1/owner-review/preview
+  - POST /v1/owner-review/act
 related_events: []
 related_agents: []
 last_verified: "2026-12-11"
 ---
 
-# Confirmación semanal del dueño por correo · DRAFT v0.1
+# Confirmación semanal del dueño por correo · DRAFT v0.2
 
-> **DRAFT. No autoriza activar nada.** Este spec acompaña al primer bloque de código: motores puros, con pruebas, detrás de `SEMSE_OWNER_EMAIL_APPROVAL_ENABLED` (apagado por defecto). No hay rutas, jobs, modelos Prisma ni migraciones: sin ellos el flag no abre ningún camino. La puerta global del Plan 13 sigue **cerrada** hasta G6; implementar más allá de esto exige aprobación de **nivel 2** de este bloque. Ningún bloque que use el sello HMAC (D-08) o la recuperación del dueño (D-05) se implementa antes de la revisión humana externa (R-C317-31, D-F).
+> **DRAFT. No autoriza activar nada.** Todo vive detrás de `SEMSE_OWNER_EMAIL_APPROVAL_ENABLED` (apagado por defecto): con el flag apagado las rutas responden 404 y el barrido no envía nada. La migración está escrita pero no se ha aplicado en ninguna base; se aplica solo en el despliegue que apruebe el encargado. La puerta global del Plan 13 sigue **cerrada** hasta G6. Ningún bloque que use el sello HMAC (D-08) o la recuperación del dueño (D-05) se implementa antes de la revisión humana externa (R-C317-31, D-F).
 
 ## 1. Origen
 
@@ -106,15 +125,26 @@ Un agente prepara el informe con el EIN enmascarado. El encargado firma solo si:
 - `invitations.service.ts`: el patrón de token y HMAC (BO-01) se movió a `common/opaque-token.ts` y se reutiliza; el resultado de los hashes no cambia.
 - `email.service.ts`: `send` acepta adjuntos, `idempotencyKey` de Resend y `allowFallback` para que este correo no caiga a Gmail; devuelve `provider` y `providerMessageId`. Los llamadores actuales no cambian.
 
+## 5.1 Rutas, modelos y envío (v0.2)
+
+- **Modelos** (migración `20261211060000_owner_email_confirmation`, solo tablas nuevas): `OwnerReviewCycle` (un ciclo por cuadrilla y jueves, con versión para escrituras concurrentes y el manifiesto vigente), `OwnerApprovalLink` (solo el hash del token, un uso, revocado al rotar) y `OwnerReviewLedgerEntry` (registro encadenado por ciclo).
+- **Rutas del encargado** (`org:labor:manage`): crear ciclo con el plan de la semana, ver el ciclo con su registro e integridad, enviar ahora y pausar recordatorios.
+- **Rutas del dueño** (`@Public`, límite de tasa `invite`): `preview` no cambia nada; `act` consume el enlace. El token llega en el cuerpo. La página web `/owner-review` lee el token del fragmento `#t=`, lo borra de la barra y llama a la API a través del BFF (`/api/semse/owner-review/{preview,act}`).
+- **Envío**: cada envío revoca los enlaces anteriores, quita los días del plan que ya empezaron, emite enlaces nuevos y guarda el ciclo antes de mandar el correo; si otra escritura ganó, no se manda nada. El correo usa el proveedor principal sin respaldo. Si falla, se reintenta a los 30 minutos. Una planilla atrasada de la semana anterior va arriba en el correo siguiente.
+- **Aprobación**: si las horas cambiaron desde el correo, la aprobación se rechaza y se programa un correo nuevo. Mientras no exista un `OrgAuthorityGrant` verificado, la aprobación queda como `owner_review.attested` (K4).
+- **Barrido**: `SEMSE_OWNER_REVIEW_SWEEP_INTERVAL_MS` (apagado si falta o es 0) revisa ciclos pendientes en lotes de 25. `SEMSE_WEB_BASE_URL` arma los enlaces.
+- **Auditoría** (AuditService, sin correo del dueño): `owner_review.cycle_created`, `owner_review.sent`, `owner_review.reminders_paused`.
+- **Límites conocidos**: no hay `OrgAuthorityGrant` todavía (siempre `attested`); los avisos y la invitación salen vacíos en el correo; el ciclo anterior puede seguir con sus propios recordatorios después de una decisión; no hay job en `apps/worker`, el envío depende del intervalo de la API.
+
 ## 6. Eventos
 
 Propuestos, **no emitidos** (sección nueva en `EVENT_CATALOG.md`): ver `owner-review.events.ts`. Se reutiliza `labor_hours.final_approved`. Ningún payload lleva tarifas, montos, ubicación, notas, motivos libres, correos ni EIN.
 
 ## 7. Falta (no está en este PR)
 
-- Modelos Prisma y migración: `CrewWorkPlanDay`, `OwnerApprovalLink`, `OwnerReviewLedgerEntry`, `OwnerReferral`, `ContractorOrgProfile`, `OrgAuthorityGrant`, `BusinessIdentityCheck`.
-- Rutas públicas `POST v1/owner-review/preview` y `POST v1/owner-review/act` (el token llega en el cuerpo, nunca en la URL).
-- Jobs de BullMQ en `apps/worker`: correo del jueves, recordatorios, caducidad de días del plan.
+- Modelos Prisma y migración: `OwnerReferral`, `ContractorOrgProfile`, `OrgAuthorityGrant`, `BusinessIdentityCheck` (el plan de la semana vive dentro de `OwnerReviewCycle`).
+- Jobs de BullMQ en `apps/worker` que reemplacen el barrido por intervalo de la API.
+- Avisos del dueño e invitación dentro del correo.
 - Agente del EIN en `packages/agents` y registro invitado con nombre de empresa.
 - Lector canónico G01 de `TimeEntry` (revisión inmutable) y sello HMAC D-08 (bloqueado por R-C317-31).
 - Entradas en `STATE_MACHINES` para planilla y días del plan.
