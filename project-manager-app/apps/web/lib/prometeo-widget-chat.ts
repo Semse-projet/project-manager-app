@@ -36,6 +36,7 @@ export type WidgetChatRequest = {
   threadId?: string;
   projectId?: string;
   pageContext: { route?: string; module?: string };
+  deviceType?: "mobile" | "desktop";
 };
 
 export type RuntimeChatData = {
@@ -67,6 +68,7 @@ export function buildWidgetChatRequest(input: {
       ...(input.route ? { route: input.route } : {}),
       ...(context?.module ? { module: context.module } : {}),
     },
+    ...(typeof window !== "undefined" ? { deviceType: window.innerWidth < 480 ? "mobile" as const : "desktop" as const } : {}),
   };
 }
 

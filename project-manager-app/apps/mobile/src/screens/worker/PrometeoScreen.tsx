@@ -1,19 +1,24 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { WebView } from "react-native-webview";
-import { presentPrometeoReply, prometeoHtmlToPlain, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
+import { presentPrometeoReply, prometeoHtmlToPlain, prometeoReplyDocument, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { chatWithPrometeo, fetchPrometeoOperationalContext, type PrometeoChatResponse } from "../../api/prometeo";
+import { chatWithPrometeo, deletePrometeoMemory, fetchPrometeoOperationalContext, invokePrometeoTool, listPrometeoMemories, submitPrometeoFeedback, type PrometeoChatAction, type PrometeoChatResponse, type PrometeoMemory } from "../../api/prometeo";
 import { useTheme } from "../../theme/theme";
 import type { WorkerMoreStackParamList } from "../../navigation/types";
 
 type Props = NativeStackScreenProps<WorkerMoreStackParamList, "Prometeo">;
-export default function PrometeoScreen(_props: Props) {
+export default function PrometeoScreen({ navigation }: Props) {
   const theme = useTheme(); const styles = buildStyles(theme);
-  const [message, setMessage] = useState(""); const [result, setResult] = useState<PrometeoChatResponse | null>(null); const [error, setError] = useState<string | null>(null); const [loading, setLoading] = useState(false);
-  const lang = suggestionLanguage();
+  const [message, setMessage] = useState(""); const [prompt, setPrompt] = useState(""); const [result, setResult] = useState<PrometeoChatResponse | null>(null); const [error, setError] = useState<string | null>(null); const [loading, setLoading] = useState(false); const [thanks, setThanks] = useState(false); const [note, setNote] = useState("");
+  const [memories, setMemories] = useState<PrometeoMemory[]>([]);
+  const lang = deviceLang();
   const [chips, setChips] = useState<string[]>(() => suggestionsFromContext({}, lang));
+  const memoryCopy = MEMORY_COPY[lang];
+  const feedbackCopy = lang === "en"
+    ? { up: "Helpful", down: "Not helpful", comment: "Comment (optional)", thanks: "Thanks, it was saved." }
+    : { up: "Útil", down: "No útil", comment: "Comentario (opcional)", thanks: "Gracias, quedó registrado." };
   useEffect(() => {
     fetchPrometeoOperationalContext()
       .then((ctx) => setChips(suggestionsFromContext({
@@ -24,7 +29,9 @@ export default function PrometeoScreen(_props: Props) {
       }, lang)))
       .catch(() => setChips(suggestionsFromContext({}, lang)));
   }, [lang]);
-  const sendText = async (trimmed: string) => { if (!trimmed || loading) return; setLoading(true); setError(null); try { setResult(await chatWithPrometeo({ message: trimmed, agentId: "prometeo" })); setMessage(""); } catch (cause) { setError(cause instanceof Error ? cause.message : "No se pudo contactar a Prometeo."); } finally { setLoading(false); } };
+  const reloadMemories = async () => { try { const data = await listPrometeoMemories(); setMemories(data.memories ?? []); } catch { setMemories([]); } };
+  const sendText = async (trimmed: string) => { if (!trimmed || loading) return; setLoading(true); setError(null); setThanks(false); try { setResult(await chatWithPrometeo({ message: trimmed, agentId: "prometeo" })); setPrompt(trimmed); setMessage(""); } catch (cause) { setError(cause instanceof Error ? cause.message : "No se pudo contactar a Prometeo."); } finally { setLoading(false); } };
+  const rate = async (rating: "up" | "down") => { if (!result) return; await submitPrometeoFeedback({ rating, prompt, response: result.response, comment: note, model: undefined }); setThanks(true); };
   return <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
     <View style={styles.hero}><Text style={styles.title}>Prometeo</Text><Text style={styles.subtitle}>Asistente de obra: cronograma de hitos, riesgos y mensajes al cliente. Las acciones sensibles siguen requiriendo tu aprobación.</Text></View>
     {!result && !loading ? <View style={styles.chips}>{chips.map((chip) => <Pressable key={chip} accessibilityRole="button" onPress={() => void sendText(chip)} style={styles.chip}><Text style={styles.chipText}>{chip}</Text></Pressable>)}</View> : null}
@@ -32,22 +39,68 @@ export default function PrometeoScreen(_props: Props) {
     <Pressable accessibilityRole="button" accessibilityLabel="Enviar mensaje" onPress={() => void sendText(message.trim())} disabled={!message.trim() || loading} style={[styles.button, (!message.trim() || loading) && styles.disabled]}>{loading ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.buttonText}>Consultar a Prometeo</Text>}</Pressable>
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     {result ? <PrometeoReply response={result.response} styles={styles} /> : null}
-    {result?.proposedActions?.length ? <Text style={styles.notice}>Hay acciones propuestas; revísalas antes de ejecutarlas.</Text> : null}
+    {result?.proposedActions?.length ? <InlineActions actions={result.proposedActions} navigation={navigation} styles={styles} /> : null}
+    {result && !thanks ? <View style={styles.hero}>
+      <Pressable accessibilityRole="button" accessibilityLabel={feedbackCopy.up} onPress={() => void rate("up")}><Text style={styles.link}>{feedbackCopy.up}</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={feedbackCopy.down} onPress={() => void rate("down")}><Text style={styles.link}>{feedbackCopy.down}</Text></Pressable>
+      <TextInput accessibilityLabel={feedbackCopy.comment} value={note} onChangeText={setNote} placeholder={feedbackCopy.comment} placeholderTextColor={theme.colors.muted} style={styles.input} />
+    </View> : null}
+    {thanks ? <Text style={styles.notice}>{feedbackCopy.thanks}</Text> : null}
+    <View style={styles.hero}>
+      <Text style={styles.responseLabel}>{memoryCopy.title}</Text>
+      <Text style={styles.subtitle}>{memoryCopy.hint}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={memoryCopy.show} onPress={() => void reloadMemories()}><Text style={styles.link}>{memoryCopy.show}</Text></Pressable>
+      {memories.length === 0 ? <Text style={styles.subtitle}>{memoryCopy.empty}</Text> : memories.map((memory) => (
+        <View key={memory.id} style={styles.memoryRow}>
+          <Text style={styles.responseText}>{memory.text}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={memoryCopy.delete} onPress={() => void deletePrometeoMemory(memory.id).then(() => setMemories((current) => current.filter((item) => item.id !== memory.id)))}><Text style={styles.link}>{memoryCopy.delete}</Text></Pressable>
+        </View>
+      ))}
+    </View>
   </ScrollView>;
 }
-function suggestionLanguage(): "es" | "en" {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase().startsWith("en") ? "en" : "es";
-  } catch {
-    return "es";
-  }
+function InlineActions({ actions, navigation, styles }: { actions: PrometeoChatAction[]; navigation: Props["navigation"]; styles: ReturnType<typeof buildStyles> }) {
+  const lang = Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase().startsWith("en") ? "en" : "es";
+  const copy = lang === "en"
+    ? { cancel: "Cancel", confirm: "Confirm", missing: "The milestone id is missing." }
+    : { cancel: "Cancelar", confirm: "Confirmar", missing: "Falta el id del hito." };
+  return <View style={styles.hero}>{actions.map((action) => (
+    <Pressable key={action.id} accessibilityRole="button" accessibilityLabel={action.label} style={styles.button} onPress={() => {
+      const input = action.input ?? {};
+      if (action.tool === "navigate") {
+        const jobId = typeof input.jobId === "string" ? input.jobId : "";
+        if (!jobId) return;
+        navigation.getParent()?.navigate("Jobs", { screen: "Evidence", params: { jobId } });
+        return;
+      }
+      const confirmText = typeof input.confirmText === "string" ? input.confirmText : action.label;
+      const milestoneId = typeof input.milestoneId === "string" ? input.milestoneId : "";
+      if ((action.tool === "approve_milestone" || action.tool === "propose_release") && !milestoneId) {
+        Alert.alert(action.label, copy.missing);
+        return;
+      }
+      Alert.alert(action.label, confirmText, [
+        { text: copy.cancel, style: "cancel" },
+        { text: copy.confirm, onPress: () => void invokePrometeoTool({
+          namespace: String(input.registryNamespace ?? ""),
+          name: String(input.registryTool ?? ""),
+          input: {
+            ...(milestoneId ? { milestoneId } : {}),
+            ...(typeof input.body === "string" ? { body: input.body } : {}),
+            ...(typeof input.projectId === "string" ? { projectId: input.projectId } : {}),
+            ...(typeof input.jobId === "string" ? { jobId: input.jobId } : {}),
+          },
+        }) },
+      ]);
+    }}><Text style={styles.buttonText}>{action.label}</Text></Pressable>
+  ))}</View>;
 }
 function PrometeoReply({ response, styles }: { response: string; styles: ReturnType<typeof buildStyles> }) {
   const safe = presentPrometeoReply(response);
   if (!shouldRenderPrometeoHtml(safe)) {
     return <View style={styles.response}><Text style={styles.responseLabel}>Respuesta</Text><Text style={styles.responseText}>{safe}</Text></View>;
   }
-  const document = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0">${safe}</body></html>`;
+  const document = prometeoReplyDocument(safe);
   return <View style={styles.response}>
     <Text style={styles.responseLabel}>Respuesta</Text>
     <WebView
@@ -62,4 +115,15 @@ function PrometeoReply({ response, styles }: { response: string; styles: ReturnT
     />
   </View>;
 }
-function buildStyles(theme: ReturnType<typeof useTheme>) { return StyleSheet.create({ container: { padding: theme.spacing.lg, gap: theme.spacing.md }, hero: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border }, title: { color: theme.colors.ink, fontSize: 24, fontWeight: "800" }, subtitle: { color: theme.colors.muted, lineHeight: 20, marginTop: theme.spacing.xs }, input: { minHeight: 110, borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.radius.md, padding: theme.spacing.md, color: theme.colors.ink, backgroundColor: theme.colors.surface, textAlignVertical: "top" }, button: { backgroundColor: theme.colors.brand, borderRadius: theme.radius.md, minHeight: 48, alignItems: "center", justifyContent: "center", paddingHorizontal: theme.spacing.lg }, disabled: { opacity: 0.5 }, buttonText: { color: "#ffffff", fontWeight: "800" }, error: { color: theme.colors.error }, response: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border }, responseLabel: { color: theme.colors.muted, fontSize: 12, fontWeight: "700", textTransform: "uppercase" }, responseText: { color: theme.colors.ink, lineHeight: 22, marginTop: theme.spacing.sm }, web: { height: 560, marginTop: theme.spacing.sm, backgroundColor: "transparent" }, notice: { color: theme.colors.warn, marginTop: theme.spacing.md, fontWeight: "700" }, chips: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing.sm }, chip: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 99, paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.sm, backgroundColor: theme.colors.surface }, chipText: { color: theme.colors.ink, fontSize: 13, fontWeight: "700" } }); }
+function deviceLang(): "es" | "en" {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase().startsWith("en") ? "en" : "es";
+  } catch {
+    return "es";
+  }
+}
+const MEMORY_COPY = {
+  es: { title: "Memoria", hint: "Hechos de esta cuenta. No se comparten con otros usuarios.", show: "Ver memoria", empty: "Prometeo aún no guardó datos de esta cuenta.", delete: "Borrar" },
+  en: { title: "Memory", hint: "Facts for this account. They are not shared with other users.", show: "View memory", empty: "Prometeo has not saved anything for this account yet.", delete: "Delete" },
+} as const;
+function buildStyles(theme: ReturnType<typeof useTheme>) { return StyleSheet.create({ container: { padding: theme.spacing.lg, gap: theme.spacing.md }, hero: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border }, title: { color: theme.colors.ink, fontSize: 24, fontWeight: "800" }, subtitle: { color: theme.colors.muted, lineHeight: 20, marginTop: theme.spacing.xs }, input: { minHeight: 110, borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.radius.md, padding: theme.spacing.md, color: theme.colors.ink, backgroundColor: theme.colors.surface, textAlignVertical: "top" }, button: { backgroundColor: theme.colors.brand, borderRadius: theme.radius.md, minHeight: 48, alignItems: "center", justifyContent: "center", paddingHorizontal: theme.spacing.lg }, disabled: { opacity: 0.5 }, buttonText: { color: "#ffffff", fontWeight: "800" }, error: { color: theme.colors.error }, response: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border }, responseLabel: { color: theme.colors.muted, fontSize: 12, fontWeight: "700", textTransform: "uppercase" }, responseText: { color: theme.colors.ink, lineHeight: 22, marginTop: theme.spacing.sm }, web: { height: 560, marginTop: theme.spacing.sm, backgroundColor: "transparent" }, notice: { color: theme.colors.warn, marginTop: theme.spacing.md, fontWeight: "700" }, link: { color: theme.colors.brand, fontWeight: "700", marginTop: theme.spacing.sm }, memoryRow: { marginTop: theme.spacing.sm, gap: 4 }, chips: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing.sm }, chip: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 99, paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.sm, backgroundColor: theme.colors.surface }, chipText: { color: theme.colors.ink, fontSize: 13, fontWeight: "700" } }); }

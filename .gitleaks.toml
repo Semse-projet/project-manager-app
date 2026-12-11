@@ -37,4 +37,6 @@ regexes = [
   '''^--exclude-dir=\.git$''',
   # prosa en specs universal-connector-trust ("secret leak, Policy/Approval bypass")
   '''^Policy/Approval$''',
+  # fixture de T-01 en un commit anterior de la rama (ya sustituido por randomUUID)
+  '''^ephemeral-t01-test-signing-secret-$''',
 ]
