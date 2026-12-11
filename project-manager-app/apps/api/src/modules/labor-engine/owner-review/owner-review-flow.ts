@@ -473,6 +473,9 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
     // commitSend subió la versión en uno; si el encargado pausó mientras salía el correo, la pausa gana.
     expectedVersion: cycle.version + 1,
   });
+  // Si este fue el último correo del ciclo, las planillas anteriores que viajaban con él
+  // necesitan su propio horario: sin esto nadie volvería a pedirlas.
+  if (!nextSendAt) await handOffReminders(deps, cycle, now);
   return { ok: true, kind, sendSeq, delivered: result.sent, nextSendAt, includedPrevious: includedPreviousCycleIds.length > 0 };
 }
 
@@ -621,8 +624,9 @@ export async function actOnOwnerLink(deps: Pick<FlowDeps, "store">, input: ActIn
 
 /**
  * Las planillas anteriores viajan dentro del correo del ciclo más nuevo y no llevan
- * recordatorios propios. Cuando ese ciclo deja de programar correos, el horario pasa
- * a la planilla anterior pendiente más reciente, que a su vez lleva a las más viejas.
+ * recordatorios propios. Regla única: cada vez que ese ciclo queda sin horario (último
+ * correo, decisión del dueño, pausa o nada pendiente), el horario pasa a la planilla
+ * anterior pendiente más reciente, que a su vez lleva a las más viejas.
  */
 async function handOffReminders(deps: Pick<FlowDeps, "store">, cycle: CycleSnapshot, now: Date): Promise<void> {
   // Una planilla que el encargado pausó se queda pausada: no recibe horario de nadie.
@@ -648,5 +652,8 @@ export async function pauseCycleReminders(deps: Pick<FlowDeps, "store">, cycleId
     events: applied.events.map((event) => ({ eventName: event.eventName, actor: "manager", occurredAt: now, payload: event.payload })),
     nextSendAt: null,
   });
-  return committed ? { ok: true } : { ok: false, reason: "CONFLICT" };
+  if (!committed) return { ok: false, reason: "CONFLICT" };
+  // La pausa es de este ciclo; una planilla anterior sin pausar que viajaba con él sigue su curso.
+  await handOffReminders(deps, cycle, now);
+  return { ok: true };
 }

@@ -529,3 +529,28 @@ test("cuando caduca el último día del plan, la planilla anterior pendiente rec
   assert.deepEqual(await sendCycleEmail(deps, id, afterPlan), { ok: false, reason: "NOTHING_PENDING" });
   assert.ok((store.cycles.get(prev) as AnyRecord).nextSendAt, "la anterior vuelve a tener horario");
 });
+
+test("pausar la semana nueva no deja sin recordatorios a la planilla anterior que viajaba con ella", async () => {
+  const { store, deps } = setup();
+  const prev = store.addCycle(PREVIOUS, new Date("2026-12-10T15:00:00.000Z"), []);
+  await sendCycleEmail(deps, prev, new Date("2026-12-10T17:00:00.000Z"));
+  const id = store.addCycle(CYCLE, beforeEmail, []);
+  await sendCycleEmail(deps, id, atEmail);
+  assert.equal((store.cycles.get(prev) as AnyRecord).nextSendAt, null);
+  assert.deepEqual(await pauseCycleReminders(deps, id, new Date("2026-12-17T18:00:00.000Z")), { ok: true });
+  assert.ok((store.cycles.get(prev) as AnyRecord).nextSendAt, "la anterior recupera su horario");
+});
+
+test("si el último recordatorio de la semana nueva no tiene sucesor, la planilla anterior recupera el suyo", async () => {
+  const { store, sent, deps } = setup();
+  const prev = store.addCycle(PREVIOUS, new Date("2026-12-10T15:00:00.000Z"), []);
+  await sendCycleEmail(deps, prev, new Date("2026-12-10T17:00:00.000Z"));
+  const id = store.addCycle(CYCLE, beforeEmail, [{ day: "2026-12-18", start: "07:00" }]);
+  await sendCycleEmail(deps, id, atEmail);
+  await actOnOwnerLink(deps, { token: tokenFor(sent[1].html, "Aprobar la planilla", 1) }, new Date("2026-12-17T18:00:00.000Z"));
+  const lastSlot = new Date("2026-12-17T23:00:00.000Z");
+  const outcome = (await sendCycleEmail(deps, id, lastSlot)) as AnyRecord;
+  assert.equal(outcome.ok, true);
+  assert.equal(outcome.nextSendAt, null, "el viernes 8:00 ya es después de que empieza el día del plan");
+  assert.ok((store.cycles.get(prev) as AnyRecord).nextSendAt, "la anterior no queda huérfana");
+});
