@@ -177,6 +177,9 @@ export default function OwnerReviewPage() {
           {state.preview.timesheet && !state.preview.timesheet.complete ? (
             <span style={{ fontSize: 13, color: "var(--warn, #b45309)" }}>Faltan registros de algún día; revisa antes de aprobar.</span>
           ) : null}
+          {state.preview.timesheet?.overdue ? (
+            <span style={{ fontSize: 13, color: "var(--muted)" }}>Ya pasó la hora pedida para responder, pero todavía puedes hacerlo.</span>
+          ) : null}
           {state.preview.planDay ? (
             <span style={{ fontSize: 14 }}>
               {state.preview.planDay.dayLabel}: entrada {state.preview.planDay.startLabel}
@@ -215,6 +218,9 @@ export default function OwnerReviewPage() {
           <button type="submit" disabled={busy} style={button(true)}>
             {busy ? "Enviando…" : actionTitle(state.preview)}
           </button>
+          <span style={{ fontSize: 12, color: "var(--muted)", textAlign: "center" }}>
+            Abrir esta página no cambia nada: solo cuenta cuando tocas el botón.
+          </span>
         </form>
       ) : null}
     </main>

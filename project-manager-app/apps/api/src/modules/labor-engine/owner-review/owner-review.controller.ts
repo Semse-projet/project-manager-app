@@ -1,7 +1,8 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Req } from "@nestjs/common";
+import { Body, Controller, ForbiddenException, Get, HttpCode, Param, Post, Query, Req } from "@nestjs/common";
 import { z } from "zod";
 import { ok } from "../../../common/api-response.js";
 import { RequirePermissions } from "../../../common/permissions.decorator.js";
+import { normalizeRoles } from "../../../common/rbac.js";
 import { Public } from "../../../common/public.decorator.js";
 import { RateLimitTier } from "../../../common/rate-limit-tiers.js";
 import { resolveRequestContext } from "../../../common/request-context.js";
@@ -48,6 +49,15 @@ export class OrgOwnerReviewController {
     const requestId = resolveRequestId(req.headers ?? {});
     const data = await this.ownerReview.createCycle(actor, parseWithSchema(idSchema, orgId), input, requestId);
     return ok(requestId, data);
+  }
+
+  @Get("cycles")
+  @RequirePermissions("org:labor:manage")
+  async list(@Req() req: Req_, @Param("orgId") orgId: string, @Query("crewId") crewId?: string) {
+    const actor = resolveRequestContext(req);
+    const crew = crewId ? parseWithSchema(idSchema, crewId) : undefined;
+    const data = await this.ownerReview.listCycles(actor, parseWithSchema(idSchema, orgId), crew);
+    return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
   @Get("cycles/:cycleId")
@@ -105,6 +115,33 @@ export class OwnerReviewLinkController {
   async act(@Req() req: Req_, @Body() body: unknown) {
     const input = parseWithSchema(actSchema, body);
     const data = await this.ownerReview.act(input);
+    return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+}
+
+/**
+ * Envíos programados (correo del jueves y recordatorios). Lo llama apps/worker cada pocos minutos
+ * cuando OWNER_REVIEW_SENDS_ENABLED=true. Recorre ciclos de todas las empresas, así que el permiso
+ * no basta: solo la identidad interna del worker (OPS_ADMIN + EVENT_CONSUMER); cualquier otro rol
+ * recibe 403. Con el flag del correo apagado no envía nada.
+ */
+@Controller("v1/admin/owner-review")
+export class OwnerReviewSchedulerController {
+  constructor(private readonly ownerReview: OwnerReviewService) {}
+
+  @Post("run-due")
+  @HttpCode(200)
+  @RequirePermissions("org:labor:manage")
+  async runDue(@Req() req: Req_) {
+    const actor = resolveRequestContext(req);
+    const roles = normalizeRoles(actor.roles);
+    if (!roles.includes("OPS_ADMIN") || !roles.includes("EVENT_CONSUMER")) {
+      throw new ForbiddenException({
+        message: "Owner review scheduled sends require the internal worker service identity",
+        requiredRoles: ["OPS_ADMIN", "EVENT_CONSUMER"],
+      });
+    }
+    const data = await this.ownerReview.runDueSends();
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 }

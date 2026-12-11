@@ -3,8 +3,6 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
-  OnModuleDestroy,
-  OnModuleInit,
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { hasPermission } from "../../../common/rbac.js";
@@ -34,6 +32,7 @@ export type OwnerReviewActor = { tenantId: string; userId: string };
 
 const MANAGE = "org:labor:manage";
 const SWEEP_BATCH = 25;
+const LIST_LIMIT = 30;
 
 /** Origen https de la web donde vive /owner-review; igual que las invitaciones. */
 export function resolveOwnerReviewWebBase(env: Record<string, string | undefined> = process.env): string {
@@ -47,9 +46,7 @@ export function resolveOwnerReviewWebBase(env: Record<string, string | undefined
  * Spec: docs/specs/labor/owner-email-confirmation.spec.md
  */
 @Injectable()
-export class OwnerReviewService implements OnModuleInit, OnModuleDestroy {
-  private timer: ReturnType<typeof setInterval> | null = null;
-
+export class OwnerReviewService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly repository: OwnerReviewRepository,
@@ -57,25 +54,6 @@ export class OwnerReviewService implements OnModuleInit, OnModuleDestroy {
     private readonly email: EmailService,
     private readonly logger: SemseLoggerService,
   ) {}
-
-  /**
-   * Los envíos programados (correo del jueves y recordatorios) corren en el proceso de la API
-   * solo si SEMSE_OWNER_REVIEW_SWEEP_INTERVAL_MS > 0 y el flag está encendido. Varias instancias
-   * a la vez no duplican correos: cada envío exige la versión leída del ciclo.
-   */
-  onModuleInit(): void {
-    const interval = Number.parseInt(process.env.SEMSE_OWNER_REVIEW_SWEEP_INTERVAL_MS ?? "", 10);
-    if (!Number.isFinite(interval) || interval <= 0) return;
-    this.timer = setInterval(() => {
-      void this.runDueSends().catch((error) => this.logger.error("owner_review sweep failed", { error: String(error) }));
-    }, interval);
-    this.timer.unref?.();
-  }
-
-  onModuleDestroy(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
-  }
 
   private deps(): FlowDeps {
     const mailer: OwnerReviewMailer = {
@@ -161,6 +139,34 @@ export class OwnerReviewService implements OnModuleInit, OnModuleDestroy {
     return { cycleId: created.id, cycleDate: input.cycleDate, firstSendAt: prepared.firstSendAt };
   }
 
+  /** Ciclos recientes para la pantalla del encargado, con lo que espera al dueño en cada uno. */
+  async listCycles(actor: OwnerReviewActor, orgId: string, crewId: string | undefined) {
+    this.assertEnabled();
+    await this.requireManage(actor, orgId);
+    const rows = await this.repository.listCycles(actor.tenantId, orgId, crewId, LIST_LIMIT);
+    const now = new Date();
+    return rows.map((row) => {
+      const progress = row.progressJson as unknown as CycleProgress;
+      const pending = pendingAt(cycleDefinition(row.cycleDate, row.timeZone), progress, now);
+      return {
+        cycleId: row.id,
+        crewId: row.crewId,
+        cycleDate: row.cycleDate,
+        timeZone: row.timeZone,
+        status: row.status,
+        ownerFirstName: row.ownerFirstName,
+        ownerEmail: row.ownerEmail,
+        paused: progress.paused === true,
+        timesheet: summarizeTimesheet(progress),
+        plan: { total: progress.plan.length, pending: pending.planDays.length, expired: pending.expiredPlanDays.length },
+        overdue: pending.overdue,
+        sentCount: row.sentCount,
+        lastSentAt: row.lastSentAt,
+        nextSendAt: row.nextSendAt,
+      };
+    });
+  }
+
   async getCycle(actor: OwnerReviewActor, orgId: string, cycleId: string) {
     this.assertEnabled();
     await this.requireCycle(actor, orgId, cycleId);
@@ -174,6 +180,8 @@ export class OwnerReviewService implements OnModuleInit, OnModuleDestroy {
       cycleDate: view.row.cycleDate,
       timeZone: view.row.timeZone,
       status: view.row.status,
+      ownerFirstName: view.row.ownerFirstName,
+      ownerEmail: view.row.ownerEmail,
       progress,
       pending,
       manifestSha256: view.row.manifestSha256,
@@ -246,4 +254,13 @@ export class OwnerReviewService implements OnModuleInit, OnModuleDestroy {
     }
     return { attempted: ids.length, delivered, skipped };
   }
+}
+
+/** Estado de la planilla en una palabra para la lista: el detalle por día está en el ciclo. */
+export function summarizeTimesheet(progress: CycleProgress): "APPROVED" | "RETURNED" | "PENDING" | "EMPTY" {
+  const states = progress.timesheet.map((row) => row.state);
+  if (states.length === 0) return "EMPTY";
+  if (states.includes("RETURNED")) return "RETURNED";
+  if (states.includes("PENDING")) return "PENDING";
+  return "APPROVED";
 }
