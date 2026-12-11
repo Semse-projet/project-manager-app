@@ -1,4 +1,6 @@
-FROM ollama/ollama:latest
+# Pinned by digest (multi-arch index; includes linux/amd64). Tag 0.40.13 was "latest" on 2026-10-30.
+# To upgrade: resolve the new index digest from the registry and update both the tag and the digest.
+FROM ollama/ollama:0.40.13@sha256:b2f0122c476bc9fe7ce679d8bb4bd555351e25e2554eefb156f61cb0a89cf429
 
 # Model to preload (overridable via OLLAMA_MODEL env var)
 ARG OLLAMA_MODEL=qwen2.5:3b
