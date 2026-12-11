@@ -12,7 +12,9 @@ import { usePrometeoDictation } from "../../lib/use-prometeo-dictation";
 
 function downloadPrometeoPdf(title: string, body: string) {
   const bytes = buildPrometeoPdf({ title, body: plainPrometeoText(body) });
-  const blob = new Blob([bytes], { type: "application/pdf" });
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const blob = new Blob([copy], { type: "application/pdf" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
