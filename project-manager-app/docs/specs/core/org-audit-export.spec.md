@@ -22,7 +22,6 @@ related_files:
   - "packages/auth/src/rbac.ts"
   - "packages/db/prisma/schema.prisma"
   - "docs/architecture/ADR-040-ws01c-identity-organization-context.md"
-  - "docs/specs/platform/tenant-capability-policy.spec.md"
 related_tests: []
 related_endpoints:
   - "GET /v1/ops/audit"
