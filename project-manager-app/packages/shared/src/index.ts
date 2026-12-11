@@ -21,6 +21,7 @@ export * from "./prometeo-html.js";
 export * from "./prometeo-suggestions.js";
 export * from "./prometeo-dictation.js";
 export * from "./prometeo-capabilities.js";
+export * from "./prometeo-project-picker.js";
 export * from "./deploy-provenance.js";
 export * from "./universal-connector/contracts.js";
 export * from "./universal-connector/enforcement.js";

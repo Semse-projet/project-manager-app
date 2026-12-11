@@ -1,4 +1,5 @@
 import { apiFetch } from "./client";
+import type { ChatJobOption } from "@semse/shared/prometeo-project-picker";
 
 export type PrometeoChatRequest = { message?: string; threadId?: string; projectId?: string; agentId?: string; requestedAction?: string };
 export type PrometeoChatAction = { id: string; label: string; tool?: string; requiresApproval?: boolean; input?: Record<string, unknown> };
@@ -27,7 +28,11 @@ export function deletePrometeoMemory(id: string): Promise<{ deleted: boolean }> 
 }
 
 export type PrometeoContextCounts = {
-  jobs?: { waitingProposals?: number };
+  jobs?: {
+    waitingProposals?: number;
+    recent?: ChatJobOption[];
+    portfolio?: ChatJobOption[];
+  };
   evidences?: { pendingReview?: number };
   disputes?: { open?: number };
   milestones?: { pendingApproval?: number };

@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, Text
 import { WebView } from "react-native-webview";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import { applyDictationTranscript, dictationCopy, dictationLocale } from "@semse/shared/prometeo-dictation";
+import { messageNeedsProjectPicker, pickerJobs, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { presentPrometeoReply, prometeoHtmlToPlain, prometeoReplyDocument, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -17,6 +18,9 @@ export default function PrometeoScreen({ navigation }: Props) {
   const [memories, setMemories] = useState<PrometeoMemory[]>([]);
   const lang = deviceLang();
   const [chips, setChips] = useState<string[]>(() => suggestionsFromContext({}, lang));
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [projectChoices, setProjectChoices] = useState<ChatJobOption[]>([]);
+  const [jobOptions, setJobOptions] = useState<ChatJobOption[]>([]);
   const [listening, setListening] = useState(false);
   const [dictationNotice, setDictationNotice] = useState<string | null>(null);
   const dictationBase = useRef("");
@@ -45,20 +49,44 @@ export default function PrometeoScreen({ navigation }: Props) {
     : { up: "Útil", down: "No útil", comment: "Comentario (opcional)", thanks: "Gracias, quedó registrado." };
   useEffect(() => {
     fetchPrometeoOperationalContext()
-      .then((ctx) => setChips(suggestionsFromContext({
-        pendingEvidence: ctx.evidences?.pendingReview,
-        waitingJobs: ctx.jobs?.waitingProposals,
-        openDisputes: ctx.disputes?.open,
-        pendingMilestones: ctx.milestones?.pendingApproval,
-      }, lang)))
+      .then((ctx) => {
+        setChips(suggestionsFromContext({
+          pendingEvidence: ctx.evidences?.pendingReview,
+          waitingJobs: ctx.jobs?.waitingProposals,
+          openDisputes: ctx.disputes?.open,
+          pendingMilestones: ctx.milestones?.pendingApproval,
+        }, lang));
+        setJobOptions(pickerJobs({ portfolio: ctx.jobs?.portfolio, recent: ctx.jobs?.recent }));
+      })
       .catch(() => setChips(suggestionsFromContext({}, lang)));
   }, [lang]);
   const reloadMemories = async () => { try { const data = await listPrometeoMemories(); setMemories(data.memories ?? []); } catch { setMemories([]); } };
-  const sendText = async (trimmed: string) => { if (!trimmed || loading) return; setLoading(true); setError(null); setThanks(false); try { setResult(await chatWithPrometeo({ message: trimmed, agentId: "prometeo" })); setPrompt(trimmed); setMessage(""); } catch (cause) { setError(cause instanceof Error ? cause.message : "No se pudo contactar a Prometeo."); } finally { setLoading(false); } };
+  const sendText = async (trimmed: string, projectId = activeProjectId) => {
+    if (!trimmed || loading) return;
+    if (messageNeedsProjectPicker(trimmed, projectId)) {
+      if (jobOptions.length > 0) { setProjectChoices(jobOptions); return; }
+    }
+    setLoading(true); setError(null); setThanks(false);
+    try { setResult(await chatWithPrometeo({ message: trimmed, agentId: "prometeo", projectId: projectId ?? undefined })); setPrompt(trimmed); setMessage(""); setProjectChoices([]); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "No se pudo contactar a Prometeo."); }
+    finally { setLoading(false); }
+  };
+  const chooseProject = (job: ChatJobOption) => {
+    setActiveProjectId(job.id);
+    setProjectChoices([]);
+    const pending = message.trim();
+    if (pending) void sendText(pending, job.id);
+  };
   const rate = async (rating: "up" | "down") => { if (!result) return; await submitPrometeoFeedback({ rating, prompt, response: result.response, comment: note, model: undefined }); setThanks(true); };
   return <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
     <View style={styles.hero}><Text style={styles.title}>Prometeo</Text><Text style={styles.subtitle}>Asistente de obra: cronograma de hitos, riesgos y mensajes al cliente. Las acciones sensibles siguen requiriendo tu aprobación.</Text></View>
     {!result && !loading ? <View style={styles.chips}>{chips.map((chip) => <Pressable key={chip} accessibilityRole="button" onPress={() => void sendText(chip)} style={styles.chip}><Text style={styles.chipText}>{chip}</Text></Pressable>)}</View> : null}
+    {activeProjectId ? <Text style={styles.notice}>{jobOptions.find((job) => job.id === activeProjectId)?.title ?? activeProjectId}</Text> : null}
+    {projectChoices.length > 0 ? <View style={styles.hero}>
+      <Text style={styles.responseLabel}>{lang === "en" ? "Choose the job" : "Elige el trabajo"}</Text>
+      <Text style={styles.subtitle}>{lang === "en" ? "A job is needed to continue. The conversation stays here." : "Hace falta un trabajo para seguir. La conversación se queda aquí."}</Text>
+      {projectChoices.map((job) => <Pressable key={job.id} accessibilityRole="button" accessibilityLabel={job.title} onPress={() => chooseProject(job)} style={styles.chip}><Text style={styles.chipText}>{job.title}</Text></Pressable>)}
+    </View> : null}
     <TextInput accessibilityLabel="Mensaje para Prometeo" multiline value={message} onChangeText={setMessage} placeholder="Ej. Proyecto nuevo de pintura, inicio 16/03/2026, 3 semanas, monto 8500 USD" placeholderTextColor={theme.colors.muted} style={styles.input} />
     <Pressable accessibilityRole="button" accessibilityLabel={listening ? dictation.stop : dictation.start} accessibilityState={{ selected: listening }} onPress={() => void toggleDictation()} style={styles.button}><Text style={styles.buttonText}>{listening ? dictation.stop : dictation.start}</Text></Pressable>
     {dictationNotice ? <Text style={styles.notice}>{dictationNotice}</Text> : null}
