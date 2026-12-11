@@ -1,14 +1,14 @@
 import { useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { presentPrometeoReply, prometeoHtmlToPlain, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { chatWithPrometeo, deletePrometeoMemory, listPrometeoMemories, type PrometeoChatResponse, type PrometeoMemory } from "../../api/prometeo";
+import { chatWithPrometeo, deletePrometeoMemory, invokePrometeoTool, listPrometeoMemories, type PrometeoChatAction, type PrometeoChatResponse, type PrometeoMemory } from "../../api/prometeo";
 import { useTheme } from "../../theme/theme";
 import type { WorkerMoreStackParamList } from "../../navigation/types";
 
 type Props = NativeStackScreenProps<WorkerMoreStackParamList, "Prometeo">;
-export default function PrometeoScreen(_props: Props) {
+export default function PrometeoScreen({ navigation }: Props) {
   const theme = useTheme(); const styles = buildStyles(theme);
   const [message, setMessage] = useState(""); const [result, setResult] = useState<PrometeoChatResponse | null>(null); const [error, setError] = useState<string | null>(null); const [loading, setLoading] = useState(false);
   const [memories, setMemories] = useState<PrometeoMemory[]>([]);
@@ -22,7 +22,7 @@ export default function PrometeoScreen(_props: Props) {
     <Pressable accessibilityRole="button" accessibilityLabel="Enviar mensaje" onPress={() => void send()} disabled={!message.trim() || loading} style={[styles.button, (!message.trim() || loading) && styles.disabled]}>{loading ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.buttonText}>Consultar a Prometeo</Text>}</Pressable>
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     {result ? <PrometeoReply response={result.response} styles={styles} /> : null}
-    {result?.proposedActions?.length ? <Text style={styles.notice}>Hay acciones propuestas; revísalas antes de ejecutarlas.</Text> : null}
+    {result?.proposedActions?.length ? <InlineActions actions={result.proposedActions} navigation={navigation} styles={styles} /> : null}
     <View style={styles.hero}>
       <Text style={styles.responseLabel}>{copy.title}</Text>
       <Text style={styles.subtitle}>{copy.hint}</Text>
@@ -35,6 +35,42 @@ export default function PrometeoScreen(_props: Props) {
       ))}
     </View>
   </ScrollView>;
+}
+function InlineActions({ actions, navigation, styles }: { actions: PrometeoChatAction[]; navigation: Props["navigation"]; styles: ReturnType<typeof buildStyles> }) {
+  const lang = Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase().startsWith("en") ? "en" : "es";
+  const copy = lang === "en"
+    ? { cancel: "Cancel", confirm: "Confirm", missing: "The milestone id is missing." }
+    : { cancel: "Cancelar", confirm: "Confirmar", missing: "Falta el id del hito." };
+  return <View style={styles.hero}>{actions.map((action) => (
+    <Pressable key={action.id} accessibilityRole="button" accessibilityLabel={action.label} style={styles.button} onPress={() => {
+      const input = action.input ?? {};
+      if (action.tool === "navigate") {
+        const jobId = typeof input.jobId === "string" ? input.jobId : "";
+        if (!jobId) return;
+        navigation.getParent()?.navigate("Jobs", { screen: "Evidence", params: { jobId } });
+        return;
+      }
+      const confirmText = typeof input.confirmText === "string" ? input.confirmText : action.label;
+      const milestoneId = typeof input.milestoneId === "string" ? input.milestoneId : "";
+      if ((action.tool === "approve_milestone" || action.tool === "propose_release") && !milestoneId) {
+        Alert.alert(action.label, copy.missing);
+        return;
+      }
+      Alert.alert(action.label, confirmText, [
+        { text: copy.cancel, style: "cancel" },
+        { text: copy.confirm, onPress: () => void invokePrometeoTool({
+          namespace: String(input.registryNamespace ?? ""),
+          name: String(input.registryTool ?? ""),
+          input: {
+            ...(milestoneId ? { milestoneId } : {}),
+            ...(typeof input.body === "string" ? { body: input.body } : {}),
+            ...(typeof input.projectId === "string" ? { projectId: input.projectId } : {}),
+            ...(typeof input.jobId === "string" ? { jobId: input.jobId } : {}),
+          },
+        }) },
+      ]);
+    }}><Text style={styles.buttonText}>{action.label}</Text></Pressable>
+  ))}</View>;
 }
 function PrometeoReply({ response, styles }: { response: string; styles: ReturnType<typeof buildStyles> }) {
   const safe = presentPrometeoReply(response);
