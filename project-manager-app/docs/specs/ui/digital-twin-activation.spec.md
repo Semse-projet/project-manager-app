@@ -4,7 +4,7 @@ title: "Activación del gemelo digital SEMSE: descubribilidad y telemetría firs
 domain: "ui"
 sdd_version: "2.0"
 version: "1.0"
-status: "REVIEW"
+status: "APPROVED"
 owner: "semse-core"
 risk: "medium"
 code_status: "NOT_STARTED"
@@ -13,7 +13,7 @@ merge_status: "UNMERGED"
 deploy_status: "NOT_DEPLOYED"
 activation_status: "INACTIVE"
 migration_status: "NOT_APPLICABLE"
-verification_scope: "none:spec-en-revision-pendiente-de-aprobacion-del-owner"
+verification_scope: "spec:approved-by-owner-2026-12-11;implementation-pending"
 feature_flags: []
 production_evidence: []
 related_files:
@@ -57,11 +57,11 @@ spec_index: "docs/SPEC_INDEX.md"
 
 # Spec: Activación del gemelo digital SEMSE: descubribilidad y telemetría first-party
 
-> Estado de autorización: este spec se entrega en `REVIEW`. No autoriza escribir
-> código. La implementación requiere que el owner lo promueva a `APPROVED`.
-> Las decisiones de diseño recogidas aquí (enlace en footer público, contadores
-> first-party anónimos, panel dentro de `/admin/consciousness`) fueron
-> delegadas por el owner el 2026-11-28.
+> Estado de autorización: el owner promovió este spec a `APPROVED` el
+> 2026-12-11. La implementación debe ceñirse a este alcance y empezar por los
+> tests del §9 en rojo. Las decisiones de diseño recogidas aquí (enlace en
+> footer público, contadores first-party anónimos, panel dentro de
+> `/admin/consciousness`) fueron delegadas por el owner el 2026-11-28.
 
 ## 1. Problema y resultado
 
@@ -531,7 +531,7 @@ Fuentes revisadas sobre el snapshot `c1e157b92cc3c2acc695dc822b763bf08372947a`
 - [ ] Spec enlazado por `pnpm spec:index`.
 - [x] Auditoría P2-13/P1-13/P2-01/P1-14/P2-10/P2-14 incorporada al diseño;
   hallazgos de otros dominios reservados a specs separadas.
-- [ ] Spec promovido a `APPROVED` por el owner antes de cualquier código.
+- [x] Spec promovido a `APPROVED` por el owner el 2026-12-11 antes de cualquier código.
 - [ ] Spec, plan, tasks, analyze y checklist coherentes.
 - [ ] Tests derivados del spec rojos antes de implementar y verdes después.
 - [ ] E2E SEMSE autenticado ejecutado y `passed`; skip o runtime 502/503 no
