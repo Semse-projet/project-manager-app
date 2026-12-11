@@ -3,7 +3,7 @@ import type { ChatJobOption } from "@semse/shared/prometeo-project-picker";
 
 export type PrometeoChatRequest = { message?: string; threadId?: string; projectId?: string; agentId?: string; requestedAction?: string };
 export type PrometeoChatAction = { id: string; label: string; tool?: string; requiresApproval?: boolean; input?: Record<string, unknown> };
-export type PrometeoChatResponse = { threadId: string; agentId: string; response: string; mode: string; timestamp: string; proposedActions?: PrometeoChatAction[] };
+export type PrometeoChatResponse = { threadId: string; agentId: string; response: string; mode: string; timestamp: string; proposedActions?: PrometeoChatAction[]; truncated?: boolean };
 
 export function invokePrometeoTool(input: { namespace: string; name: string; input: Record<string, unknown> }): Promise<{ status: string }> {
   return apiFetch<{ status: string }>("/v1/prometeo/tools/invoke", { method: "POST", body: JSON.stringify(input) });

@@ -2422,6 +2422,7 @@ export type PrometeoChatResponse = {
   model?: string;
   modelSlug?: string;
   errorMessage?: string;
+  truncated?: boolean;
 };
 
 export type AiModelInteractionLog = {
