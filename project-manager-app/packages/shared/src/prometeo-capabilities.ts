@@ -18,6 +18,7 @@ export const PROMETEO_CAPABILITIES: readonly PrometeoCapability[] = [
   { id: "project-picker", summary: "selector de trabajos dentro del chat" },
   { id: "reply-continuation", summary: "continuar o regenerar una respuesta cortada, también en el historial" },
   { id: "session-recap", summary: "al abrir, una tarjeta con la última memoria guardada" },
+  { id: "pdf-export", summary: "PDF de la conversación o de una respuesta, con la marca SEMSE" },
 ];
 
 const MANIFEST_CHAR_BUDGET = 900;

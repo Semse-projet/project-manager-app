@@ -6,6 +6,9 @@ import { applyDictationTranscript, dictationCopy, dictationLocale } from "@semse
 import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { messageNeedsProjectPicker, pickerJobs, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { continuePrompt, presentPrometeoReply, prometeoHtmlToPlain, prometeoReplyDocument, prometeoReplyWasCutOff, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
+import { buildPrometeoPdf, plainPrometeoText } from "@semse/shared/prometeo-pdf";
+import { File, Paths } from "expo-file-system";
+import * as Sharing from "expo-sharing";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { chatWithPrometeo, deletePrometeoMemory, fetchPrometeoOperationalContext, invokePrometeoTool, listPrometeoMemories, submitPrometeoFeedback, type PrometeoChatAction, type PrometeoChatResponse, type PrometeoMemory } from "../../api/prometeo";
@@ -37,6 +40,13 @@ export default function PrometeoScreen({ navigation }: Props) {
   });
   useSpeechRecognitionEvent("end", () => setListening(false));
   useSpeechRecognitionEvent("error", () => { setListening(false); setDictationNotice(dictation.unavailable); });
+  const sharePdf = async (title: string, body: string) => {
+    const file = new File(Paths.cache, "prometeo-reporte.pdf");
+    if (file.exists) file.delete();
+    file.create();
+    file.write(buildPrometeoPdf({ title, body: plainPrometeoText(body) }));
+    await Sharing.shareAsync(file.uri, { mimeType: "application/pdf", UTI: "com.adobe.pdf" });
+  };
   const toggleDictation = async () => {
     if (listening) { ExpoSpeechRecognitionModule.stop(); setListening(false); return; }
     try {
@@ -119,8 +129,10 @@ export default function PrometeoScreen({ navigation }: Props) {
           <Pressable accessibilityRole="button" onPress={() => void sendText(continuePrompt(lang))}><Text style={styles.link}>{lang === "en" ? "Continue" : "Continuar"}</Text></Pressable>
           <Pressable accessibilityRole="button" onPress={() => turn.prompt ? void sendText(turn.prompt) : undefined}><Text style={styles.link}>{lang === "en" ? "Regenerate" : "Regenerar"}</Text></Pressable>
         </View> : null}
+        <Pressable accessibilityRole="button" onPress={() => void sharePdf(lang === "en" ? "PDF of this reply" : "PDF de esta respuesta", turn.text)}><Text style={styles.link}>{lang === "en" ? "PDF of this reply" : "PDF de esta respuesta"}</Text></Pressable>
       </View>
     ))}
+    {turns.length > 0 ? <Pressable accessibilityRole="button" onPress={() => void sharePdf(lang === "en" ? "Export PDF" : "Exportar PDF", turns.map((turn) => `${turn.role === "user" ? "Usuario" : "Prometeo"}: ${turn.text}`).join("\n"))}><Text style={styles.link}>{lang === "en" ? "Export PDF" : "Exportar PDF"}</Text></Pressable> : null}
     {result?.proposedActions?.length ? <InlineActions actions={result.proposedActions} navigation={navigation} styles={styles} /> : null}
     {result && !thanks ? <View style={styles.hero}>
       <Pressable accessibilityRole="button" accessibilityLabel={feedbackCopy.up} onPress={() => void rate("up")}><Text style={styles.link}>{feedbackCopy.up}</Text></Pressable>
