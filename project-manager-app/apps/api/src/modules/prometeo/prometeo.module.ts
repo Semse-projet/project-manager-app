@@ -23,7 +23,7 @@ import { ToolGovernanceRepository } from "./tool-governance/tool-governance.repo
 import { ToolExecutionQueryService } from "./tool-governance/tool-execution-query.service.js";
 
 @Module({
-  imports: [ResourceScopeModule, LLMModule, GraphifyModule, FieldOpsModule, AgroModule, VisionModule, PaymentsModule, forwardRef(() => MilestonesModule), CommunicationsModule],
+  imports: [ResourceScopeModule, LLMModule, GraphifyModule, FieldOpsModule, AgroModule, VisionModule, PaymentsModule, forwardRef(() => MilestonesModule), forwardRef(() => CommunicationsModule)],
   controllers: [PrometeoController],
   providers: [PrometeoAccessPolicy, PrometeoDocumentGrantService, ChunkerService, DocumentParserService, EmbeddingService, PrometeoRepository, PrometeoService, PrometeoToolExecutionService, TradeGuideService, ToolGovernanceRepository, ToolExecutionQueryService, BusinessOsToolsService],
   exports: [PrometeoService, EmbeddingService, ChunkerService, DocumentParserService, PrometeoToolExecutionService, TradeGuideService, ToolGovernanceRepository],
