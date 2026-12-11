@@ -41,7 +41,7 @@ test("T-01 una persona con varias cuentas o membresías: cada sesión queda aisl
   const prefix = "t01_" + randomUUID().replaceAll("-", "").slice(0, 16);
   const id = (suffix: string) => prefix + "_" + suffix;
   const db = new PrismaClient();
-  const secret = "ephemeral-t01-test-signing-secret-" + randomUUID();
+  const secret = randomUUID() + randomUUID(); // efímero, solo para firmar tokens de esta prueba
   const oldSecret = process.env.AUTH_SECRET;
   const password = "synthetic T-01 passphrase " + randomUUID();
   const createdRoleIds: string[] = [];
