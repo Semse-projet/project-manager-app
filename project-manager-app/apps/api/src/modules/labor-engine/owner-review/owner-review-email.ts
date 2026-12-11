@@ -45,6 +45,9 @@ export type NoticeSection = { title: string; body: string; acknowledge?: EmailLi
 
 export type InvitationSection = { invitedByName: string; steps: string[]; accept: EmailLink };
 
+/** Planilla de una semana anterior que sigue pendiente; viaja con su propio adjunto. */
+export type PreviousTimesheet = { cycleDate: string; section: TimesheetSection; manifestJsonl: string };
+
 export type OwnerReviewEmailInput = {
   kind: EmailKind;
   cycleId: string;
@@ -53,7 +56,7 @@ export type OwnerReviewEmailInput = {
   ownerFirstName: string;
   orgName: string;
   managerName: string;
-  previousPending: TimesheetSection | null;
+  previousPending: PreviousTimesheet[];
   timesheet: TimesheetSection | null;
   planDays: PlanDaySection[];
   notices: NoticeSection[];
@@ -107,7 +110,7 @@ function timesheetBlock(section: TimesheetSection, heading: string): { text: str
 }
 
 export function buildOwnerReviewEmail(input: OwnerReviewEmailInput): OwnerReviewEmail {
-  if (!input.previousPending && !input.timesheet && input.planDays.length === 0 && input.notices.length === 0) {
+  if (input.previousPending.length === 0 && !input.timesheet && input.planDays.length === 0 && input.notices.length === 0) {
     throw new Error("nothing to send");
   }
   if (input.kind === "reminder" && input.sendSeq < 1) throw new Error("a reminder needs sendSeq >= 1");
@@ -120,8 +123,8 @@ export function buildOwnerReviewEmail(input: OwnerReviewEmailInput): OwnerReview
   text.push(intro, "");
   html.push(`<p>${escapeHtml(intro)}</p>`);
 
-  if (input.previousPending) {
-    const block = timesheetBlock(input.previousPending, "Planilla anterior todavía pendiente");
+  for (const previous of input.previousPending) {
+    const block = timesheetBlock(previous.section, `Planilla anterior todavía pendiente (semana del ${previous.cycleDate})`);
     text.push(...block.text);
     html.push(...block.html);
   }
@@ -163,7 +166,7 @@ export function buildOwnerReviewEmail(input: OwnerReviewEmailInput): OwnerReview
   text.push("Si no esperabas este correo, ignóralo: nada se aprueba sin que pulses un botón.");
   html.push(`<p style="font-size:12px;color:#555">Si no esperabas este correo, ignóralo: nada se aprueba sin que pulses un botón.</p>`);
 
-  const overdue = Boolean(input.previousPending) || Boolean(input.timesheet?.overdue);
+  const overdue = input.previousPending.length > 0 || Boolean(input.timesheet?.overdue);
   const subject =
     input.kind === "weekly"
       ? `${overdue ? "Pendiente: " : ""}Planilla y plan de ${input.orgName}, semana del ${input.cycleDate}`
@@ -171,9 +174,11 @@ export function buildOwnerReviewEmail(input: OwnerReviewEmailInput): OwnerReview
 
   const textBody = text.join("\n");
   const htmlBody = `<!doctype html><html><body style="font-family:Arial,sans-serif;font-size:15px;color:#111">${html.join("\n")}</body></html>`;
-  const attachments = input.manifestJsonl
-    ? [{ filename: `planilla-${input.cycleDate}.jsonl`, content: input.manifestJsonl, contentType: "application/jsonl" }]
-    : [];
+  // Cada planilla que se pide revisar lleva su manifiesto, con el jueves de su semana en el nombre.
+  const attachments = [
+    ...input.previousPending.map((previous) => ({ filename: `planilla-${previous.cycleDate}.jsonl`, content: previous.manifestJsonl, contentType: "application/jsonl" })),
+    ...(input.manifestJsonl ? [{ filename: `planilla-${input.cycleDate}.jsonl`, content: input.manifestJsonl, contentType: "application/jsonl" }] : []),
+  ];
   return {
     subject,
     text: textBody,

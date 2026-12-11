@@ -86,11 +86,20 @@ class MemoryStore {
     const row = this.cycles.get(id);
     return row ? structuredClone(row) : null;
   }
-  async previousOpenCycle(cycle: AnyRecord) {
-    const candidates = [...this.cycles.values()]
-      .filter((row) => row.crewId === cycle.crewId && row.status === "OPEN" && row.cycleDate < cycle.cycleDate)
-      .sort((a, b) => b.cycleDate.localeCompare(a.cycleDate));
-    return candidates[0] ? structuredClone(candidates[0]) : null;
+  async previousPendingCycles(cycle: AnyRecord) {
+    return [...this.cycles.values()]
+      .filter(
+        (row) =>
+          row.crewId === cycle.crewId &&
+          row.ownerEmail === cycle.ownerEmail &&
+          row.status === "OPEN" &&
+          row.cycleDate < cycle.cycleDate &&
+          row.manifest &&
+          row.progress.timesheet.some((day: AnyRecord) => day.state === "PENDING"),
+      )
+      .sort((a, b) => a.cycleDate.localeCompare(b.cycleDate))
+      .slice(0, 4)
+      .map((row) => structuredClone(row));
   }
   async findLinkByTokenHash(hash: string) {
     const row = this.links.find((link) => link.tokenHash === hash);
@@ -145,7 +154,8 @@ class MemoryStore {
   }
   async recordDelivery(input: AnyRecord) {
     const row = this.cycles.get(input.cycleId) as AnyRecord;
-    if (input.nextSendAt !== undefined) row.nextSendAt = input.nextSendAt;
+    const current = input.expectedVersion === undefined || row.version === input.expectedVersion;
+    if (input.nextSendAt !== undefined && current) row.nextSendAt = input.nextSendAt;
     this.append(input.cycleId, input.events);
   }
 }
@@ -369,4 +379,61 @@ test("cuando no queda nada pendiente, no se envía y el ciclo sale de la cola", 
   assert.equal(cycle.nextSendAt, null);
   assert.deepEqual(await sendCycleEmail(deps, id, new Date("2026-12-17T21:00:00.000Z")), { ok: false, reason: "SETTLED" });
   assert.equal(hashOpaqueToken("a").length, 64);
+});
+
+test("solo viajan planillas anteriores pendientes del mismo destinatario; una devuelta no tapa a una más vieja", async () => {
+  const { store, sent, deps } = setup();
+  const oldest = store.addCycle("2026-12-03", new Date("2026-12-03T15:00:00.000Z"), [{ day: "2026-12-04", start: "07:00" }]);
+  await sendCycleEmail(deps, oldest, new Date("2026-12-03T17:00:00.000Z"));
+  const prev = store.addCycle(PREVIOUS, new Date("2026-12-10T15:00:00.000Z"), [{ day: "2026-12-11", start: "07:00" }]);
+  await sendCycleEmail(deps, prev, new Date("2026-12-10T17:00:00.000Z"));
+  assert.match(sent[1].html, /semana del 2026-12-03/);
+  const returned = (await actOnOwnerLink(deps, { token: tokenFor(sent[1].html, "Devolver con un comentario", 1), reason: "Revisar el lunes" }, new Date("2026-12-10T18:00:00.000Z"))) as AnyRecord;
+  assert.equal(returned.ok, true);
+
+  const id = store.addCycle(CYCLE, beforeEmail);
+  const outcome = (await sendCycleEmail(deps, id, atEmail)) as AnyRecord;
+  assert.equal(outcome.includedPrevious, true);
+  const html: string = sent[2].html;
+  assert.match(html, /semana del 2026-12-03/);
+  assert.equal(html.includes("semana del 2026-12-10"), false, "la devuelta no se vuelve a pedir");
+  assert.deepEqual(sent[2].attachments.map((file: AnyRecord) => file.filename), ["planilla-2026-12-03.jsonl", `planilla-${CYCLE}.jsonl`]);
+  const sentEvent = (store.ledger.get(id) as AnyRecord[]).find((row) => Array.isArray(row.payload.includedPreviousCycleIds)) as AnyRecord;
+  assert.deepEqual(sentEvent.payload.includedPreviousCycleIds, [oldest]);
+
+  const other = setup();
+  const foreign = other.store.addCycle(PREVIOUS, new Date("2026-12-10T15:00:00.000Z"), [{ day: "2026-12-11", start: "07:00" }]);
+  await sendCycleEmail(other.deps, foreign, new Date("2026-12-10T17:00:00.000Z"));
+  (other.store.cycles.get(foreign) as AnyRecord).ownerEmail = "otro@example.com";
+  const mine = other.store.addCycle(CYCLE, beforeEmail);
+  assert.equal(((await sendCycleEmail(other.deps, mine, atEmail)) as AnyRecord).includedPrevious, false, "otro destinatario no recibe esa planilla");
+});
+
+test("si el encargado pausa mientras sale el correo, la pausa gana", async () => {
+  const { store, deps } = setup();
+  const id = store.addCycle(CYCLE, beforeEmail);
+  const pausing = {
+    ...deps,
+    mailer: {
+      async send() {
+        assert.deepEqual(await pauseCycleReminders(deps, id, atEmail), { ok: true });
+        return { sent: true, provider: "test", providerMessageId: "m1" };
+      },
+    },
+  };
+  const outcome = (await sendCycleEmail(pausing, id, atEmail)) as AnyRecord;
+  assert.equal(outcome.delivered, true);
+  assert.equal((store.cycles.get(id) as AnyRecord).nextSendAt, null);
+});
+
+test("un recordatorio solo del plan conserva el manifiesto que el dueño aprobó", async () => {
+  const { store, sent, deps } = setup();
+  const id = store.addCycle(CYCLE, beforeEmail);
+  await sendCycleEmail(deps, id, atEmail);
+  const approvedSha = (store.cycles.get(id) as AnyRecord).manifest.sha256;
+  await actOnOwnerLink(deps, { token: tokenFor(sent[0].html, "Aprobar la planilla") }, new Date("2026-12-17T18:00:00.000Z"));
+  store.entries.push(entry("te3", "w1", "2026-12-15T12:00:00.000Z", 4));
+  const outcome = (await sendCycleEmail(deps, id, new Date("2026-12-17T21:00:00.000Z"))) as AnyRecord;
+  assert.equal(outcome.kind, "reminder");
+  assert.equal((store.cycles.get(id) as AnyRecord).manifest.sha256, approvedSha);
 });

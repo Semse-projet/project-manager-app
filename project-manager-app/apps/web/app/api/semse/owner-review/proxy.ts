@@ -1,11 +1,13 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
+import { trustedClientHeaders } from "../_server";
 
 /**
  * Proxy público del enlace del dueño. El dueño no tiene cuenta: la API (`@Public`,
  * con límite de tasa) valida el token y decide. Aquí no se reenvía identidad ni
- * cookies, y cualquier fallo se responde con un 404 neutro (salvo 429).
+ * cookies, y cualquier fallo se responde con un 404 neutro (salvo 429). Sí se manda la IP
+ * del cliente con la prueba del BFF, para que el límite de tasa sea por dueño y no compartido.
  */
-export async function forwardOwnerReview(path: "preview" | "act", body: Record<string, unknown>): Promise<NextResponse> {
+export async function forwardOwnerReview(request: NextRequest, path: "preview" | "act", body: Record<string, unknown>): Promise<NextResponse> {
   const token = typeof body.token === "string" ? body.token.trim() : "";
   if (token.length < 20 || token.length > 200) {
     return NextResponse.json({ error: { status: 400, message: "Invalid token" } }, { status: 400 });
@@ -22,7 +24,7 @@ export async function forwardOwnerReview(path: "preview" | "act", body: Record<s
   const response = await fetch(`${apiBaseUrl}/v1/owner-review/${path}`, {
     method: "POST",
     cache: "no-store",
-    headers: { "content-type": "application/json" },
+    headers: { ...trustedClientHeaders(request), "content-type": "application/json" },
     body: JSON.stringify(forwarded)
   });
   const payload = (await response.json().catch(() => ({}))) as { data?: unknown };

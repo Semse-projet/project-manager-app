@@ -3,5 +3,5 @@ import { forwardOwnerReview } from "../proxy";
 
 export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-  return forwardOwnerReview("preview", body);
+  return forwardOwnerReview(request, "preview", body);
 }

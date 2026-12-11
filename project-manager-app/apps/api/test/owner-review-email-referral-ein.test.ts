@@ -24,7 +24,7 @@ const baseEmail = {
   ownerFirstName: "Alex",
   orgName: "Cuadrilla Demo",
   managerName: "Encargado",
-  previousPending: null,
+  previousPending: [],
   timesheet: sheet(false),
   planDays: [{ day: "2026-12-18", dayLabel: "Viernes 18", startLabel: "7:00", crewLabel: "4 personas", confirm: link("Confirmar"), decline: link("No se trabaja"), changeStart: link("Cambiar hora") }],
   notices: [{ title: "Aviso", body: "Traer <casco>" }],
@@ -34,7 +34,7 @@ const baseEmail = {
 const KEY = "k".repeat(32);
 
 test("correo: orden de secciones, escape de HTML, adjunto y clave de idempotencia", () => {
-  const email = buildOwnerReviewEmail({ ...baseEmail, previousPending: sheet(true) });
+  const email = buildOwnerReviewEmail({ ...baseEmail, previousPending: [{ cycleDate: "2026-12-10", section: sheet(true), manifestJsonl: "{}\n" }] });
   assert.ok(email.text.indexOf("Planilla anterior todavía pendiente") < email.text.indexOf("Planilla de esta semana"));
   assert.ok(email.text.indexOf("Planilla de esta semana") < email.text.indexOf("Plan de trabajo"));
   assert.ok(email.text.indexOf("Plan de trabajo") < email.text.indexOf("Avisos"));
@@ -42,7 +42,7 @@ test("correo: orden de secciones, escape de HTML, adjunto y clave de idempotenci
   assert.equal(email.html.includes("<casco>"), false);
   assert.match(email.subject, /^Pendiente: /);
   assert.equal(email.idempotencyKey, "owner-review/c1/weekly/0");
-  assert.equal(email.attachments[0].filename, "planilla-2026-12-17.jsonl");
+  assert.deepEqual(email.attachments.map((file) => file.filename), ["planilla-2026-12-10.jsonl", "planilla-2026-12-17.jsonl"]);
   assert.equal(escapeHtml(`"&'`), "&quot;&amp;&#39;");
 });
 

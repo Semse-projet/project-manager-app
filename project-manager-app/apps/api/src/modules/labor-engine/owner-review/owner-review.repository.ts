@@ -7,7 +7,7 @@ import type { ManifestHeader, ManifestSourceEntry } from "./reconciliation-manif
 import type { OrgAuthorityGrant } from "./owner-review-decisions.js";
 import type { OwnerLinkAction } from "./owner-approval-link.js";
 import { appendLedgerEntry, LEDGER_GENESIS_HASH, type LedgerEntry } from "./owner-review-ledger.js";
-import type { CycleSnapshot, FlowEvent, OwnerReviewStore, SendCommit, StoredLink } from "./owner-review-flow.js";
+import { MAX_PREVIOUS_TIMESHEETS, type CycleSnapshot, type FlowEvent, type OwnerReviewStore, type SendCommit, type StoredLink } from "./owner-review-flow.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -136,13 +136,29 @@ export class OwnerReviewRepository implements OwnerReviewStore {
     };
   }
 
-  async previousOpenCycle(cycle: CycleSnapshot): Promise<CycleSnapshot | null> {
-    const row = await this.prisma.ownerReviewCycle.findFirst({
-      where: { tenantId: cycle.tenantId, orgId: cycle.orgId, crewId: cycle.crewId, status: "OPEN", cycleDate: { lt: cycle.cycleDate } },
-      orderBy: { cycleDate: "desc" },
+  async previousPendingCycles(cycle: CycleSnapshot): Promise<CycleSnapshot[]> {
+    // Solo ciclos del mismo destinatario: una planilla nunca viaja a otro correo.
+    const rows = await this.prisma.ownerReviewCycle.findMany({
+      where: {
+        tenantId: cycle.tenantId,
+        orgId: cycle.orgId,
+        crewId: cycle.crewId,
+        ownerEmail: cycle.ownerEmail,
+        status: "OPEN",
+        cycleDate: { lt: cycle.cycleDate },
+        manifestSha256: { not: null },
+      },
+      orderBy: { cycleDate: "asc" },
       select: { id: true },
     });
-    return row ? this.getCycle(row.id) : null;
+    const pending: CycleSnapshot[] = [];
+    for (const row of rows) {
+      const snapshot = await this.getCycle(row.id);
+      // Un ciclo devuelto o aprobado no se vuelve a mandar; se sigue buscando uno más nuevo.
+      if (snapshot?.manifest && snapshot.progress.timesheet.some((day) => day.state === "PENDING")) pending.push(snapshot);
+      if (pending.length >= MAX_PREVIOUS_TIMESHEETS) break;
+    }
+    return pending;
   }
 
   async findLinkByTokenHash(tokenHash: string): Promise<StoredLink | null> {
@@ -157,15 +173,25 @@ export class OwnerReviewRepository implements OwnerReviewStore {
    * Las entradas personales del trabajador no entran.
    */
   async loadTimesheetEntries(cycle: CycleSnapshot, from: Date, to: Date): Promise<ManifestSourceEntry[]> {
-    const members = await this.prisma.crewMember.findMany({ where: { crewId: cycle.crewId }, select: { userId: true } });
-    const userIds = [...new Set(members.map((member) => member.userId))];
-    if (userIds.length === 0) return [];
+    // Cada trabajador cuenta solo mientras fue parte de la cuadrilla: quien entró o salió a
+    // mitad de semana no arrastra horas de antes o después, ni de otra cuadrilla.
+    const members = await this.prisma.crewMember.findMany({
+      where: { crewId: cycle.crewId, addedAt: { lt: to }, OR: [{ removedAt: null }, { removedAt: { gt: from } }] },
+      select: { userId: true, addedAt: true, removedAt: true },
+    });
+    const windows = members
+      .map((member) => ({
+        userId: member.userId,
+        gte: new Date(Math.max(from.getTime(), member.addedAt.getTime())),
+        lt: new Date(Math.min(to.getTime(), (member.removedAt ?? to).getTime())),
+      }))
+      .filter((window) => window.gte.getTime() < window.lt.getTime());
+    if (windows.length === 0) return [];
     const entries = await this.prisma.timeEntry.findMany({
       where: {
         tenantId: cycle.tenantId,
         orgId: cycle.orgId,
-        createdBy: { in: userIds },
-        startedAt: { gte: from, lt: to },
+        OR: windows.map((window) => ({ createdBy: window.userId, startedAt: { gte: window.gte, lt: window.lt } })),
         status: { not: "deleted" },
         purpose: { not: "personal" },
       },
@@ -312,13 +338,16 @@ export class OwnerReviewRepository implements OwnerReviewStore {
     }
   }
 
-  async recordDelivery(input: { cycleId: string; events: FlowEvent[]; nextSendAt?: Date | null }): Promise<void> {
+  async recordDelivery(input: { cycleId: string; events: FlowEvent[]; nextSendAt?: Date | null; expectedVersion?: number }): Promise<void> {
     // El registro se serializa por (cycleId, seq); si otra escritura tomó el mismo número, se reintenta.
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         await this.prisma.$transaction(async (tx) => {
           if (input.nextSendAt !== undefined) {
-            await tx.ownerReviewCycle.update({ where: { id: input.cycleId }, data: { nextSendAt: input.nextSendAt } });
+            // Si el ciclo cambió después del envío (por ejemplo, el encargado pausó los
+            // recordatorios), esa escritura gana y el horario no se reescribe.
+            const where = input.expectedVersion === undefined ? { id: input.cycleId } : { id: input.cycleId, version: input.expectedVersion };
+            await tx.ownerReviewCycle.updateMany({ where, data: { nextSendAt: input.nextSendAt } });
           }
           await this.appendEvents(tx, input.cycleId, input.events);
         });

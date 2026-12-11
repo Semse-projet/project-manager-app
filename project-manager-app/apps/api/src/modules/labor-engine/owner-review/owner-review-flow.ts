@@ -24,7 +24,7 @@ import {
   type OrgAuthorityGrant,
   type OwnerDecision,
 } from "./owner-review-decisions.js";
-import { buildOwnerReviewEmail, type EmailLink, type PlanDaySection, type TimesheetSection } from "./owner-review-email.js";
+import { buildOwnerReviewEmail, type EmailLink, type PlanDaySection, type PreviousTimesheet, type TimesheetSection } from "./owner-review-email.js";
 import { hashOpaqueToken } from "../../../common/opaque-token.js";
 import { OWNER_REVIEW_EVENTS } from "./owner-review.events.js";
 
@@ -79,7 +79,12 @@ export type SendCommit = {
 export interface OwnerReviewStore {
   getCycle(cycleId: string): Promise<CycleSnapshot | null>;
   /** El ciclo anterior de la misma cuadrilla con la planilla todavía pendiente, si hay. */
-  previousOpenCycle(cycle: CycleSnapshot): Promise<CycleSnapshot | null>;
+  /**
+   * Ciclos anteriores de la misma cuadrilla y el mismo destinatario, abiertos y con la
+   * planilla pendiente, del más viejo al más nuevo. Un ciclo devuelto o ya aprobado no
+   * tapa a uno más viejo que sigue sin respuesta.
+   */
+  previousPendingCycles(cycle: CycleSnapshot): Promise<CycleSnapshot[]>;
   findLinkByTokenHash(tokenHash: string): Promise<StoredLink | null>;
   loadTimesheetEntries(cycle: CycleSnapshot, from: Date, to: Date): Promise<ManifestSourceEntry[]>;
   authorityGrant(orgId: string): Promise<OrgAuthorityGrant | null>;
@@ -109,7 +114,11 @@ export interface OwnerReviewStore {
     nextSendAt: Date | null;
   }): Promise<boolean>;
   /** Anexa eventos sin tocar la versión (resultado de la entrega, reintento programado). */
-  recordDelivery(input: { cycleId: string; events: FlowEvent[]; nextSendAt?: Date | null }): Promise<void>;
+  /**
+   * Anota el resultado del envío. El horario solo cambia si el ciclo sigue en
+   * `expectedVersion`: una pausa u otra escritura posterior gana y no se deshace.
+   */
+  recordDelivery(input: { cycleId: string; events: FlowEvent[]; nextSendAt?: Date | null; expectedVersion?: number }): Promise<void>;
 }
 
 export type MailerInput = {
@@ -135,6 +144,9 @@ export type FlowDeps = {
 
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 /** Si el correo no sale, se vuelve a intentar en este tiempo (o antes, si toca un recordatorio). */
+/** Tope de planillas anteriores que caben en un correo. */
+export const MAX_PREVIOUS_TIMESHEETS = 4;
+
 export const DELIVERY_RETRY_MS = 30 * 60 * 1000;
 
 export function cycleDefinition(cycleDate: string, timeZone: string): ThursdayCycle {
@@ -328,7 +340,9 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date)
     return { ok: false, reason: "NOTHING_PENDING" };
   }
 
-  const manifest = await freshManifest(deps.store, cycle, def, now);
+  // Si la planilla ya no está pendiente (aprobada o devuelta), un recordatorio solo del plan
+  // conserva el manifiesto que el dueño revisó en lugar de reemplazarlo con horas nuevas.
+  const manifest = pending.timesheetDays.length > 0 || !cycle.manifest ? await freshManifest(deps.store, cycle, def, now) : cycle.manifest;
   const actions: Array<{ action: OwnerLinkAction; dayKey?: string }> = [];
   if (pending.timesheetDays.length > 0) actions.push({ action: "timesheet.approve" }, { action: "timesheet.return" });
   for (const day of pending.planDays) {
@@ -352,12 +366,17 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date)
     },
   ];
 
-  let previousSection: TimesheetSection | null = null;
-  const previous = await deps.store.previousOpenCycle(cycle);
-  if (previous && previous.manifest && previous.progress.timesheet.some((row) => row.state === "PENDING")) {
+  const previousPending: PreviousTimesheet[] = [];
+  const includedPreviousCycleIds: string[] = [];
+  const previousCycles = (await deps.store.previousPendingCycles(cycle))
+    .filter((previous) => previous.ownerEmail === cycle.ownerEmail && previous.progress.timesheet.some((row) => row.state === "PENDING"))
+    .slice(0, MAX_PREVIOUS_TIMESHEETS);
+  for (const previous of previousCycles) {
+    if (!previous.manifest) continue;
     const prevDef = cycleDefinition(previous.cycleDate, previous.timeZone);
     const prevIssued = issueFor(previous, previous.manifest.sha256, previous.sentCount, [{ action: "timesheet.approve" }, { action: "timesheet.return" }], now);
-    previousSection = timesheetSection(deps.webBaseUrl, prevDef, previous.manifest, prevIssued, true);
+    previousPending.push({ cycleDate: previous.cycleDate, section: timesheetSection(deps.webBaseUrl, prevDef, previous.manifest, prevIssued, true), manifestJsonl: previous.manifest.jsonl });
+    includedPreviousCycleIds.push(previous.id);
     commits.push({
       cycleId: previous.id,
       expectedVersion: previous.version,
@@ -394,7 +413,7 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date)
     ownerFirstName: cycle.ownerFirstName,
     orgName: cycle.orgName,
     managerName: cycle.managerName,
-    previousPending: previousSection,
+    previousPending,
     timesheet: pending.timesheetDays.length > 0 ? timesheetSection(deps.webBaseUrl, def, manifest, issued, pending.overdue) : null,
     planDays,
     notices: [],
@@ -433,13 +452,15 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date)
           provider: result.provider ?? null,
           timesheetDays: pending.timesheetDays,
           planDays: pending.planDays,
-          includedPreviousCycleId: previous && previousSection ? previous.id : null,
+          includedPreviousCycleIds,
         },
       },
     ],
     nextSendAt,
+    // commitSend subió la versión en uno; si el encargado pausó mientras salía el correo, la pausa gana.
+    expectedVersion: cycle.version + 1,
   });
-  return { ok: true, kind, sendSeq, delivered: result.sent, nextSendAt, includedPrevious: previousSection !== null };
+  return { ok: true, kind, sendSeq, delivered: result.sent, nextSendAt, includedPrevious: includedPreviousCycleIds.length > 0 };
 }
 
 // ── Enlace del dueño ────────────────────────────────────────────────────────
@@ -550,7 +571,7 @@ export async function actOnOwnerLink(deps: Pick<FlowDeps, "store">, input: ActIn
   if (stored.action === "timesheet.approve") {
     const current = await freshManifest(deps.store, cycle, def, now);
     if (!cycle.manifest || current.header.rowsDigest !== cycle.manifest.header.rowsDigest) {
-      await deps.store.recordDelivery({ cycleId: cycle.id, events: [], nextSendAt: now });
+      await deps.store.recordDelivery({ cycleId: cycle.id, events: [], nextSendAt: now, expectedVersion: cycle.version });
       return { ok: false, reason: "SUPERSEDED_MANIFEST" };
     }
   }
