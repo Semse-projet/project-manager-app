@@ -830,6 +830,8 @@ export function AgentChatPanel() {
     setSelectedAgentId,
     setActiveConversationId,
     setSelectedProjectId,
+    openPrompt,
+    setOpenPrompt,
     openPanel,
     closePanel,
   } = useAgentPanelState();
@@ -905,6 +907,11 @@ export function AgentChatPanel() {
     setInput(draft);
   };
   const dictation = usePrometeoDictation(language === "en" ? "en" : "es", acceptDictation);
+  useEffect(() => {
+    if (agentPanelMode !== "open" || !openPrompt) return;
+    setInput(openPrompt);
+    setOpenPrompt(null);
+  }, [agentPanelMode, openPrompt, setOpenPrompt]);
   const unreadCount = agentPanelMode !== "open" ? messages.filter(m => m.role === "assistant").length - 1 : 0;
   const placeholder = `Pregunta a ${agent.name} por contexto, riesgos o próximos pasos...`;
   const isUploading = attachmentDrafts.some((draft) => draft.status === "uploading");

@@ -2,6 +2,7 @@ export type ChatJobOption = {
   id: string;
   title: string;
   status?: string;
+  dueAt?: string | null;
 };
 
 const JOB_WORD = /\b(trabajos?|proyectos?|jobs?|obras?|hitos?)\b/i;
@@ -27,7 +28,7 @@ export function pickerJobs(input: { portfolio?: ChatJobOption[]; recent?: ChatJo
   for (const job of source) {
     if (!job?.id || !job.title || seen.has(job.id)) continue;
     seen.add(job.id);
-    jobs.push({ id: job.id, title: job.title, status: job.status });
+    jobs.push({ id: job.id, title: job.title, status: job.status, ...(job.dueAt ? { dueAt: job.dueAt } : {}) });
     if (jobs.length >= limit) break;
   }
   return jobs;
