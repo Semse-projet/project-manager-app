@@ -89,6 +89,109 @@ export function looksLikePrometeoHtml(value: string): boolean {
   return value.trimStart().startsWith("<div") && value.includes("font-family: Arial, sans-serif");
 }
 
+const GLUED_TAG_PATTERN = "div|h2|table|thead|tbody|tr|th|td|span|strong|ul|ol|li|pre|br|em";
+const TAG_FRAGMENT_BODY = "\\s+[a-z][\\w-]*\\s*=\\s*(?:\"[^\"]*|'[^']*)?";
+
+/** Un corte a mitad de etiqueta deja `td style="padding:…` pegado al texto. */
+function trailingTagFragment(value: string): RegExpExecArray | null {
+  return new RegExp(`(${GLUED_TAG_PATTERN})${TAG_FRAGMENT_BODY}$`, "i").exec(value);
+}
+
+function dropDanglingMarkup(value: string): string {
+  let next = value;
+  const open = next.lastIndexOf("<");
+  if (open >= 0 && !next.slice(open).includes(">")) next = next.slice(0, open);
+  const fragment = trailingTagFragment(next);
+  if (fragment?.index !== undefined) next = next.slice(0, fragment.index);
+  return next;
+}
+
+function stripTagFragments(text: string): string {
+  return text
+    .replace(/<\/?[a-z][^>\n]*/gi, "")
+    .replace(new RegExp(`(?:${GLUED_TAG_PATTERN})${TAG_FRAGMENT_BODY}`, "gi"), "")
+    .replace(new RegExp(`(?:^|[^a-z])p${TAG_FRAGMENT_BODY}`, "gi"), "");
+}
+
+function balanceTags(html: string): string {
+  const stack: string[] = [];
+  for (const match of html.matchAll(/<\/?([a-z0-9]+)[^>]*>/gi)) {
+    const tag = (match[1] ?? "").toLowerCase();
+    if (!ALLOWED_TAGS.has(tag)) continue;
+    if (match[0].startsWith("</")) {
+      const index = stack.lastIndexOf(tag);
+      if (index >= 0) stack.splice(index, 1);
+      continue;
+    }
+    if (tag !== "br") stack.push(tag);
+  }
+  if (stack.length === 0) return html;
+  return html + stack.reverse().map((tag) => `</${tag}>`).join("");
+}
+
+function hasRawMarkup(value: string): boolean {
+  const withoutTags = value.replace(/<\/?[a-z0-9]+(?:\s+style="[^"]*")?\s*>/gi, "");
+  return /<[a-z!/]|style\s*=\s*["']|(?:^|\s)(?:td|th|tr|div|span)\s+style\b/i.test(withoutTags);
+}
+
+const HUMAN_JSON_KEYS = ["message", "response", "output", "text", "content", "reply"] as const;
+
+function humanTextFromJson(raw: string): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed === "string") return parsed;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  for (const key of HUMAN_JSON_KEYS) {
+    const value = record[key];
+    if (typeof value !== "string" || value.trim().length === 0) continue;
+    const trimmed = value.trim();
+    if ((trimmed.startsWith("{") || trimmed.startsWith("[")) && humanTextFromJson(trimmed) === null && trimmed !== value) continue;
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      const nested = humanTextFromJson(trimmed);
+      if (nested) return nested;
+      continue;
+    }
+    return value;
+  }
+  return null;
+}
+
+function incompleteReply(source: string): string {
+  const english = /\b(the|and|with|reply|quote)\b/i.test(source)
+    && !/[áéíóúñ¿¡]/i.test(source)
+    && !/\b(el|la|de|que|una|para|respuesta)\b/i.test(source);
+  return english
+    ? "The reply was cut off. Ask again and I will prepare it once more."
+    : "La respuesta quedó incompleta. Vuelve a preguntar y la preparo de nuevo.";
+}
+
+/** HTML listo para pintar, o texto limpio si el HTML o el JSON no se pueden recuperar. */
+export function presentPrometeoReply(input: string): string {
+  const trimmed = input.trim();
+  let source = trimmed;
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    const human = humanTextFromJson(trimmed);
+    if (!human) return incompleteReply(trimmed);
+    source = human.trim();
+  }
+  const safe = sanitizePrometeoHtml(source);
+  if (hasRawMarkup(safe)) {
+    const plain = stripTagFragments(prometeoHtmlToPlain(safe)).replace(/\n{3,}/g, "\n\n").trim();
+    return plain || incompleteReply(source);
+  }
+  if (/<[a-z!/]/i.test(source) && prometeoHtmlToPlain(safe).length === 0) return incompleteReply(source);
+  return safe;
+}
+
+export function shouldRenderPrometeoHtml(value: string): boolean {
+  return /<(?:div|h2|table|thead|tbody|tr|th|td|span|strong|p|ul|ol|li|pre|em|br)\b/i.test(value);
+}
+
 function isSafeStyleValue(value: string): boolean {
   if (value.length === 0 || value.length > 160) return false;
   if (/url\s*\(|expression|javascript|@import|binding|\\/i.test(value)) return false;
@@ -118,8 +221,12 @@ function styleFromAttribute(attrs: string): string {
  * El texto que no es HTML se devuelve igual, para no romper el markdown anterior.
  */
 export function sanitizePrometeoHtml(input: string): string {
-  if (!/<[a-z!/]/i.test(input)) return input;
-  let html = input
+  const hasTag = /<[a-z!/]/i.test(input);
+  const hasFragment = trailingTagFragment(input) !== null;
+  if (!hasTag && !hasFragment) return input;
+  let html = dropDanglingMarkup(input);
+  if (!/<[a-z!/]/i.test(html)) return stripTagFragments(html).trim();
+  html = html
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<\s*(script|style|iframe|object|embed|link|meta|img|svg|math|video|audio|form)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
     .replace(/<\s*(script|style|iframe|object|embed|link|meta|img|svg|math|video|audio|form)\b[^>]*\/?\s*>/gi, "")
@@ -132,7 +239,8 @@ export function sanitizePrometeoHtml(input: string): string {
     const style = styleFromAttribute(attrs);
     return style ? `<${tag} style="${escapeHtml(style)}">` : `<${tag}>`;
   });
-  return html;
+  html = html.replace(/(^|>)([^<]*)/g, (_all, prefix: string, text: string) => `${prefix}${stripTagFragments(text)}`);
+  return balanceTags(html);
 }
 
 export function parsePrometeoHtml(safeHtml: string): PrometeoHtmlNode[] {
@@ -154,8 +262,8 @@ export function parsePrometeoHtml(safeHtml: string): PrometeoHtmlNode[] {
       if (tag !== "br") stack.push(node.children);
       continue;
     }
-    const text = decodeHtml(raw);
-    if (text) stack[stack.length - 1]?.push({ type: "text", text });
+    const text = stripTagFragments(decodeHtml(raw));
+    if (text.trim()) stack[stack.length - 1]?.push({ type: "text", text });
   }
   return root;
 }
@@ -183,14 +291,14 @@ function decodeHtml(value: string): string {
 }
 
 export function prometeoHtmlToPlain(value: string): string {
-  return sanitizePrometeoHtml(value)
+  return stripTagFragments(sanitizePrometeoHtml(value)
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|h2|tr|li|pre)>/gi, "\n")
     .replace(/<[^>]+>/g, "")
     .replace(/&quot;/g, "\"")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&")
+    .replace(/&amp;/g, "&"))
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

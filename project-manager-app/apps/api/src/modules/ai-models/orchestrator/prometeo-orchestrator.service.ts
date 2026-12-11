@@ -56,7 +56,7 @@ const INTENT_KEYWORDS: Record<PrometeoIntentType, string[]> = {
   estimate_generation: [
     "hazme un estimado", "haz un estimado", "crea un estimado", "genera un estimado",
     "make an estimate", "create an estimate",
-    "quote for", "cotización para", "prepara el estimado",
+    "quote for", "quoting", "quote", "cotización para", "cotización", "cotizacion", "cotizar", "prepara el estimado",
     "cuánto costaría instalar", "cuánto costaría reparar", "cuánto costaría remodel",
   ],
   price_suggestion: [

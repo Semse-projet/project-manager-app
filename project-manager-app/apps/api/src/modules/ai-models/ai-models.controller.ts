@@ -46,7 +46,7 @@ import {
   resolveChatIntent,
 } from "./decision/agent-router.js";
 import { RateLimitTier } from "../../common/rate-limit-tiers.js";
-import { sanitizePrometeoHtml } from "@semse/shared";
+import { presentPrometeoReply } from "@semse/shared";
 
 type PrometeoChatMode = "runtime" | "report" | "context_only" | "fallback";
 
@@ -547,6 +547,9 @@ export class AiModelsController {
       taskType,
       input: message,
       history,
+      // El HTML con estilos inline se corta a mitad de etiqueta con el tope del proveedor
+      // (1024 en Claude, 4096 en DeepSeek) cuando el chat no pide un presupuesto propio.
+      maxTokens: 8192,
       systemPrompt: systemPromptWithSkills,
       context: fullContextBlock,
       metadata: {
@@ -767,7 +770,7 @@ export class AiModelsController {
       proposedActions,
       executionResults,
     });
-    const safeResponse = sanitizePrometeoHtml(input.response);
+    const safeResponse = presentPrometeoReply(input.response);
     const structured = prometeoResponseSchema.parse({
       message: safeResponse,
       blocks: this.buildResponseBlocks({
