@@ -1,12 +1,21 @@
 import { Injectable, Logger } from "@nestjs/common";
 import type { SemseOperationalContext } from "../context/operational-context.service.js";
 import type { AiTaskType } from "../types/ai-task.types.js";
+import { PROJECT_MANAGEMENT_CUES, PROJECT_MANAGEMENT_SYSTEM_PROMPT } from "./project-management/project-management.prompt.js";
+import {
+  buildProjectManagementAnswer,
+  hasExplicitProjectManagementCue,
+  resolveProjectManagementMessage,
+  shouldPromoteScheduleToProjectManagement,
+  type ConversationSnippet,
+} from "./project-management/project-management.planner.js";
 
 export type PrometeoIntentType =
   | "operational_summary" | "project_report" | "evidence_review"
   | "payment_status" | "dispute_status" | "schedule_plan"
   | "legal_compliance" | "system_health" | "developer_diagnostics"
   | "budget_estimate"
+  | "project_management"
   // ── Contractor mode ───────────────────────────────────────────────────────
   | "estimate_generation"   // "Hazme un estimado para..."
   | "price_suggestion"      // "¿Cuánto debo cobrar por...?"
@@ -74,6 +83,7 @@ const INTENT_KEYWORDS: Record<PrometeoIntentType, string[]> = {
     "informe de avance", "progress report", "qué le digo al cliente sobre el avance",
     "actualización del proyecto para", "project update",
   ],
+  project_management: [...PROJECT_MANAGEMENT_CUES],
   unknown: [],
 };
 
@@ -94,6 +104,7 @@ const AGENT_ROUTING: Record<PrometeoIntentType, AgentRouteTarget> = {
   materials_list:         "Prometeo",
   client_message:         "Prometeo",
   project_summary_client: "Prometeo",
+  project_management:     "Planner",
   unknown:                "Prometeo",
 };
 
@@ -191,14 +202,19 @@ export class PrometeoOrchestratorService {
   private readonly logger = new Logger(PrometeoOrchestratorService.name);
 
   classifyIntent(message: string): PrometeoIntentType {
+    if (hasExplicitProjectManagementCue(message)) return "project_management";
+
     const lower = message.toLowerCase();
     let bestMatch: PrometeoIntentType = "unknown";
     let bestScore = 0;
 
     for (const [intent, keywords] of Object.entries(INTENT_KEYWORDS) as [PrometeoIntentType, string[]][]) {
-      if (intent === "unknown") continue;
+      if (intent === "unknown" || intent === "project_management") continue;
       const score = keywords.filter((k) => lower.includes(k)).length;
       if (score > bestScore) { bestScore = score; bestMatch = intent; }
+    }
+    if ((bestMatch === "unknown" || bestMatch === "schedule_plan") && shouldPromoteScheduleToProjectManagement(message)) {
+      return "project_management";
     }
     return bestMatch;
   }
@@ -218,6 +234,8 @@ export class PrometeoOrchestratorService {
         supportingAgents.push("Felix", "Justus");
       } else if (intent === "dispute_status") {
         supportingAgents.push("Marta");
+      } else if (intent === "project_management") {
+        supportingAgents.push("Prometeo");
       }
     } else {
       supportingAgents.push("Prometeo");
@@ -226,12 +244,15 @@ export class PrometeoOrchestratorService {
       if (intent === "dispute_status" && preferredAgent !== "Marta") supportingAgents.push("Marta");
     }
 
+    const projectManagementPersona = intent === "project_management"
+      && (primaryAgent === "Planner" || primaryAgent === "Prometeo");
+
     return {
       intent,
       primaryAgent,
       supportingAgents,
       contextRequired: this.getRequiredContext(intent),
-      systemPromptAddition: AGENT_PERSONAS[primaryAgent],
+      systemPromptAddition: projectManagementPersona ? PROJECT_MANAGEMENT_SYSTEM_PROMPT : AGENT_PERSONAS[primaryAgent],
       selectionSource: preferredAgent && preferredAgent !== "Prometeo" ? "panel_agent" : "intent",
       requestedAgentId: normalizedAgentId ?? undefined,
     };
@@ -302,10 +323,39 @@ No uses jerga técnica. El cliente quiere saber si su proyecto va bien y cuándo
     return `${CONTRACTOR_EXPERT_PERSONA}${contextHint}${jobTypeHint}${intentGuidance[intent] ?? ""}`;
   }
 
+  tryBuildProjectManagementAnswer(
+    message: string,
+    ctx: SemseOperationalContext,
+    history: ConversationSnippet[] = [],
+    now: Date = new Date(),
+  ): string | null {
+    const source = resolveProjectManagementMessage(message, history, now);
+    return buildProjectManagementAnswer(source, {
+      activeProject: ctx.activeProject ? { title: ctx.activeProject.title, status: ctx.activeProject.status } : null,
+      jobs: {
+        active: ctx.jobs.active,
+        recent: ctx.jobs.recent.map((job) => ({ title: job.title, status: job.status })),
+      },
+      milestones: { active: ctx.milestones.active, pendingApproval: ctx.milestones.pendingApproval },
+      payments: { pendingRelease: ctx.payments.pendingRelease, escrowFunded: ctx.payments.escrowFunded },
+    }, now);
+  }
+
+  shouldContinueProjectIntake(message: string, history: ConversationSnippet[] = [], now: Date = new Date()): boolean {
+    if (this.classifyIntent(message) !== "unknown") return false;
+    const source = resolveProjectManagementMessage(message, history, now);
+    if (source === message) return false;
+    return this.tryBuildProjectManagementAnswer(message, emptyOperationalContext(), history, now) !== null;
+  }
+
   buildSystemPrompt(agentId: string, ctx: SemseOperationalContext, route: PrometeoRoute): string {
     // Contractor intents use specialized construction expertise persona
     if (this.isContractorIntent(route.intent)) {
       return this.buildContractorSystemPrompt(ctx, route.intent);
+    }
+
+    if (route.intent === "project_management" && (route.primaryAgent === "Planner" || route.primaryAgent === "Prometeo")) {
+      return this.buildProjectManagementSystemPrompt(ctx);
     }
 
     const persona = AGENT_PERSONAS[route.primaryAgent] ?? AGENT_PERSONAS["Prometeo"];
@@ -348,6 +398,10 @@ Trabajos disponibles: ${ctx.jobs.recent.slice(0, 3).map((j) => `"${j.title}" (${
       ? "MODO UNIFICADO: el usuario activó este modo para que combines contexto de TODOS sus proyectos activos, no solo el proyecto actualmente seleccionado. Si la pregunta puede beneficiarse de otros proyectos, menciónalo explícitamente."
       : "";
 
+    const projectManagementHandoff = route.intent === "project_management"
+      ? "\n\nEl usuario pidió gestión de proyectos (cronograma, riesgos, plazos, hitos de contrato, priorización o mensajes al cliente). Responde desde tu especialidad. Si el pedido queda fuera de tu rol, indícale que lo retome sin fijar otro agente del panel para que Planner arme el cronograma. No inventes montos ni fechas, y no liberes pagos."
+      : "";
+
     return `${persona}
 
 ${selectionInstruction}
@@ -360,7 +414,27 @@ NIVEL DE DETALLE: ${verbosityInstruction}
 ${ctx.assistantSettings.expertMode ? "MODO EXPERTO: incluye IDs, timestamps, y datos técnicos cuando sean relevantes." : ""}
 ${unifiedModeInstruction}
 
-${noContextResponse}`;
+${noContextResponse}${projectManagementHandoff}`;
+  }
+
+  private buildProjectManagementSystemPrompt(ctx: SemseOperationalContext): string {
+    const projectLine = ctx.activeProject
+      ? `Proyecto activo en SEMSE: "${ctx.activeProject.title}" (${ctx.activeProject.status}). Hitos activos: ${ctx.milestones.active}. Escrow retenido: $${ctx.payments.pendingRelease.toLocaleString()} USD.`
+      : "No hay proyecto activo seleccionado. Puedes planear un trabajo nuevo con los datos del mensaje; no inventes montos, fechas ni hitos.";
+    const jobsLine = ctx.jobs.recent.length > 0
+      ? `Trabajos recientes: ${ctx.jobs.recent.slice(0, 5).map((job) => `"${job.title}" (${job.status})`).join(", ")}. Activos: ${ctx.jobs.active}.`
+      : "No hay trabajos recientes en el contexto.";
+    const language = ctx.assistantSettings.assistantLanguage === "en"
+      ? "El usuario pidió inglés en la configuración del asistente: responde en inglés y conserva la estructura (tabla, riesgos, mensaje)."
+      : "Responde en español.";
+
+    return `${PROJECT_MANAGEMENT_SYSTEM_PROMPT}
+
+CONTEXTO SEMSE (úsalo si aplica; no inventes cifras que no estén aquí ni en el mensaje):
+${projectLine}
+${jobsLine}
+
+IDIOMA: ${language}`;
   }
 
   buildOperationalReport(ctx: SemseOperationalContext): string {
@@ -430,8 +504,8 @@ ${noContextResponse}`;
   }
 
   buildNoProjectSelectedResponse(ctx: SemseOperationalContext, route: PrometeoRoute): string {
-    // Contractor intents don't need a project — they work on any request
-    if (this.isContractorIntent(route.intent)) {
+    // Contractor intents and the project-management intake don't need a project.
+    if (this.isContractorIntent(route.intent) || route.intent === "project_management") {
       return "";
     }
 
@@ -474,6 +548,7 @@ No detecté trabajos activos para tu cuenta. Puedes crear un trabajo nuevo desde
       materials_list:         "la lista de materiales",
       client_message:         "el mensaje al cliente",
       project_summary_client: "el resumen para el cliente",
+      project_management:     "la gestión del proyecto",
       unknown:                "eso",
     };
     return labels[intent] ?? "eso";
@@ -511,6 +586,8 @@ No detecté trabajos activos para tu cuenta. Puedes crear un trabajo nuevo desde
         return "general_chat";
       case "project_summary_client":
         return "project_planning";
+      case "project_management":
+        return "project_planning";
       case "unknown":
       default:
         return "general_chat";
@@ -534,6 +611,7 @@ No detecté trabajos activos para tu cuenta. Puedes crear un trabajo nuevo desde
       materials_list:         [],
       client_message:         ["activeProject", "jobs"],
       project_summary_client: ["activeProject", "milestones"],
+      project_management:     ["milestones", "activeProject", "jobs", "payments"],
       unknown:                [],
     };
     return map[intent] ?? [];
@@ -546,4 +624,25 @@ No detecté trabajos activos para tu cuenta. Puedes crear un trabajo nuevo desde
     }
     return null;
   }
+}
+
+function emptyOperationalContext(): SemseOperationalContext {
+  return {
+    mode: "local",
+    user: { id: "", role: "", tenantId: "", orgId: "" },
+    assistantSettings: { unifiedMode: false, expertMode: false },
+    activeProject: null,
+    preferredProfessional: null,
+    jobs: { active: 0, waitingProposals: 0, completed: 0, recent: [] },
+    milestones: { active: 0, pendingApproval: 0, submitted: 0 },
+    payments: { escrowFunded: 0, escrowReleased: 0, pendingRelease: 0 },
+    evidences: { total: 0, pendingReview: 0, approved: 0 },
+    disputes: { open: 0, urgent: 0 },
+    notifications: [],
+    systemHealth: { api: "ok", worker: "ok", redis: "ok" },
+    finance: null,
+    ecosystem5d: null,
+    risk: null,
+    generatedAt: new Date(0).toISOString(),
+  };
 }

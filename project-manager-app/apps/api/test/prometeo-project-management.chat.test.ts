@@ -1,0 +1,95 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { AiModelsController } from "../dist/modules/ai-models/ai-models.controller.js";
+import { PrometeoOrchestratorService } from "../dist/modules/ai-models/orchestrator/prometeo-orchestrator.service.js";
+
+function actorHeaders() {
+  return {
+    "x-request-id": "req-pm",
+    "x-tenant-id": "tenant_default",
+    "x-org-id": "org_worker_001",
+    "x-user-id": "usr_worker_001",
+    "x-roles": "WORKER",
+  };
+}
+
+function createController() {
+  const calls = { generate: 0, synthetic: [] as Array<Record<string, unknown>> };
+  const controller = new AiModelsController(
+    {
+      async generate() {
+        calls.generate += 1;
+        throw new Error("el cronograma determinista no debe llamar al modelo");
+      },
+    } as never,
+    { selectRoute() { return { primaryModelSlug: "deepseek-reasoner", reason: "project_planning" }; } } as never,
+    {
+      async logInteraction() {},
+      async logSyntheticInteraction(input: Record<string, unknown>) { calls.synthetic.push(input); },
+      getRecentLogs() { return []; },
+      async getDbLogs() { return []; },
+      async getStats() { return { total: 0, success: 0, failureRate: 0, byModel: {}, byTask: {}, byMode: {} }; },
+    } as never,
+    { async persist() { return {}; }, async getRecent() { return []; } } as never,
+    {
+      async buildContext() {
+        return {
+          mode: "local",
+          user: { id: "usr_worker_001", role: "WORKER", tenantId: "tenant_default", orgId: "org_worker_001" },
+          assistantSettings: { unifiedMode: false, expertMode: false },
+          activeProject: null,
+          preferredProfessional: null,
+          jobs: { active: 1, waitingProposals: 0, completed: 0, recent: [{ id: "job_1", title: "Cocina López", status: "IN_PROGRESS" }] },
+          milestones: { active: 2, pendingApproval: 0, submitted: 0 },
+          payments: { escrowFunded: 0, escrowReleased: 0, pendingRelease: 0 },
+          evidences: { total: 0, pendingReview: 0, approved: 0 },
+          disputes: { open: 0, urgent: 0 },
+          notifications: [],
+          systemHealth: { api: "ok", worker: "ok", redis: "ok" },
+          finance: null,
+          ecosystem5d: null,
+          risk: null,
+          generatedAt: "2026-03-01T12:00:00.000Z",
+        };
+      },
+      formatContextBlock() { return "CTX"; },
+      async getLatestSnapshot() { return null; },
+    } as never,
+    new PrometeoOrchestratorService(),
+    { async suggestBudget() { return null; } } as never,
+    { buildForIntent() { return ""; }, matchForIntent() { return []; } } as never,
+  );
+  return { controller, calls };
+}
+
+test("POST /v1/ai-models/prometeo/chat plans a new project without calling the model", async () => {
+  const { controller, calls } = createController();
+  const result = await controller.prometeoChat(
+    { headers: actorHeaders() } as never,
+    {
+      message: "Proyecto nuevo de pintura, inicio 16/03/2026, dura 3 semanas, monto 8500 USD. Ninguna condición especial.",
+      agentId: "assistant",
+    },
+  );
+
+  assert.equal(result.data.mode, "report");
+  assert.match(result.data.response, /\| # \| Hito \|/);
+  assert.equal((result.data.response.match(/^- /gm) ?? []).length, 3);
+  assert.match(result.data.response, /```/);
+  assert.match(result.data.response, /Siguiente paso recomendado:/);
+  assert.equal(calls.generate, 0);
+  assert.equal(calls.synthetic[0]?.modelSlug, "prometeo-project-management");
+  assert.equal(calls.synthetic[0]?.mode, "report");
+});
+
+test("a project report without planning data still asks for a selected project", async () => {
+  const { controller, calls } = createController();
+  const result = await controller.prometeoChat(
+    { headers: actorHeaders() } as never,
+    { message: "Dame el progreso del proyecto", agentId: "assistant" },
+  );
+
+  assert.equal(result.data.mode, "context_only");
+  assert.match(result.data.response, /proyecto/i);
+  assert.equal(calls.generate, 0);
+});
