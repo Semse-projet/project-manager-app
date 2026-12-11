@@ -7,7 +7,7 @@ version: "1.0"
 status: "APPROVED"
 owner: "semse-core"
 risk: "high"
-code_status: "NOT_STARTED"
+code_status: "IN_PROGRESS"
 ci_status: "NOT_RUN"
 merge_status: "UNMERGED"
 deploy_status: "NOT_DEPLOYED"
@@ -21,11 +21,18 @@ related_files:
   - "apps/api/src/infrastructure/audit/audit.service.ts"
   - "packages/auth/src/rbac.ts"
   - "packages/db/prisma/schema.prisma"
+  - "apps/api/src/modules/organizations/org-audit.service.ts"
+  - "apps/api/src/modules/organizations/org-audit.controller.ts"
   - "docs/architecture/ADR-040-ws01c-identity-organization-context.md"
-related_tests: []
+related_tests:
+  - "apps/api/test/org-audit-export.test.ts"
+  - "apps/api/test/org-audit-export-integration.test.ts"
 related_endpoints:
   - "GET /v1/ops/audit"
-related_events: []
+  - "GET /v1/organizations/:orgId/audit"
+  - "GET /v1/organizations/:orgId/audit/export"
+related_events:
+  - "org.audit.exported"
 related_agents: []
 last_verified: "2026-12-11"
 ---
@@ -127,9 +134,17 @@ Ningún agente puede llamar a estas rutas.
 
 ## 6. FSM, eventos y reconstrucción
 
-Sin FSM. El registro de la exportación necesita un nombre de evento en
-`EVENT_CATALOG.md`; se propone `org.audit.exported` y se añade al catálogo en el
-mismo PR. Si existe uno adecuado, se reutiliza.
+Sin FSM. La exportación se registra como `org.audit.exported`, añadido a
+`EVENT_CATALOG.md` en el mismo PR que lo emite.
+
+Notas de implementación (fase API, 11-12-2026): las dos rutas usan
+`@AuthenticatedAccess` y el servicio exige Membership ACTIVE con
+`org:audit:read` en `:orgId` (ADR-040), en lugar de `@RequirePermissions`, que
+miraría los roles de la sesión. El hash cubre la cabecera de columnas y las filas
+del CSV. Los campos que empiezan por `=`, `+`, `-`, `@` se prefijan con `'` para
+evitar fórmulas al abrir en una hoja de cálculo. Límite de 50.000 filas por
+exportación (422 si se supera). Cuando T-02 (#1263) esté en main, estas rutas
+reciben `@TenantCapability` con una capacidad nueva `audit.org-read`.
 
 ## 7. Datos y migración
 
