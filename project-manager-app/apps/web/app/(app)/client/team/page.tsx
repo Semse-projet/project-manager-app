@@ -44,6 +44,7 @@ const COPY = {
     link: "Enlace de invitación (se muestra una sola vez)",
     linkHelp: "Cópialo y envíalo a la persona si no recibe el correo.",
     newInvite: "Invitar a un trabajador",
+    auditExport: "Descargar la auditoría de los últimos 30 días (CSV)",
     list: "Invitaciones",
     noneHint: "Cuando invites a alguien, verás aquí si aceptó.",
     status: { PENDING: "Pendiente", ACCEPTED: "Aceptada", CANCELED: "Cancelada", EXPIRED: "Vencida" } as Record<string, string>
@@ -61,6 +62,7 @@ const COPY = {
     link: "Invitation link (shown only once)",
     linkHelp: "Copy it and send it to the person if the email does not arrive.",
     newInvite: "Invite a worker",
+    auditExport: "Download the last 30 days of audit log (CSV)",
     list: "Invitations",
     noneHint: "When you invite someone, you will see here whether they accepted.",
     status: { PENDING: "Pending", ACCEPTED: "Accepted", CANCELED: "Canceled", EXPIRED: "Expired" } as Record<string, string>
@@ -129,6 +131,13 @@ export default function TeamInvitationsPage() {
         <Banner tone={notice.tone} onDismiss={() => setNotice(null)}>
           {notice.text}
         </Banner>
+      ) : null}
+      {orgId ? (
+        <p style={{ margin: 0 }}>
+          <a href={`/api/semse/organizations/${encodeURIComponent(orgId)}/audit/export`} download>
+            {c.auditExport}
+          </a>
+        </p>
       ) : null}
       <Panel title={c.newInvite} icon={Mail}>
         <div style={{ display: "grid", gap: 14 }}>
