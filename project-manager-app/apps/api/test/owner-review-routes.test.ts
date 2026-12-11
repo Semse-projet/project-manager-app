@@ -38,7 +38,7 @@ test("rutas del dueño: públicas (la autorización es el token), en el nivel de
 
 test("rutas del encargado: todas exigen org:labor:manage y ninguna es pública", () => {
   const routes = handlers(OrgOwnerReviewController as Ctor).sort();
-  assert.deepEqual(routes, ["create", "get", "invitation", "list", "notice", "pause", "send"]);
+  assert.deepEqual(routes, ["businessIdentity", "create", "get", "invitation", "list", "notice", "pause", "send"]);
   for (const handler of routes) {
     assert.deepEqual(meta(OrgOwnerReviewController as Ctor, handler, REQUIRED_PERMISSIONS_KEY), ["org:labor:manage"], handler);
     assert.notEqual(meta(OrgOwnerReviewController as Ctor, handler, IS_PUBLIC_KEY), true, handler);
@@ -61,6 +61,7 @@ test("con el flag apagado todo responde 404 y el barrido no hace nada", async ()
     await assert.rejects(service.pauseReminders(actor, "o1", "c1", "r1"), NotFoundException);
     await assert.rejects(service.postNotice(actor, "o1", "c1", "hola equipo", "r1"), NotFoundException);
     await assert.rejects(service.setInvitation(actor, "o1", "c1", null, "r1"), NotFoundException);
+    await assert.rejects(service.prepareBusinessIdentity(actor, "o1", "c1", { ein: "12-3456789", declaredLegalName: "Demo LLC" }, "r1"), NotFoundException);
     await assert.rejects(service.referralPreview("x".repeat(43)), NotFoundException);
     await assert.rejects(service.referralRespond({ token: "x".repeat(43), response: "accept" }), NotFoundException);
     await assert.rejects(
