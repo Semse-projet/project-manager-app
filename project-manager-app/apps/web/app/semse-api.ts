@@ -2602,6 +2602,37 @@ export async function chatWithPrometeo(input: PrometeoChatInput): Promise<Promet
   return mutateSemse<PrometeoChatResponse>("/api/semse/cortex/chat", { ...input, ...(deviceType ? { deviceType } : {}) } as Record<string, unknown>);
 }
 
+export async function submitPrometeoFeedback(input: {
+  rating: "up" | "down";
+  prompt: string;
+  response: string;
+  comment?: string;
+  contextSnapshot?: string;
+  model?: string;
+}): Promise<{ feedback: { id: string } }> {
+  return mutateSemse<{ feedback: { id: string } }>("/api/semse/prometeo/feedback", input);
+}
+
+export async function fetchNegativePrometeoFeedback(): Promise<{ feedback: Array<{ id: string; prompt: string; response: string; comment: string | null; model: string | null; createdAt: string }> }> {
+  return fetchSemse("/api/semse/prometeo/feedback");
+}
+
+export type PrometeoMemoryView = {
+  id: string;
+  projectId: string | null;
+  kind: string;
+  text: string;
+};
+
+export async function fetchPrometeoMemories(projectId?: string | null): Promise<{ memories: PrometeoMemoryView[] }> {
+  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+  return fetchSemse<{ memories: PrometeoMemoryView[] }>(`/api/semse/prometeo/memories${query}`);
+}
+
+export async function deletePrometeoMemory(id: string): Promise<{ deleted: boolean }> {
+  return fetchSemse<{ deleted: boolean }>(`/api/semse/prometeo/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 export async function fetchPrometeoToolRegistry(): Promise<{ generatedAt: string; tools: PrometeoToolDescriptor[] }> {
   return fetchSemse<{ generatedAt: string; tools: PrometeoToolDescriptor[] }>("/api/semse/prometeo/tools");
 }
