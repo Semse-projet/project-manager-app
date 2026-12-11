@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
-import { looksLikePrometeoHtml } from "@semse/shared";
+import { looksLikePrometeoHtml } from "@semse/shared/prometeo-html";
 import { AssistantReply } from "../../app/components/prometeo/AssistantReply";
 import {
   chatWithPrometeo,

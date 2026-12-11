@@ -1,7 +1,7 @@
 "use client";
 
 import { createElement, type CSSProperties, type ReactNode } from "react";
-import { looksLikePrometeoHtml, parsePrometeoHtml, sanitizePrometeoHtml, type PrometeoHtmlNode } from "@semse/shared";
+import { looksLikePrometeoHtml, parsePrometeoHtml, sanitizePrometeoHtml, type PrometeoHtmlNode } from "@semse/shared/prometeo-html";
 import { MarkdownLite } from "./MarkdownLite";
 
 function renderNode(node: PrometeoHtmlNode, key: number): ReactNode {
