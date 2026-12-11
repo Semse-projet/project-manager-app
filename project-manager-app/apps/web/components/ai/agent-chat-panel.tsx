@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
 import { shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
+import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import { AssistantReply } from "../../app/components/prometeo/AssistantReply";
 import {
   chatWithPrometeo,
@@ -34,6 +35,7 @@ import {
   shouldRenderPrometeoToolError,
 } from "./prometeo-response";
 import type { ToolResultPart } from "@semse/schemas";
+import { useLanguage } from "../../lib/language-context";
 import { useModalOpen } from "../../lib/use-modal-open";
 
 // ── Tipos ─────────────────────────────────────────────────────
@@ -841,7 +843,7 @@ export function AgentChatPanel() {
 
   const isOpen = agentPanelMode === "open";
   const agent = getPanelAgent(activeAgent);
-  const suggestions = SUGGESTIONS[activeAgent] ?? SUGGESTIONS.assistant;
+  const { language } = useLanguage();
   const unreadCount = agentPanelMode !== "open" ? messages.filter(m => m.role === "assistant").length - 1 : 0;
   const placeholder = `Pregunta a ${agent.name} por contexto, riesgos o próximos pasos...`;
   const isUploading = attachmentDrafts.some((draft) => draft.status === "uploading");
@@ -976,6 +978,14 @@ export function AgentChatPanel() {
   }
 
   const liveContext = lastReplyMeta?.context ?? context;
+  const suggestions = activeAgent === "assistant" && liveContext
+    ? suggestionsFromContext({
+      pendingEvidence: liveContext.evidences.pendingReview,
+      waitingJobs: liveContext.jobs.waitingProposals,
+      openDisputes: liveContext.disputes.open,
+      pendingMilestones: liveContext.milestones.pendingApproval,
+    }, language)
+    : SUGGESTIONS[activeAgent] ?? SUGGESTIONS.assistant;
   const routeLabel = pathname?.split("/").filter(Boolean).slice(-2).join(" / ") || "Inicio";
   const contextChips = [
     { key: "agent", label: `${agent.emoji} ${agent.name}` },
