@@ -17,6 +17,7 @@ export const runtime = "nodejs";
 
 import { type NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, decodeSession, roleFromRoles, defaultDashboardForRole } from "@/lib/auth";
+import { sessionCookieOptions } from "@/lib/cookie-security";
 import {
   isLegacyOrphanRoute,
   resolveLegacyRouteRedirect,
@@ -69,7 +70,7 @@ function unauthorizedApiResponse(req: NextRequest, clearSessionCookie: boolean):
   });
 
   if (clearSessionCookie) {
-    res.cookies.delete(SESSION_COOKIE);
+    res.cookies.set({ name: SESSION_COOKIE, value: "", ...sessionCookieOptions(req, 0) });
   }
 
   return res;
@@ -176,7 +177,7 @@ export async function middleware(req: NextRequest): Promise<NextResponse> {
     url.searchParams.set("expired", "1");
     url.searchParams.set("from", `${pathname}${req.nextUrl.search}`);
     const res = NextResponse.redirect(url);
-    res.cookies.delete(SESSION_COOKIE);
+    res.cookies.set({ name: SESSION_COOKIE, value: "", ...sessionCookieOptions(req, 0) });
     return res;
   }
 

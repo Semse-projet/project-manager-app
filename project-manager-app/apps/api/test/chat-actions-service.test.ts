@@ -204,3 +204,23 @@ test("el admin recibe la navegación a disputas por el chat; el rol viene del co
     assert.equal(chatOnly(spoof).length, 0, "decir que se es admin no abre la ruta de admin");
   });
 });
+
+test("las acciones en línea salen aunque el flag esté off, y una mutación sin permiso no sale", async () => {
+  const { service } = makeService();
+  const [open] = await service.proposeInline({ actor: PRO, message: "Abre la pantalla de evidencias", requestId: "r" });
+  assert.equal(open?.tool, "navigate");
+  assert.equal(open?.requiresApproval, false);
+  assert.equal((open?.input as { route?: string }).route, "/worker/evidence");
+
+  assert.deepEqual(await service.proposeInline({ actor: PRO, message: "Aprueba el hito ms-1", requestId: "r" }), []);
+  const [release] = await service.proposeInline({ actor: CLIENT, message: "Libera el pago del hito ms-4", requestId: "r" });
+  assert.equal(release?.approvalPolicy, "human_required");
+  assert.equal(release?.requiresApproval, true);
+  assert.match(String((release?.input as { confirmText?: string }).confirmText), /No se mueve dinero/);
+
+  const controller = createController(service);
+  await withMode("off", async () => {
+    const result = await controller.prometeoChat({ headers: headers("PRO") } as never, { message: "Abre la pantalla de evidencias", agentId: "assistant" });
+    assert.equal((chatOnly(result)[0] as { tool: string }).tool, "navigate");
+  });
+});

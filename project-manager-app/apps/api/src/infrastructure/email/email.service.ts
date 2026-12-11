@@ -30,6 +30,60 @@ import { SemseLoggerService } from "../observability/semse-logger.service.js";
  * indistinguishable from a real send by inspecting the API response alone. */
 const RESEND_SANDBOX_DOMAIN = "resend.dev";
 
+export type EmailAttachment = {
+  filename: string;
+  /** Contenido del adjunto (texto UTF-8 o binario). */
+  content: string | Buffer;
+  contentType?: string;
+};
+
+export type EmailSendInput = {
+  to: string;
+  subject: string;
+  html: string;
+  text?: string;
+  attachments?: EmailAttachment[];
+  /**
+   * Clave de idempotencia del proveedor (Resend). Un reintento con la misma
+   * clave no envía un segundo correo. Gmail no la admite.
+   */
+  idempotencyKey?: string;
+  /**
+   * `false` prohíbe caer al respaldo de Gmail. Lo usan los correos que dejan
+   * constancia (p. ej. la aprobación por correo del dueño), que deben salir
+   * del dominio verificado con SPF/DKIM/DMARC o no salir.
+   */
+  allowFallback?: boolean;
+};
+
+export type EmailSendResult = {
+  sent: boolean;
+  error?: string;
+  provider?: "resend" | "gmail";
+  /** Id del mensaje en el proveedor, para conciliar entregas y rebotes. */
+  providerMessageId?: string;
+};
+
+/**
+ * Resend solo acepta el contenido como Buffer o Base64: un texto se manda como bytes UTF-8
+ * para que el adjunto llegue idéntico (y su SHA-256 coincida con el anunciado).
+ */
+export function toResendAttachment(attachment: EmailAttachment): { filename: string; content: Buffer; contentType?: string } {
+  return {
+    filename: attachment.filename,
+    content: typeof attachment.content === "string" ? Buffer.from(attachment.content, "utf8") : attachment.content,
+    ...(attachment.contentType ? { contentType: attachment.contentType } : {})
+  };
+}
+
+function toNodemailerAttachment(attachment: EmailAttachment): { filename: string; content: string | Buffer; contentType?: string } {
+  return {
+    filename: attachment.filename,
+    content: attachment.content,
+    ...(attachment.contentType ? { contentType: attachment.contentType } : {})
+  };
+}
+
 @Injectable()
 export class EmailService {
   private readonly resend: Resend | null;
@@ -72,8 +126,13 @@ export class EmailService {
     return this.resendUsable || this.gmail !== null;
   }
 
-  async send(input: { to: string; subject: string; html: string; text?: string }): Promise<{ sent: boolean; error?: string }> {
-    if (!this.resendUsable && !this.gmail) {
+  async send(input: EmailSendInput): Promise<EmailSendResult> {
+    const allowFallback = input.allowFallback !== false;
+    if (!this.resendUsable && (!this.gmail || !allowFallback)) {
+      if (!allowFallback && this.gmail) {
+        this.logger.warn("email.send skipped — resend unusable and gmail fallback disabled for this message", { subject: input.subject });
+        return { sent: false, error: "Resend not usable and Gmail fallback disabled for this message" };
+      }
       this.logger.warn("email.send skipped — provider not configured", { subject: input.subject, to: input.to });
       return { sent: false, error: "Email provider not configured (RESEND_API_KEY needs a verified non-sandbox domain, or GMAIL_USER+GMAIL_APP_PASSWORD missing)" };
     }
@@ -81,19 +140,23 @@ export class EmailService {
     let resendError: string | undefined;
     if (this.resend && this.resendUsable) {
       try {
-        const result = await this.resend.emails.send({
-          from: this.from,
-          to: input.to,
-          subject: input.subject,
-          html: input.html,
-          text: input.text
-        });
+        const result = await this.resend.emails.send(
+          {
+            from: this.from,
+            to: input.to,
+            subject: input.subject,
+            html: input.html,
+            text: input.text,
+            ...(input.attachments?.length ? { attachments: input.attachments.map(toResendAttachment) } : {})
+          },
+          input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : undefined
+        );
         if (result.error) {
           resendError = result.error.message;
           this.logger.error("email.send resend rejected", { to: input.to, error: resendError });
         } else {
           this.logger.info("email.send delivered via resend", { to: input.to });
-          return { sent: true };
+          return { sent: true, provider: "resend", providerMessageId: result.data?.id };
         }
       } catch (error) {
         resendError = error instanceof Error ? error.message : String(error);
@@ -101,17 +164,18 @@ export class EmailService {
       }
     }
 
-    if (this.gmail) {
+    if (this.gmail && allowFallback) {
       try {
-        await this.gmail.sendMail({
+        const info = await this.gmail.sendMail({
           from: this.gmailFrom,
           to: input.to,
           subject: input.subject,
           html: input.html,
-          text: input.text
+          text: input.text,
+          ...(input.attachments?.length ? { attachments: input.attachments.map(toNodemailerAttachment) } : {})
         });
         this.logger.info("email.send delivered via gmail", { to: input.to });
-        return { sent: true };
+        return { sent: true, provider: "gmail", providerMessageId: typeof info?.messageId === "string" ? info.messageId : undefined };
       } catch (error) {
         const gmailError = error instanceof Error ? error.message : String(error);
         this.logger.error("email.send gmail failed", { to: input.to, error: gmailError });

@@ -1,18 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "../../../../lib/language-context";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { DollarSign, Lock, CheckCircle, Clock, Plus, ChevronRight, RefreshCw, Inbox, AlertTriangle, Scale } from "lucide-react";
 import { ErrorState, HtmlInCanvasPanel, StatCard, StatusBadge } from "@semse/ui";
 import Link from "next/link";
-import { fetchJobPaymentReadiness, fetchJobPayments, fetchJobs, fetchJobMilestones, mutateMilestone, releaseMilestoneEscrow, fetchDisputes, fetchProjects, fetchPaymentProviderReadiness, type PaymentProviderReadiness } from "../../../semse-api";
+import { SemseApiError, fetchJobPaymentReadiness, fetchJobPayments, fetchJobs, fetchJobMilestones, mutateMilestone, releaseMilestoneEscrow, fetchDisputes, fetchProjects, fetchPaymentProviderReadiness, type PaymentProviderReadiness } from "../../../semse-api";
 import { ActionErrorBanner, RetryButton } from "../../../components/feedback/ActionErrorBanner";
 import { EscrowFundModal } from "../../../components/payments/EscrowFundModal";
 import type { JobRecordView } from "@semse/schemas";
 import { ClientPageHeader } from "../../../components/client/ClientPageHeader";
 import { NotificationBanner } from "../../../components/notifications/NotificationBanner";
 import { CLIENT_ROUTES } from "../../../lib/client-routes";
+import { paymentSummaryState } from "../../../../lib/client-journey-presentation";
 
 type PaymentRow = {
   id: string;
@@ -91,6 +92,8 @@ export default function ClientPaymentsPage() {
   const [jobsLoading, setJobsLoading]   = useState(true);
   const [loading, setLoading]           = useState(true);
   const [error, setError]               = useState<string | null>(null);
+  const loadGeneration = useRef(0);
+  const [paymentsIncomplete, setPaymentsIncomplete] = useState(false);
   const [actionError, setActionError]   = useState<string | null>(null);
   const [confirmRelease, setConfirmRelease] = useState<string | null>(null);
   const [fundHint, setFundHint]         = useState<string | null>(null);
@@ -123,6 +126,7 @@ export default function ClientPaymentsPage() {
   }, [pathname, router, searchParams, selectedJobId, tab]);
 
   const load = useCallback(async () => {
+    const generation = ++loadGeneration.current;
     setJobsLoading(true);
     setLoading(true);
     setError(null);
@@ -132,6 +136,7 @@ export default function ClientPaymentsPage() {
         fetchDisputes().catch(() => []),
         fetchProjects().catch(() => [] as Record<string, unknown>[]),
       ]);
+      if (generation !== loadGeneration.current) return;
       setAllJobs(jobs);
       // GET /v1/disputes sólo trae projectId (nunca jobId): se cruza con los
       // proyectos, igual que worker/payments, para que "En disputa" aparezca.
@@ -162,10 +167,12 @@ export default function ClientPaymentsPage() {
       const transactions: PaymentRow[] = [];
       const milestoneRows: MilestoneRow[] = [];
       const readinessRows: Record<string, PaymentReadiness | null> = {};
+      let incomplete = false;
 
       // Load job payment data sequentially to avoid rate-limit bursts when the
       // account accumulates many historical jobs.
       for (const job of jobsToLoad) {
+        if (generation !== loadGeneration.current) return;
         const jobTitle = displayText((job as Record<string, unknown>).title, "Trabajo");
         try {
           const payments = await fetchJobPayments(job.id);
@@ -182,8 +189,11 @@ export default function ClientPaymentsPage() {
               jobId: job.id,
             });
           }
-        } catch {
-          // Some historical jobs may not have payment records yet.
+        } catch (caught) {
+          // A failed query is not an empty ledger. Avoid continuing a batch
+          // after the service asks us to slow down.
+          if (caught instanceof SemseApiError && caught.status === 429) throw caught;
+          incomplete = true;
         }
 
         try {
@@ -199,31 +209,41 @@ export default function ClientPaymentsPage() {
               jobTitle: job.title,
             });
           }
-        } catch {
+        } catch (caught) {
+          if (caught instanceof SemseApiError && caught.status === 429) throw caught;
           // Missing milestone history should not break the payments page.
         }
 
         try {
           readinessRows[job.id] = (await fetchJobPaymentReadiness(job.id)) as PaymentReadiness;
-        } catch {
+        } catch (caught) {
+          if (caught instanceof SemseApiError && caught.status === 429) throw caught;
           readinessRows[job.id] = null;
         }
       }
 
+      if (generation !== loadGeneration.current) return;
+      setPaymentsIncomplete(incomplete);
       setTransactions(
         transactions.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
       );
       setMilestones(milestoneRows);
-      setReadinessByJob((current) => ({ ...current, ...readinessRows }));
+      setReadinessByJob(readinessRows);
     } catch (caught) {
-      setJobsLoading(false);
-      setError(caught instanceof Error ? caught.message : "No se pudieron cargar los pagos.");
+      if (generation === loadGeneration.current) {
+        setJobsLoading(false);
+        setError(caught instanceof SemseApiError && caught.status === 429
+          ? "clientPayments.rateLimited" : "clientPayments.unavailable");
+      }
     } finally {
-      setLoading(false);
+      if (generation === loadGeneration.current) setLoading(false);
     }
   }, [selectedJobId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { loadGeneration.current += 1; };
+  }, [load]);
   useEffect(() => {
     void fetchPaymentProviderReadiness().then(setPaymentReadiness).catch(() => undefined);
   }, []);
@@ -269,6 +289,7 @@ export default function ClientPaymentsPage() {
   const selectedReadiness = selectedJobId ? readinessByJob[selectedJobId] ?? null : null;
   // null = readiness endpoint no disponible → no bloqueamos (la API rechazará si no cumple condiciones)
   const canFundSelectedJob = selectedReadiness === null ? true : Boolean(selectedReadiness.ready);
+  const fundingVerified = selectedReadiness?.ready === true;
 
   const allFiltered    = scopedTransactions;
   const escrowFiltered = scopedTransactions.filter(t => t.type === "DEPOSIT");
@@ -293,6 +314,8 @@ export default function ClientPaymentsPage() {
     setFundModal({ jobId: job.id, jobTitle: job.title, amount: job.budgetMin ?? undefined });
   }
 
+  const summaryState = paymentSummaryState({ loading, failed: Boolean(error), incomplete: paymentsIncomplete });
+  const summaryAvailable = summaryState === "available";
   const showingRecentOnly = !selectedJobId && jobs.length > RECENT_JOBS_LIMIT;
 
   return (
@@ -374,10 +397,14 @@ export default function ClientPaymentsPage() {
 
       {/* Stats */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: "12px", marginBottom: "24px" }}>
-        <StatCard label="En escrow"        value={formatUsd(totalEscrow)}  icon={Lock}        color="blue"   loading={loading} />
-        <StatCard label="Total liberado"   value={formatUsd(totalSpent)}   icon={CheckCircle} color="green"  loading={loading} />
-        <StatCard label="Proyectos activos" value={activeProjects}                     icon={Clock}       color="amber"  loading={loading} />
+        <StatCard label="En escrow"        value={summaryAvailable ? formatUsd(totalEscrow) : "—"}  icon={Lock}        color="blue"   loading={loading} />
+        <StatCard label="Total liberado"   value={summaryAvailable ? formatUsd(totalSpent) : "—"}   icon={CheckCircle} color="green"  loading={loading} />
+        <StatCard label="Proyectos activos" value={summaryAvailable ? activeProjects : "—"}                     icon={Clock}       color="amber"  loading={loading} />
       </div>
+
+      {summaryState === "unavailable" && (
+        <p role="status">{t("clientPayments.summaryUnavailable")}</p>
+      )}
 
       {paymentReadiness && (
         <HtmlInCanvasPanel as="section" style={{ ...card, padding: "14px 16px", marginBottom: "20px" }} canvasClassName="rounded-2xl" minHeight={72}>
@@ -406,40 +433,35 @@ export default function ClientPaymentsPage() {
             ...card,
             padding: "16px 18px",
             marginBottom: "20px",
-            borderColor: canFundSelectedJob ? "rgba(16,185,129,.25)" : "rgba(245,158,11,.3)",
-            background: canFundSelectedJob ? "rgba(16,185,129,.05)" : "rgba(245,158,11,.06)"
+            borderColor: fundingVerified ? "rgba(16,185,129,.25)" : "rgba(245,158,11,.3)",
+            background: fundingVerified ? "rgba(16,185,129,.05)" : "rgba(245,158,11,.06)"
           }}
           canvasClassName="rounded-2xl"
           minHeight={86}
         >
           <div style={{ display: "flex", alignItems: "flex-start", gap: "10px" }}>
-            {canFundSelectedJob ? <CheckCircle size={18} color="var(--ok)" /> : <AlertTriangle size={18} color="var(--warn)" />}
+            {fundingVerified ? <CheckCircle size={18} color="var(--ok)" /> : <AlertTriangle size={18} color="var(--warn)" />}
             <div style={{ flex: 1 }}>
-              <p data-testid="client-payments-readiness-title" style={{ fontSize: "13px", fontWeight: 800, color: canFundSelectedJob ? "var(--ok)" : "var(--warn)", marginBottom: "6px" }}>
-                {canFundSelectedJob ? "Proyecto listo para fondear escrow" : "Precondiciones de pago pendientes"}
+              <p data-testid="client-payments-readiness-title" style={{ fontSize: "13px", fontWeight: 800, color: fundingVerified ? "var(--ok)" : "var(--warn)", marginBottom: "6px" }}>
+                {fundingVerified ? "Proyecto listo para fondear escrow" : selectedReadiness ? "Precondiciones de pago pendientes" : "No se pudo verificar si el proyecto está listo para fondear"}
               </p>
               <p style={{ fontSize: "12px", color: "var(--muted)", marginBottom: "10px" }}>
                 {selectedJob.title}
               </p>
-              <div style={{ display: "grid", gap: "6px" }}>
-                <p data-testid="client-payments-check-reservation" style={{ fontSize: "12px", color: selectedReadiness === null || selectedReadiness?.checks.acceptedReservation ? "var(--ok)" : "var(--muted)" }}>
-                  {selectedReadiness === null || selectedReadiness?.checks.acceptedReservation ? "✓ Reserva aceptada" : "• Falta una reserva aceptada"}
+              {selectedReadiness && <div style={{ display: "grid", gap: "6px" }}>
+                <p data-testid="client-payments-check-reservation" style={{ fontSize: "12px", color: selectedReadiness.checks.acceptedReservation ? "var(--ok)" : "var(--muted)" }}>
+                  {selectedReadiness.checks.acceptedReservation ? "✓ Reserva aceptada" : "• Falta una reserva aceptada"}
                 </p>
 
-                <p data-testid="client-payments-check-contract" style={{ fontSize: "12px", color: selectedReadiness === null || selectedReadiness?.checks.activeContract ? "var(--ok)" : "var(--muted)" }}>
-                  {selectedReadiness === null || selectedReadiness?.checks.activeContract ? "✓ Contrato activo" : "• Falta contrato activo"}
+                <p data-testid="client-payments-check-contract" style={{ fontSize: "12px", color: selectedReadiness.checks.activeContract ? "var(--ok)" : "var(--muted)" }}>
+                  {selectedReadiness.checks.activeContract ? "✓ Contrato activo" : "• Falta contrato activo"}
                 </p>
-                <p data-testid="client-payments-check-client-sign" style={{ fontSize: "12px", color: selectedReadiness === null || selectedReadiness?.checks.signedClient ? "var(--ok)" : "var(--muted)" }}>
-                  {selectedReadiness === null || selectedReadiness?.checks.signedClient ? "✓ Firma del cliente registrada" : "• Falta firma del cliente"}
+                <p data-testid="client-payments-check-client-sign" style={{ fontSize: "12px", color: selectedReadiness.checks.signedClient ? "var(--ok)" : "var(--muted)" }}>
+                  {selectedReadiness.checks.signedClient ? "✓ Firma del cliente registrada" : "• Falta firma del cliente"}
                 </p>
-                <p data-testid="client-payments-check-pro-sign" style={{ fontSize: "12px", color: selectedReadiness === null || selectedReadiness?.checks.signedProfessional ? "var(--ok)" : "var(--muted)" }}>
-                  {selectedReadiness === null || selectedReadiness?.checks.signedProfessional ? "✓ Firma del profesional registrada" : "• Falta firma del profesional"}
+                <p data-testid="client-payments-check-pro-sign" style={{ fontSize: "12px", color: selectedReadiness.checks.signedProfessional ? "var(--ok)" : "var(--muted)" }}>
+                  {selectedReadiness.checks.signedProfessional ? "✓ Firma del profesional registrada" : "• Falta firma del profesional"}
                 </p>
-                {selectedReadiness === null && (
-                  <p style={{ fontSize: "12px", color: "var(--muted)" }}>
-                    • No pudimos validar readiness en este momento. La API confirmará las precondiciones al fondear.
-                  </p>
-                )}
                 {!canFundSelectedJob && selectedReadiness && selectedReadiness.reasons.length > 0 && (
                   <div data-testid="client-payments-readiness-reasons" style={{ marginTop: "4px", display: "grid", gap: "4px" }}>
                     {selectedReadiness.reasons.map((reason) => (
@@ -447,14 +469,15 @@ export default function ClientPaymentsPage() {
                     ))}
                   </div>
                 )}
-              </div>
+              </div>}
+              {!selectedReadiness && <p style={{ fontSize: 12, color: "var(--muted)" }}>El servidor volverá a comprobar las condiciones si solicitas fondear.</p>}
             </div>
           </div>
         </HtmlInCanvasPanel>
       )}
 
       {/* Milestones pending release */}
-      {pendingMilestones.length > 0 && (
+      {!loading && !error && pendingMilestones.length > 0 && (
         <HtmlInCanvasPanel as="section" style={{ ...card, padding: "16px 18px", marginBottom: "20px", borderColor: "rgba(16,185,129,.3)", background: "rgba(16,185,129,.05)" }} canvasClassName="rounded-2xl" minHeight={80}>
           <p data-testid="client-payments-milestones-title" style={{ fontSize: "12px", fontWeight: 700, color: "var(--ok)", marginBottom: "10px" }}>
             Hitos listos para aprobar ({pendingMilestones.length})
@@ -506,7 +529,7 @@ export default function ClientPaymentsPage() {
       )}
 
       {/* Escrow notice */}
-      {totalEscrow > 0 && (
+      {summaryAvailable && totalEscrow > 0 && (
         <HtmlInCanvasPanel as="section" style={{ ...card, padding: "14px 18px", marginBottom: "20px", background: "color-mix(in srgb, var(--brand) 6%, transparent)", borderColor: "color-mix(in srgb, var(--brand) 25%, transparent)", display: "flex", alignItems: "center", gap: "12px" }} canvasClassName="rounded-2xl" minHeight={66}>
           <Lock size={18} color="var(--brand)" style={{ flexShrink: 0 }} />
           <p style={{ fontSize: "13px", color: "var(--ink)", lineHeight: 1.5 }}>
@@ -531,7 +554,7 @@ export default function ClientPaymentsPage() {
             style={{ padding: "6px 14px", borderRadius: "7px", border: "none", background: tab === t.key ? "var(--brand)" : "transparent", color: tab === t.key ? "#fff" : "var(--muted)", fontSize: "13px", fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: "6px" }}
           >
             {t.label}
-            {t.count > 0 && (
+            {!loading && !error && t.count > 0 && (
               <span style={{ fontSize: "10px", fontWeight: 800, padding: "1px 6px", borderRadius: "10px", background: tab === t.key ? "rgba(255,255,255,.25)" : "var(--raised)" }}>
                 {t.count}
               </span>
@@ -553,7 +576,9 @@ export default function ClientPaymentsPage() {
             {[1, 2, 3, 4].map(i => <div key={i} style={{ height: "60px", borderRadius: "10px", background: "var(--raised)", animation: "pulse 1.5s ease-in-out infinite" }} />)}
           </div>
         ) : error ? (
-          <ErrorState message={error} action={<RetryButton onRetry={() => void load()} />} />
+          <ErrorState message={t(error)} action={<RetryButton onRetry={() => void load()} />} />
+        ) : filtered.length === 0 && paymentsIncomplete ? (
+          <ErrorState message={t("clientPayments.summaryUnavailable")} action={<RetryButton onRetry={() => void load()} />} />
         ) : filtered.length === 0 ? (
           <div data-testid="client-payments-empty" style={{ padding: "48px 24px", textAlign: "center" }}>
             <Inbox size={32} style={{ color: "var(--faint)", margin: "0 auto 12px" }} />

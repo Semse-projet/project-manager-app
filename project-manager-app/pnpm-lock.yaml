@@ -637,6 +637,9 @@ importers:
       '@semse/schemas':
         specifier: workspace:*
         version: link:../../packages/schemas
+      '@semse/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@stripe/stripe-react-native':
         specifier: 0.64.0
         version: 0.64.0(expo@57.0.34)(react-native-webview@13.16.1(react-native@0.86.3(@babel/core@7.29.6)(@react-native/jest-preset@0.86.3(@babel/core@7.29.6)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0))(react-native@0.86.3(@babel/core@7.29.6)(@react-native/jest-preset@0.86.3(@babel/core@7.29.6)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
