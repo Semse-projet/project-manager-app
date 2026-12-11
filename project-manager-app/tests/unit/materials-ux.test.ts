@@ -76,3 +76,9 @@ test("materials: money and dates follow the active language", () => {
   assert.match(page, /toLocaleDateString\(language === "en" \? "en-US" : "es-ES"/);
   assert.doesNotMatch(page, /slice\(0, 10\)/);
 });
+
+test("materials: a blank estimate shows 'not estimated', not 'no cost'", () => {
+  assert.match(page, /estimatedCost: number \| null;/);
+  assert.match(page, /req\.estimatedCost === null \? t\("mat\.notEstimated"\)/);
+  assert.doesNotMatch(page, /Number\(m\.estimatedCost \?\? 0\)/);
+});

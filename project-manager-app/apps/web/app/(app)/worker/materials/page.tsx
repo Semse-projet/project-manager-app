@@ -27,7 +27,8 @@ interface MaterialRequest {
   jobTitle: string;
   jobId: string;
   milestone: string;
-  estimatedCost: number;
+  // null = sin estimar (campo opcional vacío); 0 = costo cero explícito.
+  estimatedCost: number | null;
   status: MaterialRequestStatus;
   requestedAt: string;
 }
@@ -38,7 +39,8 @@ function rawToReq(m: Record<string, unknown>, jobTitleMap: Record<string, string
   const jobId = String(m.jobId ?? "");
   const status = String(m.status ?? "pending").toLowerCase();
   const quantity = typeof m.quantity === "number" ? m.quantity : Number(m.quantity ?? 1);
-  const cost = typeof m.estimatedCost === "number" ? m.estimatedCost : Number(m.estimatedCost ?? 0);
+  const rawCost = m.estimatedCost;
+  const cost = rawCost === null || rawCost === undefined || rawCost === "" ? null : Number(rawCost);
   return {
     id: String(m.id ?? ""),
     item: String(m.item ?? m.name ?? ""),
@@ -47,7 +49,7 @@ function rawToReq(m: Record<string, unknown>, jobTitleMap: Record<string, string
     jobTitle: jobTitleMap[jobId] ?? "",
     jobId,
     milestone: String(m.milestoneTitle ?? m.milestone ?? ""),
-    estimatedCost: Number.isFinite(cost) ? cost : 0,
+    estimatedCost: cost !== null && Number.isFinite(cost) ? cost : null,
     status: ((STATUSES as string[]).includes(status) ? status : "pending") as MaterialRequestStatus,
     requestedAt: typeof m.createdAt === "string" ? m.createdAt : "",
   };
@@ -181,7 +183,7 @@ export default function WorkerMaterialsPage() {
     }
   }
 
-  const sum = (s: MaterialRequestStatus) => requests.filter((r) => r.status === s).reduce((acc, r) => acc + r.estimatedCost, 0);
+  const sum = (s: MaterialRequestStatus) => requests.filter((r) => r.status === s).reduce((acc, r) => acc + (r.estimatedCost ?? 0), 0);
   const count = (s: MaterialRequestStatus) => requests.filter((r) => r.status === s).length;
   const visible = filter === "all" ? requests : requests.filter((r) => r.status === filter);
   const canRequest = jobs.length > 0;
@@ -386,8 +388,8 @@ export default function WorkerMaterialsPage() {
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "6px", marginLeft: "auto" }}>
                     <StatusBadge variant={MATERIAL_REQUEST_STATUS_META[req.status].variant} text={t(`mat.status.${req.status}`)} size="sm" />
-                    <p style={{ fontSize: "14px", fontWeight: 800, color: req.estimatedCost > 0 ? "var(--ink)" : "var(--muted)", margin: 0 }}>
-                      {req.estimatedCost > 0 ? formatMoney(req.estimatedCost, language) : t("mat.noCost")}
+                    <p style={{ fontSize: "14px", fontWeight: 800, color: req.estimatedCost ? "var(--ink)" : "var(--muted)", margin: 0 }}>
+                      {req.estimatedCost === null ? t("mat.notEstimated") : req.estimatedCost > 0 ? formatMoney(req.estimatedCost, language) : t("mat.noCost")}
                     </p>
                   </div>
                 </li>
