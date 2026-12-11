@@ -109,4 +109,27 @@ local») y §FSM («los datos locales pendientes requieren confirmación antes d
 - [x] T-073: tests `syncLocalHistory.test.ts` (clasificación, < 1 min, cruce de día, 400 sin reintento,
       red/5xx/401 con reintento, reemplazo solo con el registro remoto), `TimerScreen.test.tsx` y
       `LoginScreen.test.tsx`. Suite móvil completa 291/291 y `tsc --noEmit` en verde.
-- [ ] T-074: build `pilot` nuevo y verificación en dispositivo (Gate 5).
+- [x] T-074: build `pilot` nuevo y verificación en dispositivo (Gate 5). Evidencia: build iOS `79e28e96` desde
+      `93ca9959`; el 2026-12-11 el dueño vio en el iPhone la sesión del 05-sep marcada «No sincronizada» con el aviso;
+      los registros HTTP de `semse-api-qa` (staging) no muestran ningún `POST /v1/labor/entries/manual` desde la
+      instalación (2026-12-10 14:20 UTC → 2026-12-11). Solo iPhone; no cubre Motorola ni el segundo iPhone.
+
+## Ampliación 2026-12-11 — paridad mínima del reloj para el piloto (Gate 5)
+
+Origen: auditoría de paridad móvil ↔ web del 2026-12-11 (`docs/semse-kit/parity/2026-12-11_mobile-vs-web-tiempo.md`,
+25.8/100, `GAPS_BLOCKING`). El dueño autorizó en sesión solo los tres arreglos del piloto; el resto de brechas
+(tema oscuro, ES/EN, totales, registro manual, ajustes de Cliente, aviso de sesión olvidada) queda fuera de este
+bloque. Sin cambios de API, de esquema ni de permisos: el contrato `startTimerSchema` ya acepta `jobId` y `notes`.
+
+- [x] T-080: iconos en todas las pestañas de Worker, Client y Admin (`src/navigation/tabIcons.tsx`); sin
+      `tabBarIcon` React Navigation pintaba un triángulo gris.
+- [x] T-081: selector opcional de job en Reloj, reutilizando `JobPickerChips` (ahora con origen configurable) sobre
+      `fetchTrackerJobs` → `GET /v1/time-tracker/jobs`. Tocar el job elegido lo deselecciona.
+- [x] T-082: nota rápida (≤ 500) enviada en `startTimer`; la sesión en curso muestra job y nota.
+- [x] T-083: `startLocalTimer` guarda job y nota y `syncLocalHistory` envía `jobId`/`freeProjectId`, para que una
+      sesión con job iniciada sin red no llegue al servidor como `job_linked` sin job.
+- [x] T-084: un inicio rechazado por el servidor (400/403/404/409/422) descarta la copia local y muestra el motivo.
+- [x] T-085: tests `tabIcons.test.tsx`, `TimerScreen.test.tsx` (3 nuevos) y `syncLocalHistory.test.ts` (1 nuevo).
+      Suite móvil 56/56 suites, 298/298 tests; `tsc --noEmit` limpio; `expo export` iOS y Android correctos.
+- [ ] T-086: build `pilot` nuevo y verificación en dispositivo (iconos visibles, fichaje con job y nota en staging).
+

@@ -73,3 +73,10 @@ it("sends HH:MM times and the client event id, and replaces the session only wit
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ date: "2026-12-09", startTime: "08:05", endTime: "09:10", clientEventId: "evt-local-timer-5" }));
   expect((await loadLocalHistory()).map((entry) => entry.id)).toEqual(["remote-5", "remote-9"]);
 });
+
+it("keeps the job and the note of an offline job-linked session when syncing it", async () => {
+  await seed([{ ...session("local-timer-9", "2026-12-11T08:00:00", "2026-12-11T09:30:00"), purpose: "job_linked", jobId: "job1", notes: "Sin señal en la obra" }]);
+  const create = jest.fn().mockResolvedValue({ id: "te9", status: "completed" });
+  expect((await syncLocalHistory(create)).synced).toBe(1);
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ purpose: "job_linked", jobId: "job1", notes: "Sin señal en la obra" }));
+});

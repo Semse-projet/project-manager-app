@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
-import { createManualEntry, fetchActiveTimer, pauseTimer, resumeTimer, startTimer, stopTimer, type ActiveTimer } from "../api/labor";
+import { ApiError } from "../api/client";
+import { createManualEntry, fetchActiveTimer, fetchTrackerJobs, pauseTimer, resumeTimer, startTimer, stopTimer, type ActiveTimer } from "../api/labor";
+import { JobPickerChips } from "../components/JobPickerChips";
 import { PermissionPrimerModal } from "../components/PermissionPrimerModal";
 import {
   isProximityTrackingActive,
@@ -30,6 +32,8 @@ export default function TimerScreen() {
   const [togglingTracking, setTogglingTracking] = useState(false);
   const [showPermissionPrimer, setShowPermissionPrimer] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const [selectedJob, setSelectedJob] = useState<{ id: string; title: string } | null>(null);
+  const [note, setNote] = useState("");
   const loadRequestRef = useRef(0);
 
   useEffect(() => {
@@ -79,13 +83,24 @@ export default function TimerScreen() {
     }, [load]),
   );
 
+  function handleSelectJob(jobId: string, jobTitle: string) {
+    setSelectedJob((current) => (current?.id === jobId ? null : { id: jobId, title: jobTitle }));
+  }
+
   async function handleStart() {
     setSaving(true);
     setError(null);
-    const local = await startLocalTimer();
+    const jobId = selectedJob?.id;
+    const notes = note.trim() || undefined;
+    const local = await startLocalTimer({ jobId, notes });
     setActiveTimer(local);
     try {
-      const entry = await startTimer({ purpose: "personal", clientEventId: `manual-${Date.now()}` });
+      const entry = await startTimer({
+        purpose: jobId ? "job_linked" : "personal",
+        ...(jobId ? { jobId } : {}),
+        ...(notes ? { notes } : {}),
+        clientEventId: `manual-${Date.now()}`,
+      });
       if (isReasonableActiveTimer(entry)) {
         await saveLocalTimer(entry);
         setActiveTimer(entry);
@@ -93,7 +108,19 @@ export default function TimerScreen() {
       } else {
         setOfflineMode(true);
       }
+      setNote("");
     } catch (caught) {
+      if (caught instanceof ApiError && START_REJECTED_STATUSES.includes(caught.status)) {
+        // The server refused this start (job not assigned, a session already running…): never keep it as a
+        // local success that would fail to sync later. Drop the local copy and show the server's reason.
+        await saveLocalTimer(null).catch(() => undefined);
+        setActiveTimer(null);
+        // Reload first (it clears the error banner), so a session already running on the server shows up.
+        await load();
+        setError(caught.message || "El servidor no permitió iniciar el reloj.");
+        return;
+      }
+      setNote("");
       setOfflineMode(true);
     } finally {
       setSaving(false);
@@ -233,6 +260,12 @@ export default function TimerScreen() {
         <Text style={styles.cardValue}>{activeTimer ? (activeTimer.status === "paused" ? "En pausa" : "Corriendo") : "Sin sesión activa"}</Text>
         {activeTimer ? (
           <>
+            {activeTimer.jobId ? (
+              <Text style={styles.sessionMeta} numberOfLines={1}>
+                Job: {selectedJob?.id === activeTimer.jobId ? selectedJob.title : "vinculado"}
+              </Text>
+            ) : null}
+            {activeTimer.notes ? <Text style={styles.sessionMeta} numberOfLines={2}>Nota: {activeTimer.notes}</Text> : null}
             <Text style={styles.elapsed}>{formatElapsedSeconds(getElapsedSeconds(activeTimer, now))}</Text>
             <View style={styles.actions}>
               <Pressable style={[styles.button, styles.buttonSecondary]} onPress={() => void handlePauseResume()} disabled={saving}>
@@ -244,9 +277,28 @@ export default function TimerScreen() {
             </View>
           </>
         ) : (
-          <Pressable style={styles.button} onPress={() => void handleStart()} disabled={saving}>
-            {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Iniciar reloj personal</Text>}
-          </Pressable>
+          <>
+            <Text style={styles.fieldLabel}>Job (opcional)</Text>
+            <JobPickerChips selectedJobId={selectedJob?.id ?? ""} onSelect={handleSelectJob} loadJobs={fetchTrackerJobs} />
+            <TextInput
+              style={styles.noteInput}
+              value={note}
+              onChangeText={setNote}
+              placeholder="Nota rápida de la sesión…"
+              placeholderTextColor={theme.colors.faint}
+              maxLength={NOTE_MAX_LENGTH}
+              accessibilityLabel="Nota rápida de la sesión"
+            />
+            <Pressable style={styles.button} onPress={() => void handleStart()} disabled={saving} accessibilityRole="button">
+              {saving ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.buttonText} numberOfLines={1}>
+                  {selectedJob ? `Iniciar en ${selectedJob.title}` : "Iniciar reloj personal"}
+                </Text>
+              )}
+            </Pressable>
+          </>
         )}
       </View>
 
@@ -323,8 +375,24 @@ function buildStyles(theme: ReturnType<typeof useTheme>) {
     historyRejected: { color: theme.colors.error, fontSize: 12, fontWeight: "700" },
     historyDuration: { color: theme.colors.brand, fontSize: 13, fontWeight: "800", fontVariant: ["tabular-nums"] },
     error: { color: theme.colors.error, fontSize: 13 },
+    fieldLabel: { fontSize: 12, fontWeight: "700", color: theme.colors.muted, marginTop: 4 },
+    noteInput: {
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      borderRadius: theme.radius.md,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: 14,
+      color: theme.colors.ink,
+    },
+    sessionMeta: { fontSize: 13, color: theme.colors.muted },
   });
 }
+
+/** Same limit as `startTimerSchema.notes` in @semse/schemas. */
+const NOTE_MAX_LENGTH = 500;
+/** Answers that mean the server will not accept this start, so retrying offline would only fail later. */
+const START_REJECTED_STATUSES = [400, 403, 404, 409, 422];
 
 export function getElapsedSeconds(
   timer: Pick<NonNullable<ActiveTimer>, "status" | "startedAt" | "resumedAt" | "accumulatedSeconds" | "durationMinutes">,

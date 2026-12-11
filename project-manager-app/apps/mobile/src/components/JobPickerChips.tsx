@@ -3,12 +3,21 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text } from "reac
 import { fetchMyBids } from "../api/bids";
 import { useTheme } from "../theme/theme";
 
-type JobOption = { jobId: string; jobTitle: string };
+export type JobOption = { jobId: string; jobTitle: string };
 
 type Props = {
   selectedJobId: string;
   onSelect: (jobId: string, jobTitle: string) => void;
+  /** Where the options come from. Defaults to the worker's accepted bids. */
+  loadJobs?: () => Promise<JobOption[]>;
 };
+
+async function loadAcceptedBidJobs(): Promise<JobOption[]> {
+  const bids = await fetchMyBids();
+  return bids
+    .filter((bid) => bid.status === "accepted")
+    .map((bid) => ({ jobId: bid.jobId, jobTitle: bid.jobTitle ?? "Job" }));
+}
 
 /**
  * Replaces raw "type a job ID" text fields (Incidentes/Disputas/Materiales
@@ -16,7 +25,7 @@ type Props = {
  * worker's own accepted jobs — never ask someone to type an ID they can't see
  * anywhere else in the app.
  */
-export function JobPickerChips({ selectedJobId, onSelect }: Props) {
+export function JobPickerChips({ selectedJobId, onSelect, loadJobs = loadAcceptedBidJobs }: Props) {
   const theme = useTheme();
   const styles = buildStyles(theme);
   const [jobs, setJobs] = useState<JobOption[]>([]);
@@ -24,11 +33,9 @@ export function JobPickerChips({ selectedJobId, onSelect }: Props) {
 
   useEffect(() => {
     let cancelled = false;
-    fetchMyBids()
-      .then((bids) => {
-        if (cancelled) return;
-        const accepted = bids.filter((bid) => bid.status === "accepted");
-        setJobs(accepted.map((bid) => ({ jobId: bid.jobId, jobTitle: bid.jobTitle ?? "Job" })));
+    loadJobs()
+      .then((options) => {
+        if (!cancelled) setJobs(options);
       })
       .catch(() => undefined)
       .finally(() => {
@@ -37,7 +44,7 @@ export function JobPickerChips({ selectedJobId, onSelect }: Props) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadJobs]);
 
   if (loading) {
     return <ActivityIndicator color={theme.colors.brand} style={styles.spinner} />;
@@ -56,6 +63,8 @@ export function JobPickerChips({ selectedJobId, onSelect }: Props) {
             key={job.jobId}
             onPress={() => onSelect(job.jobId, job.jobTitle)}
             style={[styles.chip, selected && styles.chipSelected]}
+            accessibilityRole="button"
+            accessibilityState={{ selected }}
           >
             <Text style={[styles.chipText, selected && styles.chipTextSelected]} numberOfLines={1}>
               {job.jobTitle}

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { fetchActiveTimer, startTimer, stopTimer } from "../api/labor";
+import { ApiError } from "../api/client";
+import { fetchActiveTimer, fetchTrackerJobs, startTimer, stopTimer } from "../api/labor";
 import {
   isProximityTrackingActive,
   requestProximityPermissions,
@@ -10,12 +11,13 @@ import { refreshProximitySites } from "../geo/refreshSites";
 import { hasSeenProximityPrimer, markProximityPrimerSeen } from "../geo/permissionPrimer";
 import { loadProximityMode } from "../geo/siteCache";
 import { registerProximityNotificationCategory, requestNotificationPermissions } from "../notifications/notifications";
+import { saveLocalTimer, startLocalTimer } from "../timer/localTimer";
 import TimerScreen, { formatElapsedSeconds, getElapsedSeconds } from "./TimerScreen";
 
 jest.mock("@react-navigation/native", () => ({
   useFocusEffect: (effect: () => void | (() => void)) => require("react").useEffect(effect, []),
 }));
-jest.mock("../api/labor", () => ({ fetchActiveTimer: jest.fn(), startTimer: jest.fn(), stopTimer: jest.fn(), pauseTimer: jest.fn(), resumeTimer: jest.fn() }));
+jest.mock("../api/labor", () => ({ fetchActiveTimer: jest.fn(), fetchTrackerJobs: jest.fn(), startTimer: jest.fn(), stopTimer: jest.fn(), pauseTimer: jest.fn(), resumeTimer: jest.fn() }));
 jest.mock("../geo/backgroundLocation", () => ({
   isProximityTrackingActive: jest.fn(),
   requestProximityPermissions: jest.fn(),
@@ -43,6 +45,7 @@ jest.mock("../timer/localTimer", () => ({
 beforeEach(() => {
   jest.clearAllMocks();
   (fetchActiveTimer as jest.Mock).mockResolvedValue(null);
+  (fetchTrackerJobs as jest.Mock).mockResolvedValue([]);
   (refreshProximitySites as jest.Mock).mockResolvedValue(undefined);
   (isProximityTrackingActive as jest.Mock).mockResolvedValue(false);
   // Most tests aren't about the primer itself — default to "already seen" so
@@ -167,4 +170,53 @@ it("shows a session the server rejected as «No sincronizada» instead of hiding
   await waitFor(() => expect(screen.getByText("No sincronizada")).toBeTruthy());
   expect(screen.getByText(/quedaron solo en este teléfono/)).toBeTruthy();
   loadLocalHistory.mockResolvedValue([]);
+});
+
+it("starts a job-linked session with the selected job and the quick note", async () => {
+  (fetchTrackerJobs as jest.Mock).mockResolvedValue([{ jobId: "job1", jobTitle: "Baseboard y crown molding" }]);
+  (startTimer as jest.Mock).mockResolvedValue({ id: "te2", status: "running", purpose: "job_linked", jobId: "job1", notes: "Entrada por la puerta lateral", startedAt: new Date().toISOString() });
+  await render(<TimerScreen />);
+  await waitFor(() => expect(screen.getByText("Baseboard y crown molding")).toBeTruthy());
+
+  await fireEvent.press(screen.getByText("Baseboard y crown molding"));
+  await fireEvent.changeText(screen.getByLabelText("Nota rápida de la sesión"), "  Entrada por la puerta lateral ");
+  await fireEvent.press(screen.getByText("Iniciar en Baseboard y crown molding"));
+
+  await waitFor(() => expect(startTimer).toHaveBeenCalledTimes(1));
+  expect(startLocalTimer).toHaveBeenCalledWith({ jobId: "job1", notes: "Entrada por la puerta lateral" });
+  expect(startTimer).toHaveBeenCalledWith(expect.objectContaining({ purpose: "job_linked", jobId: "job1", notes: "Entrada por la puerta lateral" }));
+  await waitFor(() => expect(screen.getByText("Job: Baseboard y crown molding")).toBeTruthy());
+  expect(screen.getByText("Nota: Entrada por la puerta lateral")).toBeTruthy();
+});
+
+it("tapping the selected job again goes back to a personal session without a jobId", async () => {
+  (fetchTrackerJobs as jest.Mock).mockResolvedValue([{ jobId: "job1", jobTitle: "Baseboard y crown molding" }]);
+  (startTimer as jest.Mock).mockResolvedValue({ id: "te3", status: "running", purpose: "personal", jobId: null, startedAt: new Date().toISOString() });
+  await render(<TimerScreen />);
+  await waitFor(() => expect(screen.getByText("Baseboard y crown molding")).toBeTruthy());
+
+  await fireEvent.press(screen.getByText("Baseboard y crown molding"));
+  await fireEvent.press(screen.getByText("Baseboard y crown molding"));
+  await fireEvent.press(screen.getByText("Iniciar reloj personal"));
+
+  await waitFor(() => expect(startTimer).toHaveBeenCalledTimes(1));
+  const input = (startTimer as jest.Mock).mock.calls[0][0];
+  expect(input.purpose).toBe("personal");
+  expect(input).not.toHaveProperty("jobId");
+  expect(input).not.toHaveProperty("notes");
+});
+
+it("drops the local copy and shows the server's reason when the start is rejected", async () => {
+  (fetchTrackerJobs as jest.Mock).mockResolvedValue([{ jobId: "job9", jobTitle: "Job ajeno" }]);
+  (startTimer as jest.Mock).mockRejectedValue(new ApiError("Job not assigned to this worker", 403));
+  await render(<TimerScreen />);
+  await waitFor(() => expect(screen.getByText("Job ajeno")).toBeTruthy());
+
+  await fireEvent.press(screen.getByText("Job ajeno"));
+  await fireEvent.press(screen.getByText("Iniciar en Job ajeno"));
+
+  await waitFor(() => expect(screen.getByText("Job not assigned to this worker")).toBeTruthy());
+  expect(saveLocalTimer).toHaveBeenCalledWith(null);
+  expect(screen.getByText("Sin sesión activa")).toBeTruthy();
+  expect(screen.queryByText("Modo local activo: el reloj funciona sin conexión.")).toBeNull();
 });
