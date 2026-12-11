@@ -376,19 +376,23 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
   const previousPending: PreviousTimesheet[] = [];
   const includedPreviousCycleIds: string[] = [];
   const previousCycles = (await deps.store.previousPendingCycles(cycle))
-    .filter((previous) => previous.ownerEmail === cycle.ownerEmail && previous.progress.timesheet.some((row) => row.state === "PENDING"))
+    // Una planilla que el encargado pausó no se vuelve a pedir dentro del correo de otra semana.
+    .filter((previous) => previous.ownerEmail === cycle.ownerEmail && !previous.progress.paused && previous.progress.timesheet.some((row) => row.state === "PENDING"))
     .slice(0, MAX_PREVIOUS_TIMESHEETS);
   for (const previous of previousCycles) {
     if (!previous.manifest) continue;
     const prevDef = cycleDefinition(previous.cycleDate, previous.timeZone);
-    const prevIssued = issueFor(previous, previous.manifest.sha256, previous.sentCount, [{ action: "timesheet.approve" }, { action: "timesheet.return" }], now);
-    previousPending.push({ cycleDate: previous.cycleDate, section: timesheetSection(deps.webBaseUrl, prevDef, previous.manifest, prevIssued, true), manifestJsonl: previous.manifest.jsonl });
+    // Sin respuesta todavía: se rehace con las horas de hoy, para que el enlace nuevo
+    // coincida con lo que el dueño ve y no salga ya vencido por una corrección.
+    const prevManifest = await freshManifest(deps.store, previous, prevDef, now);
+    const prevIssued = issueFor(previous, prevManifest.sha256, previous.sentCount, [{ action: "timesheet.approve" }, { action: "timesheet.return" }], now);
+    previousPending.push({ cycleDate: previous.cycleDate, section: timesheetSection(deps.webBaseUrl, prevDef, prevManifest, prevIssued, true), manifestJsonl: prevManifest.jsonl });
     includedPreviousCycleIds.push(previous.id);
     commits.push({
       cycleId: previous.id,
       expectedVersion: previous.version,
       sendSeq: previous.sentCount,
-      manifest: previous.manifest,
+      manifest: prevManifest,
       progress: previous.progress,
       status: previous.status,
       links: prevIssued.records,

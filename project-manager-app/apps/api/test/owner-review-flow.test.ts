@@ -95,6 +95,7 @@ class MemoryStore {
           row.status === "OPEN" &&
           row.cycleDate < cycle.cycleDate &&
           row.manifest &&
+          !row.progress.paused &&
           row.progress.timesheet.some((day: AnyRecord) => day.state === "PENDING"),
       )
       .sort((a, b) => a.cycleDate.localeCompare(b.cycleDate))
@@ -478,4 +479,28 @@ test("una planilla anterior pausada no recibe horario cuando se cierra la semana
   const approve = tokenFor(sent.at(-1)?.html as string, "Aprobar la planilla", sent.at(-1)?.html.includes("semana del 2026-12-10") ? 1 : 0);
   assert.equal(((await actOnOwnerLink(deps, { token: approve }, new Date("2026-12-17T18:00:00.000Z"))) as AnyRecord).ok, true);
   assert.equal((store.cycles.get(prev) as AnyRecord).nextSendAt, null);
+});
+
+test("una planilla anterior pausada no viaja en el correo de la semana siguiente", async () => {
+  const { store, sent, deps } = setup();
+  const prev = store.addCycle(PREVIOUS, new Date("2026-12-10T15:00:00.000Z"), []);
+  await sendCycleEmail(deps, prev, new Date("2026-12-10T17:00:00.000Z"));
+  await pauseCycleReminders(deps, prev, new Date("2026-12-10T18:00:00.000Z"));
+  const id = store.addCycle(CYCLE, beforeEmail, []);
+  assert.equal(((await sendCycleEmail(deps, id, atEmail)) as AnyRecord).includedPrevious, false);
+  assert.equal((sent.at(-1)?.html as string).includes("semana del 2026-12-10"), false);
+});
+
+test("una planilla anterior sin respuesta se rehace con las horas de hoy y su enlace nuevo sirve", async () => {
+  const { store, sent, deps } = setup();
+  const prev = store.addCycle(PREVIOUS, new Date("2026-12-10T15:00:00.000Z"), []);
+  await sendCycleEmail(deps, prev, new Date("2026-12-10T17:00:00.000Z"));
+  const oldSha = (store.cycles.get(prev) as AnyRecord).manifest.sha256;
+  store.entries.push(entry("te9", "w1", "2026-12-07T12:00:00.000Z", 3));
+  const id = store.addCycle(CYCLE, beforeEmail, []);
+  await sendCycleEmail(deps, id, atEmail);
+  assert.notEqual((store.cycles.get(prev) as AnyRecord).manifest.sha256, oldSha);
+  const token = tokenFor(sent[1].html, "Aprobar la planilla", 0);
+  const acted = (await actOnOwnerLink(deps, { token }, new Date("2026-12-17T18:00:00.000Z"))) as AnyRecord;
+  assert.equal(acted.ok, true);
 });

@@ -155,8 +155,8 @@ export class OwnerReviewRepository implements OwnerReviewStore {
     const pending: CycleSnapshot[] = [];
     for (const row of rows) {
       const snapshot = await this.getCycle(row.id);
-      // Un ciclo devuelto o aprobado no se vuelve a mandar; se sigue buscando uno más nuevo.
-      if (snapshot?.manifest && snapshot.progress.timesheet.some((day) => day.state === "PENDING")) pending.push(snapshot);
+      // Un ciclo devuelto, aprobado o pausado no se vuelve a mandar; se sigue buscando uno más nuevo.
+      if (snapshot?.manifest && !snapshot.progress.paused && snapshot.progress.timesheet.some((day) => day.state === "PENDING")) pending.push(snapshot);
       if (pending.length >= MAX_PREVIOUS_TIMESHEETS) break;
     }
     return pending;
