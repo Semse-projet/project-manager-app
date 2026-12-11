@@ -7,6 +7,7 @@ import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { parseWithSchema } from "../../common/zod-validation.js";
 import { CrewsService } from "./crews.service.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 type Req_ = { headers?: Record<string, unknown> };
 
@@ -24,6 +25,7 @@ const memberSchema = z.object({ userId: idSchema });
 export class OrgCrewsController {
   constructor(private readonly crews: CrewsService) {}
 
+  @TenantCapability("fieldops.crews")
   @Post("worksites")
   @RequirePermissions("org:crews:manage")
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
@@ -34,6 +36,7 @@ export class OrgCrewsController {
     return ok(requestId, data);
   }
 
+  @TenantCapability("fieldops.crews")
   @Get("worksites")
   @RequirePermissions("org:crews:manage")
   async listWorksites(@Req() req: Req_, @Param("orgId") orgId: string) {
@@ -42,6 +45,7 @@ export class OrgCrewsController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("fieldops.crews")
   @Post("crews")
   @RequirePermissions("org:crews:manage")
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
@@ -52,6 +56,7 @@ export class OrgCrewsController {
     return ok(requestId, data);
   }
 
+  @TenantCapability("fieldops.crews")
   @Get("crews")
   @RequirePermissions("org:crews:manage")
   async listCrews(@Req() req: Req_, @Param("orgId") orgId: string) {
@@ -60,6 +65,7 @@ export class OrgCrewsController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("fieldops.crews")
   @Get("workers")
   @RequirePermissions("org:crews:manage")
   async listWorkers(@Req() req: Req_, @Param("orgId") orgId: string) {
@@ -68,6 +74,7 @@ export class OrgCrewsController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("fieldops.crews")
   @Post("crews/:crewId/members")
   @HttpCode(200)
   @RequirePermissions("org:crews:manage")
@@ -79,6 +86,7 @@ export class OrgCrewsController {
     return ok(requestId, data);
   }
 
+  @TenantCapability("fieldops.crews")
   @Post("crews/:crewId/members/remove")
   @HttpCode(200)
   @RequirePermissions("org:crews:manage")
@@ -90,6 +98,7 @@ export class OrgCrewsController {
     return ok(requestId, data);
   }
 
+  @TenantCapability("fieldops.crews")
   @Post("crews/:crewId/archive")
   @HttpCode(200)
   @RequirePermissions("org:crews:manage")
@@ -106,6 +115,7 @@ export class OrgCrewsController {
 export class MyCrewsController {
   constructor(private readonly crews: CrewsService) {}
 
+  @TenantCapability("fieldops.crews")
   @Get("mine")
   @AuthenticatedAccess("La persona lee únicamente las cuadrillas donde es miembro o supervisor, revalidadas contra su Membership ACTIVE")
   async mine(@Req() req: Req_) {
@@ -114,6 +124,7 @@ export class MyCrewsController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("fieldops.crews")
   @Get(":crewId/roster")
   @AuthenticatedAccess("Solo el supervisor vigente de esa cuadrilla lee su lista de miembros")
   async roster(@Req() req: Req_, @Param("crewId") crewId: string) {
