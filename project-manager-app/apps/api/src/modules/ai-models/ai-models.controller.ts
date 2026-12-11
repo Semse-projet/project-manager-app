@@ -47,6 +47,7 @@ import {
 } from "./decision/agent-router.js";
 import { RateLimitTier } from "../../common/rate-limit-tiers.js";
 import { presentPrometeoReply } from "@semse/shared";
+import { PrometeoFeedbackService } from "./feedback/prometeo-feedback.service.js";
 
 type PrometeoChatMode = "runtime" | "report" | "context_only" | "fallback";
 
@@ -92,6 +93,7 @@ export class AiModelsController {
     @Optional() private readonly chatActions?: ChatActionsService,
     // Evidencias en el chat (spec prometeo/chat-evidence). Opcional y con flag SEMSE_CHAT_EVIDENCE_MODE (off por defecto).
     @Optional() private readonly chatEvidence?: ChatEvidenceChatService,
+    @Optional() private readonly replyFeedback?: PrometeoFeedbackService,
   ) {}
 
   /**
@@ -341,6 +343,29 @@ export class AiModelsController {
       projectId,
     });
     return ok(rid, ctx);
+  }
+
+  // POST /v1/ai-models/prometeo/feedback
+  // GET /v1/ai-models/prometeo/feedback
+  @Post("prometeo/feedback")
+  @RequirePermissions("agents:run:create")
+  async createPrometeoFeedback(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    if (!this.replyFeedback) throw new BadRequestException("feedback unavailable");
+    const feedback = await this.replyFeedback.create(actor.tenantId, actor.userId, body);
+    if (!feedback) throw new BadRequestException("rating, prompt and response are required");
+    return ok(rid, { feedback });
+  }
+
+  @Get("prometeo/feedback")
+  @RequirePermissions("ops:dashboard:read")
+  async listPrometeoFeedback(@Req() req: { headers?: Record<string, unknown> }) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    if (!this.replyFeedback) throw new BadRequestException("feedback unavailable");
+    const feedback = await this.replyFeedback.listNegative(actor.tenantId);
+    return ok(rid, { feedback });
   }
 
   @Post("prometeo/chat")

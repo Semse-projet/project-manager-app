@@ -169,6 +169,7 @@ model Tenant {
   agentRunIdempotency           AgentRunIdempotency[]
   agentWorkPlans                AgentWorkPlan[]
   agentMemories                 AgentMemory[]
+  prometeoReplyFeedback         PrometeoReplyFeedback[]
   agentSkills                   AgentSkill[]
   agentDelegations              AgentDelegation[]
   jobTasks                      JobTask[]
@@ -2790,6 +2791,25 @@ model PrometeoChunkFeedback {
 
   @@index([tenantId, chunkId])
   @@index([tenantId, documentId])
+  @@index([tenantId, userId])
+}
+
+/// Valoración de una respuesta completa de Prometeo, con el contexto que la produjo.
+model PrometeoReplyFeedback {
+  id              String   @id @default(cuid())
+  tenantId        String
+  userId          String
+  rating          String
+  comment         String?
+  prompt          String
+  response        String
+  contextSnapshot String?
+  model           String?
+  createdAt       DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, rating, createdAt])
   @@index([tenantId, userId])
 }
 
