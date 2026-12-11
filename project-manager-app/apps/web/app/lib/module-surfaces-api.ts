@@ -70,6 +70,74 @@ export const removeCrewMember = (orgId: string, crewId: string, userId: string) 
 export const archiveCrew = (orgId: string, crewId: string) =>
   post<{ status: string }>(`${orgBase(orgId)}/crews/${seg(crewId)}/archive`);
 
+/* ─────────────────────── Owner email confirmation ─────────────────────── */
+// Spec: docs/specs/labor/owner-email-confirmation.spec.md. Behind
+// SEMSE_OWNER_EMAIL_APPROVAL_ENABLED (404 when off). Needs org:labor:manage.
+
+export type OwnerTimesheetSummary = "APPROVED" | "RETURNED" | "PENDING" | "EMPTY";
+export type OwnerCycleStatus = "OPEN" | "SETTLED" | (string & {});
+export type OwnerCycleSummary = {
+  cycleId: string;
+  crewId: string;
+  /** Thursday of the email, YYYY-MM-DD in the cycle's time zone. */
+  cycleDate: string;
+  timeZone: string;
+  status: OwnerCycleStatus;
+  ownerFirstName: string;
+  ownerEmail: string;
+  paused: boolean;
+  timesheet: OwnerTimesheetSummary;
+  plan: { total: number; pending: number; expired: number };
+  overdue: boolean;
+  sentCount: number;
+  lastSentAt: string | null;
+  nextSendAt: string | null;
+};
+export type OwnerTimesheetDayState = "PENDING" | "APPROVED" | "RETURNED";
+export type OwnerPlanDayState = "PROPOSED" | "CONFIRMED" | "DECLINED" | "EXPIRED";
+export type OwnerCycleDetail = Omit<OwnerCycleSummary, "paused" | "timesheet" | "plan" | "overdue"> & {
+  progress: {
+    timesheet: Array<{ day: string; state: OwnerTimesheetDayState }>;
+    plan: Array<{ day: string; state: OwnerPlanDayState; plannedStart?: { hour: number; minute: number } | null }>;
+    paused?: boolean;
+  };
+  pending: { timesheetDays: string[]; planDays: string[]; expiredPlanDays: string[]; overdue: boolean };
+  manifestSha256: string | null;
+  returnReason: string | null;
+  ledger: {
+    entries: Array<{ seq: number; eventName: string; actor: "system" | "owner_link" | "manager"; occurredAt: string }>;
+    integrity: { ok: boolean } & Record<string, unknown>;
+  };
+};
+export type CreateOwnerCycleInput = {
+  crewId: string;
+  cycleDate: string;
+  timeZone?: string;
+  owner: { email: string; firstName: string };
+  plan: Array<{ day: string; start: string }>;
+};
+export type OwnerSendOutcome = {
+  ok: true;
+  kind: "weekly" | "reminder";
+  sendSeq: number;
+  delivered: boolean;
+  nextSendAt: string | null;
+  includedPrevious: boolean;
+};
+
+const ownerReviewBase = (orgId: string) => `${orgBase(orgId)}/owner-review/cycles`;
+
+export const fetchOwnerCycles = (orgId: string, crewId?: string) =>
+  request<OwnerCycleSummary[]>(`${ownerReviewBase(orgId)}${crewId ? `?crewId=${seg(crewId)}` : ""}`);
+export const fetchOwnerCycle = (orgId: string, cycleId: string) =>
+  request<OwnerCycleDetail>(`${ownerReviewBase(orgId)}/${seg(cycleId)}`);
+export const createOwnerCycle = (orgId: string, input: CreateOwnerCycleInput) =>
+  post<{ cycleId: string; cycleDate: string; firstSendAt: string }>(ownerReviewBase(orgId), input);
+export const sendOwnerCycleNow = (orgId: string, cycleId: string) =>
+  post<OwnerSendOutcome>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/send`);
+export const pauseOwnerCycleReminders = (orgId: string, cycleId: string) =>
+  post<{ cycleId: string; paused: true }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/pause-reminders`);
+
 /* ─────────────────────── Location preference (BO-09) ─────────────────────── */
 // Spec: docs/specs/core/geofence-policy.spec.md v0.2.
 

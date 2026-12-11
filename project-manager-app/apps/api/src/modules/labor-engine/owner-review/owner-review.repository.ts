@@ -67,6 +67,28 @@ export class OwnerReviewRepository implements OwnerReviewStore {
     return this.prisma.ownerReviewCycle.findFirst({ where: { id: cycleId, tenantId, orgId }, select: { id: true } });
   }
 
+  /** Ciclos recientes de la empresa para la pantalla del encargado, del más nuevo al más viejo. */
+  async listCycles(tenantId: string, orgId: string, crewId: string | undefined, limit: number) {
+    return this.prisma.ownerReviewCycle.findMany({
+      where: { tenantId, orgId, ...(crewId ? { crewId } : {}) },
+      orderBy: [{ cycleDate: "desc" }, { createdAt: "desc" }],
+      take: limit,
+      select: {
+        id: true,
+        crewId: true,
+        cycleDate: true,
+        timeZone: true,
+        status: true,
+        ownerFirstName: true,
+        ownerEmail: true,
+        progressJson: true,
+        sentCount: true,
+        lastSentAt: true,
+        nextSendAt: true,
+      },
+    });
+  }
+
   async managerView(cycleId: string) {
     const row = await this.prisma.ownerReviewCycle.findUnique({
       where: { id: cycleId },
@@ -76,6 +98,8 @@ export class OwnerReviewRepository implements OwnerReviewStore {
         cycleDate: true,
         timeZone: true,
         status: true,
+        ownerFirstName: true,
+        ownerEmail: true,
         progressJson: true,
         manifestSha256: true,
         sentCount: true,

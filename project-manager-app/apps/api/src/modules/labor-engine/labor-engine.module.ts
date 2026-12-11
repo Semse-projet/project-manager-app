@@ -8,13 +8,13 @@ import { LaborChatService } from "./labor-chat.service.js";
 import { MyLaborCorrectionsController, OrgLaborController } from "./labor-policy.controller.js";
 import { LaborPolicyService } from "./labor-policy.service.js";
 import { EmailService } from "../../infrastructure/email/email.service.js";
-import { OrgOwnerReviewController, OwnerReviewLinkController } from "./owner-review/owner-review.controller.js";
+import { OrgOwnerReviewController, OwnerReviewLinkController, OwnerReviewSchedulerController } from "./owner-review/owner-review.controller.js";
 import { OwnerReviewRepository } from "./owner-review/owner-review.repository.js";
 import { OwnerReviewService } from "./owner-review/owner-review.service.js";
 
 @Module({
   imports: [AiModelsModule, AdminModule],
-  controllers: [LaborEngineController, OrgLaborController, MyLaborCorrectionsController, OrgOwnerReviewController, OwnerReviewLinkController],
+  controllers: [LaborEngineController, OrgLaborController, MyLaborCorrectionsController, OrgOwnerReviewController, OwnerReviewLinkController, OwnerReviewSchedulerController],
   providers: [LaborEngineRepository, LaborEngineService, LaborChatService, LaborPolicyService, OwnerReviewRepository, OwnerReviewService, EmailService],
   exports: [LaborEngineService],
 })
