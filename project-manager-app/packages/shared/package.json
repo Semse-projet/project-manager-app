@@ -35,6 +35,11 @@
       "types": "./dist/prometeo-project-picker.d.ts",
       "import": "./dist/prometeo-project-picker.js",
       "default": "./dist/prometeo-project-picker.js"
+    },
+    "./prometeo-session-recap": {
+      "types": "./dist/prometeo-session-recap.d.ts",
+      "import": "./dist/prometeo-session-recap.js",
+      "default": "./dist/prometeo-session-recap.js"
     }
   },
   "scripts": {
