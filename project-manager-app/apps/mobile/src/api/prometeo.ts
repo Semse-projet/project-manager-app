@@ -25,3 +25,14 @@ export function listPrometeoMemories(): Promise<{ memories: PrometeoMemory[] }> 
 export function deletePrometeoMemory(id: string): Promise<{ deleted: boolean }> {
   return apiFetch<{ deleted: boolean }>(`/v1/ai-models/prometeo/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
+
+export type PrometeoContextCounts = {
+  jobs?: { waitingProposals?: number };
+  evidences?: { pendingReview?: number };
+  disputes?: { open?: number };
+  milestones?: { pendingApproval?: number };
+};
+
+export function fetchPrometeoOperationalContext(): Promise<PrometeoContextCounts> {
+  return apiFetch<PrometeoContextCounts>("/v1/ai-models/operational-context");
+}
