@@ -290,6 +290,27 @@ function decodeHtml(value: string): string {
     .replace(/&amp;/g, "&");
 }
 
+/** Tablas apiladas bajo 480px. Va en la cáscara de la página, nunca en el HTML del modelo. */
+export const PROMETEO_RESPONSIVE_CSS = [
+  "@media (max-width: 479px) {",
+  ".prometeo-reply table, .prometeo-reply thead, .prometeo-reply tbody, .prometeo-reply tr, .prometeo-reply th, .prometeo-reply td { display: block; width: 100%; box-sizing: border-box; }",
+  ".prometeo-reply tr { border: 1px solid #e5e7eb; border-radius: 8px; margin: 0 0 12px; padding: 4px; }",
+  ".prometeo-reply thead { display: none; }",
+  "}",
+].join("\n");
+
+export function prometeoReplyDocument(bodyHtml: string): string {
+  return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${PROMETEO_RESPONSIVE_CSS}</style></head><body style="margin:0"><div class="prometeo-reply">${bodyHtml}</div></body></html>`;
+}
+
+export function deviceTypeContextLine(deviceType: unknown): string {
+  if (deviceType === "desktop") return "- deviceType: desktop";
+  if (deviceType === "mobile") {
+    return "- deviceType: mobile\n- En móvil prefiere formatos compactos: listas cortas en lugar de tablas anchas.";
+  }
+  return "";
+}
+
 export function prometeoHtmlToPlain(value: string): string {
   return stripTagFragments(sanitizePrometeoHtml(value)
     .replace(/<br\s*\/?>/gi, "\n")

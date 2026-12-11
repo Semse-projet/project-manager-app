@@ -29,6 +29,8 @@ import { AgroIncidentService } from "../agro/agro-incident.service.js";
 import { AgroIntakeService } from "../agro/agro-intake.service.js";
 import { FieldOpsService } from "../field-ops/field-ops.service.js";
 import { BusinessOsToolsService } from "./business-os-tools.service.js";
+import { CommunicationsService } from "../communications/communications.service.js";
+import { MilestonesService } from "../milestones/milestones.service.js";
 import { PaymentsService } from "../payments/payments.service.js";
 import { VisionService } from "../vision/vision.service.js";
 import { VisionAccessPolicy } from "../vision/vision-access.policy.js";
@@ -153,6 +155,8 @@ export class PrometeoToolExecutionService {
     private readonly visionAccess?: VisionAccessPolicy,
     // BO-13: solo lectura sobre Business OS. Opcional: si falta, esas herramientas quedan bloqueadas, no rompen el arranque.
     @Optional() private readonly businessOs?: BusinessOsToolsService,
+    @Optional() private readonly milestones?: MilestonesService,
+    @Optional() private readonly communications?: CommunicationsService,
   ) {
     this.auditor = new ToolCallAuditor(toolGovernance);
   }
@@ -729,6 +733,29 @@ export class PrometeoToolExecutionService {
           animalId: optionalString(input, "animalId"),
           source: "PROMETEO",
         });
+
+      case "milestones.approve":
+        if (!this.milestones) return { __blockedReason: "MilestonesService is not available." };
+        return this.milestones.approve({
+          tenantId: actor.tenantId,
+          orgId: actor.orgId,
+          userId: actor.userId,
+          roles: actor.roles ?? [],
+          milestoneId: requiredString(input, "milestoneId"),
+          requestId,
+        });
+
+      case "communications.send_client_message":
+        if (!this.communications) return { __blockedReason: "CommunicationsService is not available." };
+        return this.communications.sendMessage(
+          { tenantId: actor.tenantId, orgId: actor.orgId, userId: actor.userId },
+          {
+            channel: "WHATSAPP_CLOUD",
+            body: requiredString(input, "body"),
+            projectId: optionalString(input, "projectId"),
+            jobId: optionalString(input, "jobId"),
+          },
+        );
 
       case "payments.propose_release":
         if (!this.payments) {

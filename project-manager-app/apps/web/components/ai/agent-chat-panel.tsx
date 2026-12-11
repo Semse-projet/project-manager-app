@@ -4,9 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
 import { shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
+import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import { AssistantReply } from "../../app/components/prometeo/AssistantReply";
 import {
   chatWithPrometeo,
+  invokePrometeoTool,
   fetchPrometeoOperationalContext,
   assistantPublishJob,
   uploadPrometeoAttachment,
@@ -18,6 +20,8 @@ import {
 } from "../../app/semse-api";
 import { useAgentPanelState, type PanelAgentId } from "./agent-panel-state";
 import { DraftPreviewCard } from "./draft-preview-card";
+import { PrometeoFeedbackBar } from "./prometeo-feedback-bar";
+import { PrometeoMemoryPanel } from "./prometeo-memory-panel";
 import { trackProductEvent } from "@/lib/product-intelligence";
 import { buildChatHistory } from "@/lib/prometeo-widget-chat";
 import { safeChatRoute, toChatActionViews, type ChatActionView } from "@/lib/prometeo-chat-actions";
@@ -34,6 +38,7 @@ import {
   shouldRenderPrometeoToolError,
 } from "./prometeo-response";
 import type { ToolResultPart } from "@semse/schemas";
+import { useLanguage } from "../../lib/language-context";
 import { useModalOpen } from "../../lib/use-modal-open";
 
 // ── Tipos ─────────────────────────────────────────────────────
@@ -50,6 +55,7 @@ interface ChatMessage {
   executionResults?: PrometeoChatResponse["executionResults"];
   citations?: PrometeoChatResponse["citations"];
   attachments?: PrometeoAttachment[];
+  feedback?: { prompt: string; model?: string; context?: PrometeoOperationalContext };
 }
 
 type AttachmentDraftStatus = "ready" | "uploading" | "uploaded" | "error";
@@ -725,6 +731,11 @@ function useAgentChat(
               agentId: activeAgent,
               content: response,
               ts: Date.now(),
+              feedback: {
+                prompt: content,
+                model: data.model ?? data.modelSlug,
+                context: data.context,
+              },
               blocks: data.blocks,
               mission: data.mission,
               proposedActions: data.proposedActions,
@@ -825,6 +836,24 @@ export function AgentChatPanel() {
       router.push(route);
       return;
     }
+    if (action.confirmText) {
+      if (!window.confirm(action.confirmText)) return;
+      if ((action.kind === "approve_milestone" || action.kind === "propose_release") && !action.milestoneId) return;
+      if (action.kind === "send_client_message" && !action.body) return;
+      if (!action.registryNamespace || !action.registryTool) return;
+      setUsedChatActions((prev) => new Set(prev).add(key));
+      void invokePrometeoTool({
+        namespace: action.registryNamespace,
+        name: action.registryTool,
+        input: {
+          ...(action.milestoneId ? { milestoneId: action.milestoneId } : {}),
+          ...(action.body ? { body: action.body } : {}),
+          ...(action.projectId ? { projectId: action.projectId } : {}),
+          ...(action.jobId ? { jobId: action.jobId } : {}),
+        },
+      });
+      return;
+    }
     // create_job_draft: reutiliza el borrador del asistente con el mensaje que el usuario ya escribió. No se publica
     // nada: el borrador sigue pasando por su confirmación explícita.
     const original = messages.slice(0, messageIndex).reverse().find((m) => m.role === "user")?.content;
@@ -841,7 +870,7 @@ export function AgentChatPanel() {
 
   const isOpen = agentPanelMode === "open";
   const agent = getPanelAgent(activeAgent);
-  const suggestions = SUGGESTIONS[activeAgent] ?? SUGGESTIONS.assistant;
+  const { language } = useLanguage();
   const unreadCount = agentPanelMode !== "open" ? messages.filter(m => m.role === "assistant").length - 1 : 0;
   const placeholder = `Pregunta a ${agent.name} por contexto, riesgos o próximos pasos...`;
   const isUploading = attachmentDrafts.some((draft) => draft.status === "uploading");
@@ -976,6 +1005,14 @@ export function AgentChatPanel() {
   }
 
   const liveContext = lastReplyMeta?.context ?? context;
+  const suggestions = activeAgent === "assistant" && liveContext
+    ? suggestionsFromContext({
+      pendingEvidence: liveContext.evidences.pendingReview,
+      waitingJobs: liveContext.jobs.waitingProposals,
+      openDisputes: liveContext.disputes.open,
+      pendingMilestones: liveContext.milestones.pendingApproval,
+    }, language)
+    : SUGGESTIONS[activeAgent] ?? SUGGESTIONS.assistant;
   const routeLabel = pathname?.split("/").filter(Boolean).slice(-2).join(" / ") || "Inicio";
   const contextChips = [
     { key: "agent", label: `${agent.emoji} ${agent.name}` },
@@ -1073,6 +1110,8 @@ export function AgentChatPanel() {
             )}
           </div>
 
+          <PrometeoMemoryPanel projectId={liveContext?.activeProject?.id ?? null} />
+
           {/* Messages area */}
           <div style={{
             flex: 1, overflowY: "auto", padding: "24px",
@@ -1116,7 +1155,17 @@ export function AgentChatPanel() {
                     }}
                   >
                     {message.role === "assistant" ? <AssistantReply text={displayText(message.content)} /> : displayText(message.content)}
+                    {message.role === "assistant" && message.feedback ? <PrometeoFeedbackBar feedback={message.feedback} response={message.content} /> : null}
                     {message.attachments ? <SentAttachmentPills attachments={message.attachments} /> : null}
+                    {message.role === "assistant" && (
+                      <ChatActionButtons
+                        actions={toChatActionViews(message.proposedActions)}
+                        used={(actionId) => usedChatActions.has(`${message.id}:${actionId}`)}
+                        disabled={thinking}
+                        color={agent.color}
+                        onAction={(action) => handleChatAction(action, index)}
+                      />
+                    )}
                   </div>
                 </div>
                 {message.role === "assistant" && index === messages.length - 1 && publishJobDraft && (
@@ -1131,13 +1180,6 @@ export function AgentChatPanel() {
                 {message.role === "assistant" && (
                   <div style={{ marginLeft: 42 }}>
                     <StructuredResponseCards message={message} color={agent.color} debug={showDebug} />
-                    <ChatActionButtons
-                      actions={toChatActionViews(message.proposedActions)}
-                      used={(actionId) => usedChatActions.has(`${message.id}:${actionId}`)}
-                      disabled={thinking}
-                      color={agent.color}
-                      onAction={(action) => handleChatAction(action, index)}
-                    />
                     {toChatActionViews(message.proposedActions).map((action) => {
                       const result = evidenceResults[`${message.id}:${action.id}`];
                       return result ? <EvidenceAnalysisResult key={`${action.id}-result`} result={result} /> : null;
