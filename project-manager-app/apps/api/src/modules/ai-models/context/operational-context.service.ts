@@ -16,6 +16,7 @@ import {
   isJobsBidsProjectionReadthroughEnabled,
 } from "../../jobs/jobs-bids-projection.js";
 import { buildJobVisibilityWhere, jobVisibilityKind } from "../../jobs/jobs-visibility.js";
+import { formatPortfolioBlock, toPortfolioJobs, type PortfolioJob } from "./portfolio-summary.js";
 
 export type SemseOperationalContext = {
   mode: "demo" | "local" | "live";
@@ -37,7 +38,13 @@ export type SemseOperationalContext = {
     completedProjects: number | null;
     specialties: string[];
   } | null;
-  jobs: { active: number; waitingProposals: number; completed: number; recent: Array<{ id: string; title: string; status: string }> };
+  jobs: {
+    active: number;
+    waitingProposals: number;
+    completed: number;
+    recent: Array<{ id: string; title: string; status: string }>;
+    portfolio?: PortfolioJob[];
+  };
   milestones: { active: number; pendingApproval: number; submitted: number };
   /** `pendingRelease` = dinero aún RETENIDO en escrow (fondeado − liberado − reembolsado, solo transacciones confirmadas). NO es "elegible para liberar". */
   payments: { escrowFunded: number; escrowReleased: number; pendingRelease: number };
@@ -63,7 +70,17 @@ export type SemseOperationalContext = {
   generatedAt: string;
 };
 
-type JobSummaryRow = { id: string; title: string; status: string };
+type JobSummaryRow = {
+  id: string;
+  title: string;
+  status: string;
+  budgetMin?: unknown;
+  budgetMax?: unknown;
+  deadline?: unknown;
+  urgency?: unknown;
+};
+
+const JOB_SUMMARY_POOL = 30;
 type NotificationSummaryRow = { id: string; type: string; body: string; createdAt: Date };
 type UserProfileSummaryRow = {
   assistantTone: string | null;
@@ -328,7 +345,8 @@ export class OperationalContextService {
         active: activeJobs.length,
         waitingProposals: waitingJobs.length,
         completed: completedJobs.length,
-        recent: jobs.slice(0, 5),
+        recent: jobs.slice(0, 5).map((job) => ({ id: job.id, title: job.title, status: job.status })),
+        ...(activeProject ? {} : { portfolio: toPortfolioJobs(jobs) }),
       },
       milestones,
       payments,
@@ -437,13 +455,13 @@ export class OperationalContextService {
               job: { deletedAt: null },
             },
             orderBy: { jobId: "desc" },
-            take: 20,
+            take: JOB_SUMMARY_POOL,
             select: { snapshotJson: true },
           }),
           this.prisma.job.count({ where: jobsWhere }),
         ]);
 
-        if (projectionRows.length >= Math.min(directCount, 20)) {
+        if (projectionRows.length >= Math.min(directCount, JOB_SUMMARY_POOL)) {
           const rows = projectionRows
             .map((row) => extractJobSummaryFromProjection(row.snapshotJson))
             .filter((row): row is JobSummaryRow => row !== null);
@@ -460,8 +478,8 @@ export class OperationalContextService {
 
     return this.prisma.job.findMany({
       where: jobsWhere,
-      orderBy: { id: "desc" }, take: 20,
-      select: { id: true, title: true, status: true },
+      orderBy: { id: "desc" }, take: JOB_SUMMARY_POOL,
+      select: { id: true, title: true, status: true, budgetMin: true, budgetMax: true, deadline: true, urgency: true },
     }).catch(() => [] as JobSummaryRow[]);
   }
 
@@ -480,6 +498,9 @@ export class OperationalContextService {
       `Escrow: $${ctx.payments.escrowFunded.toLocaleString()} fondeado | $${ctx.payments.escrowReleased.toLocaleString()} liberado | $${ctx.payments.pendingRelease.toLocaleString()} retenido (aún sin liberar; no implica que esté listo para liberarse)`,
       `Evidencias: ${ctx.evidences.total} total | ${ctx.evidences.pendingReview} por revisar`,
       `Disputas: ${ctx.disputes.open} abiertas | ${ctx.disputes.urgent} urgentes`,
+      !ctx.activeProject && ctx.jobs.portfolio && ctx.jobs.portfolio.length > 0
+        ? formatPortfolioBlock(ctx.jobs.portfolio)
+        : "",
       `Notificaciones: ${ctx.notifications.length} sin leer`,
       `Preferencias: tono=${ctx.assistantSettings.assistantTone ?? "default"} | idioma=${ctx.assistantSettings.assistantLanguage ?? "default"} | verbosidad=${ctx.assistantSettings.assistantVerbosity ?? "default"} | expertMode=${ctx.assistantSettings.expertMode ? "on" : "off"}`,
       `Sistema: API=${ctx.systemHealth.api} | Worker=${ctx.systemHealth.worker} | Redis=${ctx.systemHealth.redis}`,
@@ -734,9 +755,18 @@ function extractJobSummaryFromProjection(snapshotJson: unknown): JobSummaryRow |
   if (!job || typeof job !== "object") {
     return null;
   }
-  const { id, title, status } = job as Record<string, unknown>;
+  const record = job as Record<string, unknown>;
+  const { id, title, status } = record;
   if (typeof id !== "string" || typeof title !== "string" || typeof status !== "string") {
     return null;
   }
-  return { id, title, status };
+  return {
+    id,
+    title,
+    status,
+    budgetMin: record.budgetMin,
+    budgetMax: record.budgetMax,
+    deadline: record.deadline,
+    urgency: record.urgency,
+  };
 }
