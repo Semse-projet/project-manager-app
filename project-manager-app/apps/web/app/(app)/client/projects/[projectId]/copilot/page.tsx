@@ -43,7 +43,7 @@ import {
 import { PlanTaskGraph } from "./components/plan-task-graph";
 import { continuePrompt, prometeoReplyWasCutOff } from "@semse/shared/prometeo-html";
 import { shouldFollowTranscript } from "@semse/shared/prometeo-message";
-import { useLanguage } from "../../../../../lib/language-context";
+import { useLanguage } from "@/lib/language-context";
 import { AssistantReply } from "../../../../../components/prometeo/AssistantReply";
 
 type MessageRole = "user" | "assistant" | "system";
