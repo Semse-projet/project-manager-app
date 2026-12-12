@@ -169,6 +169,8 @@ model Tenant {
   agentRunIdempotency           AgentRunIdempotency[]
   agentWorkPlans                AgentWorkPlan[]
   agentMemories                 AgentMemory[]
+  prometeoUserMemories          PrometeoUserMemory[]
+  prometeoReplyFeedback         PrometeoReplyFeedback[]
   agentSkills                   AgentSkill[]
   agentDelegations              AgentDelegation[]
   jobTasks                      JobTask[]
@@ -258,6 +260,7 @@ model Org {
   businessEngagements           BusinessEngagement[]
   vendors                       Vendor[]
   knowledgeFacts                KnowledgeFact[]
+  ownerReviewCycles             OwnerReviewCycle[]
   createdAt                     DateTime                       @default(now())
   updatedAt                     DateTime                       @updatedAt
 
@@ -289,6 +292,83 @@ model OrgInvitation {
 
   @@index([tenantId, orgId, status, createdAt])
   @@index([orgId, contactHash, status])
+}
+
+// labor.owner-email-confirmation (docs/specs/labor/owner-email-confirmation.spec.md):
+// ciclo semanal del jueves para que un dueño sin cuenta revise por correo la planilla
+// (jueves a miércoles) y el plan (viernes a jueves). Detrás de SEMSE_OWNER_EMAIL_APPROVAL_ENABLED.
+model OwnerReviewCycle {
+  id              String                   @id @default(cuid())
+  tenantId        String
+  orgId           String
+  crewId          String
+  /// Jueves del correo, YYYY-MM-DD en timeZone.
+  cycleDate       String
+  timeZone        String                   @default("America/New_York")
+  ownerEmail      String
+  ownerFirstName  String
+  createdByUserId String
+  status          String                   @default("OPEN") // OPEN | SETTLED
+  /// CycleProgress: estado por día de la planilla y del plan.
+  progressJson    Json
+  /// Control de concurrencia optimista: cada cambio exige la versión leída.
+  version         Int                      @default(0)
+  manifestSha256  String?
+  manifestHeader  Json?
+  manifestJsonl   String?
+  sentCount       Int                      @default(0)
+  lastSentAt      DateTime?
+  nextSendAt      DateTime?
+  /// Motivo libre del dueño al devolver la planilla. Solo lo ve el encargado; nunca va a eventos ni al registro.
+  returnReason    String?
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+  org             Org                      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  links           OwnerApprovalLink[]
+  ledger          OwnerReviewLedgerEntry[]
+
+  @@unique([crewId, cycleDate])
+  @@index([tenantId, orgId, status])
+  @@index([status, nextSendAt])
+}
+
+// Enlace de un solo uso del correo del dueño. Solo se guarda el hash del token.
+model OwnerApprovalLink {
+  id             String           @id @default(cuid())
+  tenantId       String
+  orgId          String
+  cycleId        String
+  tokenHash      String           @unique
+  action         String
+  dayKey         String?
+  noticeId       String?
+  manifestSha256 String
+  sendSeq        Int
+  issuedAt       DateTime
+  expiresAt      DateTime
+  usedAt         DateTime?
+  revokedAt      DateTime?
+  cycle          OwnerReviewCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+
+  @@index([cycleId, sendSeq])
+}
+
+// Registro encadenado por hash de lo que pasó en el ciclo. Sin tarifas, ubicación, notas ni motivos.
+model OwnerReviewLedgerEntry {
+  id          String           @id @default(cuid())
+  tenantId    String
+  orgId       String
+  cycleId     String
+  seq         Int
+  eventName   String
+  actor       String
+  occurredAt  DateTime
+  payloadJson Json
+  prevHash    String
+  hash        String
+  cycle       OwnerReviewCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+
+  @@unique([cycleId, seq])
 }
 
 model Worksite {
@@ -2297,6 +2377,23 @@ model AgentMemory {
   @@index([tenantId, retentionUntil])
 }
 
+/// Hechos que Prometeo recuerda entre sesiones. Siempre de un usuario dentro de su tenant.
+model PrometeoUserMemory {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String
+  projectId String?
+  kind      String
+  text      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId, updatedAt])
+  @@index([tenantId, userId, projectId])
+}
+
 /// Procedural memory for agents — inspired by Hermes skill_manager_tool.py.
 /// Each AgentSkill captures HOW to do a specific type of task from proven experience.
 /// General memory (AgentMemory) is broad. Skills are narrow and actionable.
@@ -2712,6 +2809,25 @@ model PrometeoChunkFeedback {
 
   @@index([tenantId, chunkId])
   @@index([tenantId, documentId])
+  @@index([tenantId, userId])
+}
+
+/// Valoración de una respuesta completa de Prometeo, con el contexto que la produjo.
+model PrometeoReplyFeedback {
+  id              String   @id @default(cuid())
+  tenantId        String
+  userId          String
+  rating          String
+  comment         String?
+  prompt          String
+  response        String
+  contextSnapshot String?
+  model           String?
+  createdAt       DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, rating, createdAt])
   @@index([tenantId, userId])
 }
 

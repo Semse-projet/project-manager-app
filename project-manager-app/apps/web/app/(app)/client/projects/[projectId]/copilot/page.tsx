@@ -41,7 +41,7 @@ import {
   getCopilotPlanStepStatusLabel,
 } from "../../../../../lib/copilot-plan-view";
 import { PlanTaskGraph } from "./components/plan-task-graph";
-import { MarkdownLite } from "../../../../../components/prometeo/MarkdownLite";
+import { AssistantReply } from "../../../../../components/prometeo/AssistantReply";
 
 type MessageRole = "user" | "assistant" | "system";
 
@@ -1331,7 +1331,7 @@ export default function ProjectCopilotPage() {
                   border: "1px solid var(--border)",
                   fontSize: 13, lineHeight: 1.6, color: "var(--ink)"
                 }}>
-                  {msg.role === "assistant" ? <MarkdownLite text={msg.content} /> : msg.content}
+                  {msg.role === "assistant" ? <AssistantReply text={msg.content} /> : msg.content}
                 </div>
                 {msg.role === "assistant" && msg.proposedActions && msg.proposedActions.length > 0 && (
                   <div style={{ maxWidth: "78%", display: "grid", gap: 6, marginTop: 4 }}>

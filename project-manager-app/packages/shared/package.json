@@ -10,6 +10,16 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./prometeo-html": {
+      "types": "./dist/prometeo-html.d.ts",
+      "import": "./dist/prometeo-html.js",
+      "default": "./dist/prometeo-html.js"
+    },
+    "./prometeo-suggestions": {
+      "types": "./dist/prometeo-suggestions.d.ts",
+      "import": "./dist/prometeo-suggestions.js",
+      "default": "./dist/prometeo-suggestions.js"
     }
   },
   "scripts": {

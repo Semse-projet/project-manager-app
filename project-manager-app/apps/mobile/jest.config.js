@@ -9,5 +9,7 @@ module.exports = {
   moduleNameMapper: {
     "^@semse/design-tokens$": "<rootDir>/../../packages/design-tokens/dist/index.js",
     "^@semse/schemas$": "<rootDir>/../../packages/schemas/dist/index.js",
+    "^@semse/shared/prometeo-html$": "<rootDir>/../../packages/shared/dist/prometeo-html.js",
+    "^@semse/shared/prometeo-suggestions$": "<rootDir>/../../packages/shared/dist/prometeo-suggestions.js",
   },
 };

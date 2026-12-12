@@ -61,7 +61,9 @@ test("la instrucción de seguridad declara el historial como no confiable", () =
 });
 
 test("el historial llega al modelo: controlador, pasarela y proveedores lo usan", () => {
-  assert.match(read("ai-models.controller.ts"), /history: normalizeConversationHistory\(runtimeRequest\.history\)/);
+  const controller = read("ai-models.controller.ts");
+  assert.match(controller, /const history = normalizeConversationHistory\(runtimeRequest\.history\)/);
+  assert.match(controller, /input: message,\s*history,/);
   assert.match(read("gateway/ai-model-gateway.service.ts"), /wrapConversationHistory\(request\.history\)/);
   for (const provider of ["kimi", "glm", "deepseek"]) {
     assert.match(read(`providers/${provider}.provider.ts`), /wrapConversationHistory\(request\.history\)/, provider);

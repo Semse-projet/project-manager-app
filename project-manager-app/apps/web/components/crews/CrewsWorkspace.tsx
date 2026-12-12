@@ -221,7 +221,7 @@ export function CrewsWorkspace() {
           <Empty
             icon={HardHat}
             title="Las cuadrillas aún no están habilitadas para tu empresa"
-            description="La función está lista pero apagada. Cuando operaciones la active, aquí podrás crear obras, formar cuadrillas y asignar supervisores."
+            description="Operaciones debe habilitar esta función para tu empresa antes de que puedas crear obras, formar cuadrillas o asignar supervisores."
           />
         </Panel>
       ) : gate === "forbidden" ? (
