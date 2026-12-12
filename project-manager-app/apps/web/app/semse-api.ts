@@ -2360,7 +2360,13 @@ export type PrometeoOperationalContext = {
     completedProjects: number | null;
     specialties: string[];
   } | null;
-  jobs: { active: number; waitingProposals: number; completed: number; recent: Array<{ id: string; title: string; status: string }> };
+  jobs: {
+    active: number;
+    waitingProposals: number;
+    completed: number;
+    recent: Array<{ id: string; title: string; status: string }>;
+    portfolio?: Array<{ id: string; title: string; status: string }>;
+  };
   milestones: { active: number; pendingApproval: number; submitted: number };
   payments: { escrowFunded: number; escrowReleased: number; pendingRelease: number };
   evidences: { total: number; pendingReview: number; approved: number };
@@ -2429,6 +2435,7 @@ export type PrometeoChatResponse = {
   model?: string;
   modelSlug?: string;
   errorMessage?: string;
+  truncated?: boolean;
 };
 
 export type AiModelInteractionLog = {
@@ -2602,10 +2609,17 @@ export type PrometeoChatInput = {
   selectedEntities?: PrometeoEntityReference[];
   pageContext?: PrometeoPageContext;
   context?: unknown;
+  deviceType?: "mobile" | "desktop";
 };
 
+function browserDeviceType(): "mobile" | "desktop" | undefined {
+  if (typeof window === "undefined") return undefined;
+  return window.innerWidth < 480 ? "mobile" : "desktop";
+}
+
 export async function chatWithPrometeo(input: PrometeoChatInput): Promise<PrometeoChatResponse> {
-  return mutateSemse<PrometeoChatResponse>("/api/semse/cortex/chat", input as Record<string, unknown>);
+  const deviceType = input.deviceType ?? browserDeviceType();
+  return mutateSemse<PrometeoChatResponse>("/api/semse/cortex/chat", { ...input, ...(deviceType ? { deviceType } : {}) } as Record<string, unknown>);
 }
 
 export async function submitPrometeoFeedback(input: {
@@ -2628,6 +2642,7 @@ export type PrometeoMemoryView = {
   projectId: string | null;
   kind: string;
   text: string;
+  updatedAt?: string;
 };
 
 export async function fetchPrometeoMemories(projectId?: string | null): Promise<{ memories: PrometeoMemoryView[] }> {

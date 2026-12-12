@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   actOnOwnerLink,
+  addManagerNotice,
+  previewReferral,
+  respondReferral,
   dayLabel,
   pauseCycleReminders,
   prepareNewCycle,
@@ -48,6 +51,8 @@ class MemoryStore {
   entries: AnyRecord[] = [];
   failNextCommit = false;
   seq = 0;
+  notices: AnyRecord[] = [];
+  referrals: AnyRecord[] = [];
 
   addCycle(cycleDate: string, now: Date, plan = [{ day: "2026-12-18", start: "07:00" }, { day: "2026-12-21", start: "07:00" }]) {
     const prepared = prepareNewCycle({ cycleDate, plan }, now);
@@ -72,6 +77,8 @@ class MemoryStore {
       sentCount: 0,
       nextSendAt: (prepared as AnyRecord).firstSendAt,
       returnReason: null,
+      createdByUserId: "mgr1",
+      invitation: null,
     });
     this.ledger.set(id, []);
     return id;
@@ -132,6 +139,7 @@ class MemoryStore {
         if (link.cycleId === commit.cycleId && link.sendSeq < commit.sendSeq && !link.usedAt && !link.revokedAt) link.revokedAt = commit.sentAt;
       }
       for (const link of commit.links) this.links.push({ ...link, id: `link_${(this.seq += 1)}` });
+      if (commit.referral) this.referrals.push({ ...commit.referral.record, orgId: commit.referral.orgId, crewId: commit.referral.crewId });
       this.append(commit.cycleId, commit.events);
     }
     return true;
@@ -151,6 +159,53 @@ class MemoryStore {
     if (row.version !== input.expectedVersion) return false;
     Object.assign(row, { version: row.version + 1, progress: input.progress, nextSendAt: input.nextSendAt });
     this.append(input.cycleId, input.events);
+    return true;
+  }
+  private useLink(linkId: string, usedAt: Date) {
+    const link = this.links.find((candidate) => candidate.id === linkId);
+    if (!link || link.usedAt || link.revokedAt) return false;
+    link.usedAt = usedAt;
+    return true;
+  }
+  async openManagerNotices(cycleId: string, limit: number) {
+    return this.notices
+      .filter((notice) => notice.cycleId === cycleId && notice.author === "MANAGER" && !notice.acknowledgedAt)
+      .slice(0, limit)
+      .map((notice) => ({ id: notice.id, body: notice.body, createdAt: notice.createdAt }));
+  }
+  async findNotice(id: string) {
+    const notice = this.notices.find((candidate) => candidate.id === id);
+    return notice ? { ...notice } : null;
+  }
+  async commitNoticeAck(input: AnyRecord) {
+    if (!this.useLink(input.linkId, input.usedAt)) return false;
+    const notice = this.notices.find((candidate) => candidate.id === input.noticeId);
+    if (notice && !notice.acknowledgedAt) notice.acknowledgedAt = input.usedAt;
+    this.append(input.cycleId, input.events);
+    return true;
+  }
+  async commitOwnerNotice(input: AnyRecord) {
+    if (!this.useLink(input.linkId, input.usedAt)) return false;
+    this.notices.push({ id: input.noticeId, cycleId: input.cycleId, author: "OWNER", body: input.body, createdAt: input.usedAt, acknowledgedAt: null });
+    this.append(input.cycleId, input.events);
+    return true;
+  }
+  async commitManagerNotice(input: AnyRecord) {
+    this.notices.push({ id: input.noticeId, cycleId: input.cycleId, author: "MANAGER", body: input.body, createdAt: input.createdAt, acknowledgedAt: null });
+    this.append(input.cycleId, input.events);
+    return true;
+  }
+  async referralsForContact(tenantId: string, contactHash: string) {
+    return this.referrals.filter((row) => row.tenantId === tenantId && row.contactHash === contactHash).map((row) => ({ ...row }));
+  }
+  async findReferralByTokenHash(hash: string) {
+    const row = this.referrals.find((candidate) => candidate.tokenHash === hash);
+    return row ? { ...row, orgName: "Constructora Demo", workerName: "Beto" } : null;
+  }
+  async commitReferralResponse(input: AnyRecord) {
+    const row = this.referrals.find((candidate) => candidate.id === input.id);
+    if (!row || row.status !== "SENT") return false;
+    Object.assign(row, { status: input.status, respondedAt: input.respondedAt });
     return true;
   }
   async recordDelivery(input: AnyRecord) {
@@ -224,8 +279,8 @@ test("correo del jueves: enlaces nuevos, sin respaldo de Gmail, adjunto y próxi
   assert.equal(mail.idempotencyKey, `owner-review/${id}/weekly/0`);
   assert.equal(mail.attachments.length, 1);
   assert.match(mail.attachments[0].content.split("\n")[0], /timesheet_manifest/);
-  // 2 de la planilla + 3 por cada uno de los 2 días del plan.
-  assert.equal(store.links.length, 8);
+  // 2 de la planilla + 3 por cada uno de los 2 días del plan + 1 para dejar un aviso a la cuadrilla.
+  assert.equal(store.links.length, 9);
   assert.ok(store.links.every((link) => link.sendSeq === 0 && link.tokenHash.length === 64));
   assert.ok(!mail.html.includes(store.links[0].tokenHash), "el correo lleva el token, nunca su hash");
   const cycle = store.cycles.get(id) as AnyRecord;
@@ -553,4 +608,107 @@ test("si el último recordatorio de la semana nueva no tiene sucesor, la planill
   assert.equal(outcome.ok, true);
   assert.equal(outcome.nextSendAt, null, "el viernes 8:00 ya es después de que empieza el día del plan");
   assert.ok((store.cycles.get(prev) as AnyRecord).nextSendAt, "la anterior no queda huérfana");
+});
+
+// ── Avisos e invitación dentro del correo (OEC-107) ────────────────────────
+
+const REFERRAL_KEY = "k".repeat(40);
+
+test("avisos del encargado: viajan en el correo con su Enterado; marcarlo no toca la planilla ni el plan", async () => {
+  const { store, sent, deps } = setup();
+  const cycleId = store.addCycle(CYCLE, beforeEmail);
+  const posted = (await addManagerNotice(deps, { cycleId, body: "El lunes empezamos a las 7:30", userId: "mgr1" }, beforeEmail)) as AnyRecord;
+  assert.equal(posted.ok, true);
+  assert.deepEqual(await addManagerNotice(deps, { cycleId, body: "  ", userId: "mgr1" }, beforeEmail), { ok: false, reason: "INPUT_INVALID" });
+  await sendCycleEmail(deps, cycleId, atEmail);
+  const html = sent[0].html as string;
+  assert.match(html, /Avisos para la cuadrilla/);
+  assert.match(html, /El lunes empezamos a las 7:30/);
+  const ackToken = tokenFor(html, "Enterado");
+  const preview = (await previewOwnerLink(deps, ackToken, atEmail)) as AnyRecord;
+  assert.equal(preview.action, "notice.acknowledge");
+  assert.deepEqual(preview.notice, { body: "El lunes empezamos a las 7:30", from: "Ana", acknowledged: false });
+  const before = (store.cycles.get(cycleId) as AnyRecord).version;
+  const acted = (await actOnOwnerLink(deps, { token: ackToken }, atEmail)) as AnyRecord;
+  assert.deepEqual(acted, { ok: true, action: "notice.acknowledge", events: ["owner_notice.acknowledged"] });
+  assert.equal((store.cycles.get(cycleId) as AnyRecord).version, before, "un aviso no cambia la versión del ciclo");
+  assert.ok(store.notices[0].acknowledgedAt);
+  assert.deepEqual(await actOnOwnerLink(deps, { token: ackToken }, atEmail), { ok: false, reason: "USED" });
+  // El aviso leído ya no viaja en el recordatorio.
+  await sendCycleEmail(deps, cycleId, new Date("2026-12-17T21:00:00.000Z"));
+  assert.doesNotMatch(sent[1].html as string, /El lunes empezamos/);
+  const ledger = store.ledger.get(cycleId) as AnyRecord[];
+  assert.ok(ledger.every((row) => !JSON.stringify(row.payload).includes("7:30")), "el texto del aviso no entra al registro");
+});
+
+test("aviso del dueño: un enlace por correo, texto de 3 a 500 caracteres, y vuelve para repartirlo sin entrar al registro", async () => {
+  const { store, sent, deps } = setup();
+  const cycleId = store.addCycle(CYCLE, beforeEmail);
+  await sendCycleEmail(deps, cycleId, atEmail);
+  const token = tokenFor(sent[0].html as string, "Dejar un aviso a la cuadrilla");
+  const preview = (await previewOwnerLink(deps, token, atEmail)) as AnyRecord;
+  assert.deepEqual(preview.notice, { maxLength: 500 });
+  assert.deepEqual(await actOnOwnerLink(deps, { token, message: "no" }, atEmail), { ok: false, reason: "INPUT_INVALID" });
+  const acted = (await actOnOwnerLink(deps, { token, message: "Mañana llega el material a las 8" }, atEmail)) as AnyRecord;
+  assert.equal(acted.ok, true);
+  assert.deepEqual(acted.events, ["owner_notice.published"]);
+  assert.equal(acted.ownerNotice.body, "Mañana llega el material a las 8");
+  assert.equal(acted.ownerNotice.managerUserId, "mgr1");
+  assert.equal(acted.ownerNotice.crewId, "crew1");
+  assert.equal(store.notices[0].author, "OWNER");
+  assert.deepEqual(await actOnOwnerLink(deps, { token, message: "otro aviso más" }, atEmail), { ok: false, reason: "USED" });
+  const ledger = store.ledger.get(cycleId) as AnyRecord[];
+  assert.ok(ledger.every((row) => !JSON.stringify(row.payload).includes("material")));
+});
+
+test("invitación: solo en el primer correo, con la clave dedicada, y sin el correo del dueño en lo guardado", async () => {
+  const { store, sent, deps } = setup();
+  const cycleId = store.addCycle(CYCLE, beforeEmail);
+  (store.cycles.get(cycleId) as AnyRecord).invitation = { workerUserId: "w1", workerName: "Beto" };
+  // Sin clave el correo sale igual, sin invitación.
+  await sendCycleEmail(deps, cycleId, atEmail);
+  assert.doesNotMatch(sent[0].html as string, /owner-invitation/);
+  assert.equal(store.referrals.length, 0);
+
+  const second = setup();
+  const id2 = second.store.addCycle(CYCLE, beforeEmail);
+  (second.store.cycles.get(id2) as AnyRecord).invitation = { workerUserId: "w1", workerName: "Beto" };
+  const withKey = { ...second.deps, referralHashKey: REFERRAL_KEY };
+  await sendCycleEmail(withKey, id2, atEmail);
+  const html = second.sent[0].html as string;
+  assert.match(html, /Beto te invita a SEMSEproject/);
+  const match = html.match(/owner-invitation#t=([A-Za-z0-9_-]+)/);
+  assert.ok(match);
+  assert.equal(second.store.referrals.length, 1);
+  assert.ok(!JSON.stringify(second.store.referrals).includes("owner@example.com"), "solo el HMAC del correo");
+  // El recordatorio no repite la invitación.
+  await sendCycleEmail(withKey, id2, new Date("2026-12-17T21:00:00.000Z"));
+  assert.doesNotMatch(second.sent[1].html as string, /owner-invitation/);
+
+  const token = match[1];
+  const preview = (await previewReferral(withKey, token, atEmail)) as AnyRecord;
+  assert.equal(preview.valid, true);
+  assert.equal(preview.invitedByName, "Beto");
+  assert.deepEqual(await respondReferral(withKey, { token, response: "accept" }, atEmail), { ok: true, status: "ACCEPTED", next: "/register" });
+  assert.deepEqual(await respondReferral(withKey, { token, response: "decline" }, atEmail), { ok: false, reason: "NOT_ACTIVE" });
+});
+
+test("invitación: si el dueño pidió no recibir más, el siguiente ciclo no lo vuelve a invitar", async () => {
+  const { store, sent, deps } = setup();
+  const withKey = { ...deps, referralHashKey: REFERRAL_KEY };
+  const first = store.addCycle(PREVIOUS, new Date("2026-12-10T15:00:00.000Z"), [{ day: "2026-12-11", start: "07:00" }]);
+  (store.cycles.get(first) as AnyRecord).invitation = { workerUserId: "w1", workerName: "Beto" };
+  await sendCycleEmail(withKey, first, new Date("2026-12-10T17:00:00.000Z"));
+  const token = (sent[0].html as string).match(/owner-invitation#t=([A-Za-z0-9_-]+)/)?.[1] as string;
+  assert.deepEqual(await respondReferral(withKey, { token, response: "opt_out" }, new Date("2026-12-10T18:00:00.000Z")), {
+    ok: true,
+    status: "OPTED_OUT",
+    next: null,
+  });
+  const next = store.addCycle(CYCLE, beforeEmail);
+  (store.cycles.get(next) as AnyRecord).invitation = { workerUserId: "w2", workerName: "Carla" };
+  await sendCycleEmail(withKey, next, atEmail);
+  assert.doesNotMatch(sent.at(-1).html as string, /owner-invitation/);
+  const requested = (store.ledger.get(next) as AnyRecord[]).find((row) => row.eventName === "owner_review.requested") as AnyRecord;
+  assert.equal(requested.payload.invitation, "OPTED_OUT");
 });

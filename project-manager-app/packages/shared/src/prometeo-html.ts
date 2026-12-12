@@ -170,6 +170,20 @@ function incompleteReply(source: string): string {
     : "La respuesta quedó incompleta. Vuelve a preguntar y la preparo de nuevo.";
 }
 
+/** La respuesta se cortó: finish_reason length, HTML reparado o el texto de respaldo. */
+export function prometeoReplyWasCutOff(raw: string, finishReason?: string | null): boolean {
+  if (finishReason === "length") return true;
+  const presented = presentPrometeoReply(raw);
+  if (presented.startsWith("La respuesta quedó incompleta") || presented.startsWith("The reply was cut off")) return true;
+  return trailingTagFragment(raw) !== null;
+}
+
+export function continuePrompt(language: "es" | "en"): string {
+  return language === "en"
+    ? "Continue the previous reply from where it was cut off. Do not repeat what was already said."
+    : "Continúa la respuesta anterior desde donde se cortó. No repitas lo que ya dijiste.";
+}
+
 /** HTML listo para pintar, o texto limpio si el HTML o el JSON no se pueden recuperar. */
 export function presentPrometeoReply(input: string): string {
   const trimmed = input.trim();
@@ -288,6 +302,27 @@ function decodeHtml(value: string): string {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&amp;/g, "&");
+}
+
+/** Tablas apiladas bajo 480px. Va en la cáscara de la página, nunca en el HTML del modelo. */
+export const PROMETEO_RESPONSIVE_CSS = [
+  "@media (max-width: 479px) {",
+  ".prometeo-reply table, .prometeo-reply thead, .prometeo-reply tbody, .prometeo-reply tr, .prometeo-reply th, .prometeo-reply td { display: block; width: 100%; box-sizing: border-box; }",
+  ".prometeo-reply tr { border: 1px solid #e5e7eb; border-radius: 8px; margin: 0 0 12px; padding: 4px; }",
+  ".prometeo-reply thead { display: none; }",
+  "}",
+].join("\n");
+
+export function prometeoReplyDocument(bodyHtml: string): string {
+  return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${PROMETEO_RESPONSIVE_CSS}</style></head><body style="margin:0"><div class="prometeo-reply">${bodyHtml}</div></body></html>`;
+}
+
+export function deviceTypeContextLine(deviceType: unknown): string {
+  if (deviceType === "desktop") return "- deviceType: desktop";
+  if (deviceType === "mobile") {
+    return "- deviceType: mobile\n- En móvil prefiere formatos compactos: listas cortas en lugar de tablas anchas.";
+  }
+  return "";
 }
 
 export function prometeoHtmlToPlain(value: string): string {

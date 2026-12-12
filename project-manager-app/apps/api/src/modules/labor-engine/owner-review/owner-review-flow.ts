@@ -24,8 +24,17 @@ import {
   type OrgAuthorityGrant,
   type OwnerDecision,
 } from "./owner-review-decisions.js";
-import { buildOwnerReviewEmail, type EmailLink, type PlanDaySection, type PreviousTimesheet, type TimesheetSection } from "./owner-review-email.js";
+import {
+  buildOwnerReviewEmail,
+  type EmailLink,
+  type InvitationSection,
+  type PlanDaySection,
+  type PreviousTimesheet,
+  type TimesheetSection,
+} from "./owner-review-email.js";
+import { randomUUID } from "node:crypto";
 import { hashOpaqueToken } from "../../../common/opaque-token.js";
+import { createOwnerReferral, referralContactHash, respondToOwnerReferral, type OwnerReferral } from "./owner-referral.js";
 import { OWNER_REVIEW_EVENTS } from "./owner-review.events.js";
 
 export type CycleManifestState = {
@@ -33,6 +42,14 @@ export type CycleManifestState = {
   header: ManifestHeader;
   jsonl: string;
 };
+
+/** Trabajador en cuyo nombre el encargado invita al dueño (primer correo del ciclo). */
+export type CycleInvitation = { workerUserId: string; workerName: string };
+
+/** Aviso del encargado que el dueño todavía no marcó como leído. */
+export type OpenNotice = { id: string; body: string; createdAt: Date };
+
+export type StoredNotice = { id: string; cycleId: string; author: "MANAGER" | "OWNER"; body: string; acknowledgedAt: Date | null };
 
 export type CycleSnapshot = {
   id: string;
@@ -52,6 +69,8 @@ export type CycleSnapshot = {
   manifest: CycleManifestState | null;
   sentCount: number;
   nextSendAt: Date | null;
+  createdByUserId: string;
+  invitation: CycleInvitation | null;
 };
 
 export type StoredLink = OwnerLinkRecord & { id: string };
@@ -75,6 +94,8 @@ export type SendCommit = {
   events: FlowEvent[];
   nextSendAt: Date | null;
   sentAt: Date;
+  /** Invitación nueva que viaja en este correo; se guarda en la misma escritura. */
+  referral?: { record: OwnerReferral; orgId: string; crewId: string } | null;
 };
 
 export interface OwnerReviewStore {
@@ -120,6 +141,20 @@ export interface OwnerReviewStore {
    * `expectedVersion`: una pausa u otra escritura posterior gana y no se deshace.
    */
   recordDelivery(input: { cycleId: string; events: FlowEvent[]; nextSendAt?: Date | null; expectedVersion?: number }): Promise<void>;
+  /** Avisos del encargado sin "Enterado", del más viejo al más nuevo, con tope. */
+  openManagerNotices(cycleId: string, limit: number): Promise<OpenNotice[]>;
+  findNotice(noticeId: string): Promise<StoredNotice | null>;
+  /** Atómico: gasta el enlace y marca el aviso como leído si todavía no lo estaba. */
+  commitNoticeAck(input: { cycleId: string; linkId: string; noticeId: string; usedAt: Date; events: FlowEvent[] }): Promise<boolean>;
+  /** Atómico: gasta el enlace y guarda el aviso que deja el dueño. */
+  commitOwnerNotice(input: { cycleId: string; linkId: string; noticeId: string; body: string; usedAt: Date; events: FlowEvent[] }): Promise<boolean>;
+  /** Atómico: guarda el aviso del encargado y su evento en el registro. */
+  commitManagerNotice(input: { cycleId: string; noticeId: string; body: string; createdByUserId: string; createdAt: Date; events: FlowEvent[] }): Promise<boolean>;
+  /** Invitaciones del tenant al mismo contacto (HMAC del correo), para respetar bajas y aceptaciones. */
+  referralsForContact(tenantId: string, contactHash: string): Promise<OwnerReferral[]>;
+  findReferralByTokenHash(tokenHash: string): Promise<(OwnerReferral & { orgName: string; workerName: string }) | null>;
+  /** Escritura condicional: solo cambia si sigue en SENT. */
+  commitReferralResponse(input: { id: string; status: OwnerReferral["status"]; respondedAt: Date }): Promise<boolean>;
 }
 
 export type MailerInput = {
@@ -141,7 +176,27 @@ export type FlowDeps = {
   mailer: OwnerReviewMailer;
   /** Origen https de la web donde vive /owner-review. */
   webBaseUrl: string;
+  /** Clave HMAC dedicada para el contacto de las invitaciones; sin ella no se invita. */
+  referralHashKey?: string | null;
 };
+
+/** Tope de avisos del encargado que caben en un correo. */
+export const MAX_NOTICES_PER_EMAIL = 5;
+export const NOTICE_MIN_LENGTH = 3;
+export const NOTICE_MAX_LENGTH = 500;
+
+const INVITATION_STEPS: readonly string[] = Object.freeze([
+  "Abre la invitación y elige si quieres crear tu cuenta.",
+  "Crea tu cuenta con este mismo correo.",
+  "Desde tu cuenta verás la planilla y el plan sin esperar el correo del jueves.",
+]);
+
+/** URL pública de la invitación: el token va en el fragmento, igual que los enlaces del correo. */
+export function referralUrl(baseUrl: string, token: string): string {
+  const url = new URL("/owner-invitation", baseUrl);
+  if (url.protocol !== "https:" && url.hostname !== "localhost") throw new Error("invitation links must use https");
+  return `${url.toString()}#t=${token}`;
+}
 
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 /** Si el correo no sale, se vuelve a intentar en este tiempo (o antes, si toca un recordatorio). */
@@ -233,7 +288,7 @@ function issueFor(
   cycle: CycleSnapshot,
   manifestSha256: string,
   sendSeq: number,
-  actions: Array<{ action: OwnerLinkAction; dayKey?: string }>,
+  actions: Array<{ action: OwnerLinkAction; dayKey?: string; noticeId?: string }>,
   now: Date,
 ): IssuedForCycle {
   const records: OwnerLinkRecord[] = [];
@@ -248,12 +303,12 @@ function issueFor(
         sendSeq,
         action: item.action,
         dayKey: item.dayKey ?? null,
-        noticeId: null,
+        noticeId: item.noticeId ?? null,
       },
       now,
     );
     records.push(issued.record);
-    tokens.set(`${item.action}:${item.dayKey ?? ""}`, issued.token);
+    tokens.set(`${item.action}:${item.dayKey ?? item.noticeId ?? ""}`, issued.token);
   }
   return { records, tokens };
 }
@@ -352,7 +407,10 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
   // Si la planilla ya no está pendiente (aprobada o devuelta), un recordatorio solo del plan
   // conserva el manifiesto que el dueño revisó en lugar de reemplazarlo con horas nuevas.
   const manifest = pending.timesheetDays.length > 0 || !cycle.manifest ? await freshManifest(deps.store, cycle, def, now) : cycle.manifest;
-  const actions: Array<{ action: OwnerLinkAction; dayKey?: string }> = [];
+  const notices = await deps.store.openManagerNotices(cycle.id, MAX_NOTICES_PER_EMAIL);
+  const actions: Array<{ action: OwnerLinkAction; dayKey?: string; noticeId?: string }> = [];
+  for (const notice of notices) actions.push({ action: "notice.acknowledge", noticeId: notice.id });
+  actions.push({ action: "notice.post" });
   if (pending.timesheetDays.length > 0) actions.push({ action: "timesheet.approve" }, { action: "timesheet.return" });
   for (const day of pending.planDays) {
     actions.push({ action: "plan.confirm_day", dayKey: day }, { action: "plan.decline_day", dayKey: day }, { action: "plan.change_start", dayKey: day });
@@ -360,6 +418,8 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
   const issued = issueFor(cycle, manifest.sha256, sendSeq, actions, now);
 
   const next = nextReminder(def, progress, now);
+  const invite = await prepareInvitation(deps, cycle, kind, now);
+  if (invite.event) events.push(invite.event);
   const commits: SendCommit[] = [
     {
       cycleId: cycle.id,
@@ -372,6 +432,7 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
       events,
       nextSendAt: next ? next.at : null,
       sentAt: now,
+      referral: invite.referral,
     },
   ];
 
@@ -429,8 +490,13 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
     previousPending,
     timesheet: pending.timesheetDays.length > 0 ? timesheetSection(deps.webBaseUrl, def, manifest, issued, pending.overdue) : null,
     planDays,
-    notices: [],
-    invitation: null,
+    notices: notices.map((notice) => ({
+      title: `Aviso de ${cycle.managerName}`,
+      body: notice.body,
+      acknowledge: link("Enterado", deps.webBaseUrl, issued.tokens.get(`notice.acknowledge:${notice.id}`) as string),
+    })),
+    invitation: invite.section,
+    postNotice: link("Dejar un aviso a la cuadrilla", deps.webBaseUrl, issued.tokens.get("notice.post:") as string),
     manifestJsonl: pending.timesheetDays.length > 0 ? manifest.jsonl : null,
   });
 
@@ -466,6 +532,8 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
           timesheetDays: pending.timesheetDays,
           planDays: pending.planDays,
           includedPreviousCycleIds,
+          noticeIds: notices.map((notice) => notice.id),
+          invitation: invite.outcome,
         },
       },
     ],
@@ -477,6 +545,41 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
   // necesitan su propio horario: sin esto nadie volvería a pedirlas.
   if (!nextSendAt) await handOffReminders(deps, cycle, now);
   return { ok: true, kind, sendSeq, delivered: result.sent, nextSendAt, includedPrevious: includedPreviousCycleIds.length > 0 };
+}
+
+type PreparedInvitation = {
+  section: InvitationSection | null;
+  referral: SendCommit["referral"];
+  event: FlowEvent | null;
+  /** Lo que pasó con la invitación en este envío, para el registro (sin correo ni token). */
+  outcome: "none" | "sent" | "no_key" | "OPTED_OUT" | "ALREADY_ACCEPTED" | "ACTIVE_REFERRAL_EXISTS";
+};
+
+/**
+ * La invitación va solo en el primer correo del ciclo y solo si el encargado la activó.
+ * Respeta bajas y aceptaciones previas del mismo contacto (HMAC del correo, nunca el correo).
+ */
+async function prepareInvitation(deps: FlowDeps, cycle: CycleSnapshot, kind: "weekly" | "reminder", now: Date): Promise<PreparedInvitation> {
+  if (kind !== "weekly" || !cycle.invitation) return { section: null, referral: null, event: null, outcome: "none" };
+  if (!deps.referralHashKey) return { section: null, referral: null, event: null, outcome: "no_key" };
+  const contactHash = referralContactHash(deps.referralHashKey, cycle.ownerEmail);
+  const existing = await deps.store.referralsForContact(cycle.tenantId, contactHash);
+  const decision = createOwnerReferral(
+    existing,
+    { id: randomUUID(), tenantId: cycle.tenantId, workerRef: cycle.invitation.workerUserId, invitedByRef: cycle.createdByUserId, contactHash },
+    now,
+  );
+  if (!decision.ok) return { section: null, referral: null, event: null, outcome: decision.reason as PreparedInvitation["outcome"] };
+  return {
+    section: {
+      invitedByName: cycle.invitation.workerName,
+      steps: [...INVITATION_STEPS],
+      accept: { label: "Ver la invitación", url: referralUrl(deps.webBaseUrl, decision.token) },
+    },
+    referral: { record: decision.referral, orgId: cycle.orgId, crewId: cycle.crewId },
+    event: { eventName: OWNER_REVIEW_EVENTS.referralSent, actor: "system", occurredAt: now, payload: { referralId: decision.referral.id } },
+    outcome: "sent",
+  };
 }
 
 // ── Enlace del dueño ────────────────────────────────────────────────────────
@@ -493,6 +596,8 @@ export type LinkPreview =
       timesheet: { periodLabel: string; workerCount: number; totalHoursLabel: string; complete: boolean; manifestSha256: string; overdue: boolean } | null;
       planDay: { day: string; dayLabel: string; startLabel: string } | null;
       startOptions: string[] | null;
+      /** Aviso del encargado (notice.acknowledge) o límites del aviso del dueño (notice.post). */
+      notice: { body: string; from: string; acknowledged: boolean } | { maxLength: number } | null;
     }
   | { valid: false; reason: LinkProblem };
 
@@ -521,6 +626,14 @@ export async function previewOwnerLink(deps: Pick<FlowDeps, "store">, token: str
   const isTimesheet = stored.action.startsWith("timesheet.");
   const manifest = cycle.manifest;
   const planRow = stored.dayKey ? cycle.progress.plan.find((row) => row.day === stored.dayKey) : undefined;
+  let notice: Extract<LinkPreview, { valid: true }>["notice"] = null;
+  if (stored.action === "notice.acknowledge") {
+    const found = stored.noticeId ? await deps.store.findNotice(stored.noticeId) : null;
+    if (!found || found.cycleId !== cycle.id) return { valid: false, reason: "NOT_FOUND" };
+    notice = { body: found.body, from: cycle.managerName, acknowledged: found.acknowledgedAt !== null };
+  } else if (stored.action === "notice.post") {
+    notice = { maxLength: NOTICE_MAX_LENGTH };
+  }
   return {
     valid: true,
     action: stored.action,
@@ -542,13 +655,17 @@ export async function previewOwnerLink(deps: Pick<FlowDeps, "store">, token: str
       ? { day: planRow.day, dayLabel: dayLabel(planRow.day), startLabel: planRow.plannedStart ? formatClock(planRow.plannedStart) : "por confirmar" }
       : null,
     startOptions: stored.action === "plan.change_start" ? [...START_OPTIONS] : null,
+    notice,
   };
 }
 
-export type ActInput = { token: string; reason?: string; start?: string };
+export type ActInput = { token: string; reason?: string; start?: string; message?: string };
+
+/** Aviso que el dueño dejó; el servicio lo reparte a la cuadrilla y al encargado. No va a la respuesta pública. */
+export type PostedOwnerNotice = { noticeId: string; body: string; tenantId: string; orgId: string; crewId: string; managerUserId: string; orgName: string; ownerFirstName: string };
 
 export type ActOutcome =
-  | { ok: true; action: OwnerLinkAction; events: string[] }
+  | { ok: true; action: OwnerLinkAction; events: string[]; ownerNotice?: PostedOwnerNotice }
   | { ok: false; reason: LinkProblem | "CONFLICT" | "INPUT_INVALID" | string };
 
 function decisionFor(link: StoredLink, input: ActInput, manifestComplete: boolean): OwnerDecision | { error: string } {
@@ -583,6 +700,8 @@ export async function actOnOwnerLink(deps: Pick<FlowDeps, "store">, input: ActIn
   if (!resolved.ok) return { ok: false, reason: resolved.reason };
   const { link: stored, cycle } = resolved;
   const def = cycleDefinition(cycle.cycleDate, cycle.timeZone);
+
+  if (stored.action === "notice.acknowledge" || stored.action === "notice.post") return actOnNotice(deps.store, stored, cycle, input, now);
 
   if (stored.action === "timesheet.approve") {
     const current = await freshManifest(deps.store, cycle, def, now);
@@ -622,6 +741,44 @@ export async function actOnOwnerLink(deps: Pick<FlowDeps, "store">, input: ActIn
   return { ok: true, action: stored.action, events: events.map((event) => event.eventName) };
 }
 
+/** Avisos: no tocan la planilla ni el plan, así que no cambian la versión del ciclo ni su horario. */
+async function actOnNotice(store: OwnerReviewStore, stored: StoredLink, cycle: CycleSnapshot, input: ActInput, now: Date): Promise<ActOutcome> {
+  if (stored.action === "notice.acknowledge") {
+    const notice = stored.noticeId ? await store.findNotice(stored.noticeId) : null;
+    if (!notice || notice.cycleId !== cycle.id || notice.author !== "MANAGER") return { ok: false, reason: "NOT_FOUND" };
+    const events: FlowEvent[] = [
+      { eventName: OWNER_REVIEW_EVENTS.noticeAcknowledged, actor: "owner_link", occurredAt: now, payload: { noticeId: notice.id, sendSeq: stored.sendSeq } },
+    ];
+    const committed = await store.commitNoticeAck({ cycleId: cycle.id, linkId: stored.id, noticeId: notice.id, usedAt: now, events });
+    if (!committed) return { ok: false, reason: "CONFLICT" };
+    return { ok: true, action: stored.action, events: events.map((event) => event.eventName) };
+  }
+  const body = (input.message ?? "").trim();
+  if (body.length < NOTICE_MIN_LENGTH || body.length > NOTICE_MAX_LENGTH) return { ok: false, reason: "INPUT_INVALID" };
+  const noticeId = randomUUID();
+  // El texto no va al registro ni a eventos: solo que hubo un aviso y de quién.
+  const events: FlowEvent[] = [
+    { eventName: OWNER_REVIEW_EVENTS.noticePublished, actor: "owner_link", occurredAt: now, payload: { noticeId, author: "OWNER", sendSeq: stored.sendSeq } },
+  ];
+  const committed = await store.commitOwnerNotice({ cycleId: cycle.id, linkId: stored.id, noticeId, body, usedAt: now, events });
+  if (!committed) return { ok: false, reason: "CONFLICT" };
+  return {
+    ok: true,
+    action: stored.action,
+    events: events.map((event) => event.eventName),
+    ownerNotice: {
+      noticeId,
+      body,
+      tenantId: cycle.tenantId,
+      orgId: cycle.orgId,
+      crewId: cycle.crewId,
+      managerUserId: cycle.createdByUserId,
+      orgName: cycle.orgName,
+      ownerFirstName: cycle.ownerFirstName,
+    },
+  };
+}
+
 /**
  * Las planillas anteriores viajan dentro del correo del ciclo más nuevo y no llevan
  * recordatorios propios. Regla única: cada vez que ese ciclo queda sin horario (último
@@ -656,4 +813,60 @@ export async function pauseCycleReminders(deps: Pick<FlowDeps, "store">, cycleId
   // La pausa es de este ciclo; una planilla anterior sin pausar que viajaba con él sigue su curso.
   await handOffReminders(deps, cycle, now);
   return { ok: true };
+}
+
+/** El encargado deja un aviso para el dueño; viaja en el siguiente correo del ciclo. */
+export async function addManagerNotice(
+  deps: Pick<FlowDeps, "store">,
+  input: { cycleId: string; body: string; userId: string },
+  now: Date,
+): Promise<{ ok: true; noticeId: string } | { ok: false; reason: "NOT_FOUND" | "SETTLED" | "INPUT_INVALID" | "CONFLICT" }> {
+  const cycle = await deps.store.getCycle(input.cycleId);
+  if (!cycle) return { ok: false, reason: "NOT_FOUND" };
+  if (cycle.status === "SETTLED") return { ok: false, reason: "SETTLED" };
+  const body = input.body.trim();
+  if (body.length < NOTICE_MIN_LENGTH || body.length > NOTICE_MAX_LENGTH) return { ok: false, reason: "INPUT_INVALID" };
+  const noticeId = randomUUID();
+  const committed = await deps.store.commitManagerNotice({
+    cycleId: cycle.id,
+    noticeId,
+    body,
+    createdByUserId: input.userId,
+    createdAt: now,
+    events: [{ eventName: OWNER_REVIEW_EVENTS.noticePublished, actor: "manager", occurredAt: now, payload: { noticeId, author: "MANAGER" } }],
+  });
+  if (!committed) return { ok: false, reason: "CONFLICT" };
+  return { ok: true, noticeId };
+}
+
+// ── Invitación (página /owner-invitation, sin sesión) ──────────────────────
+
+export type ReferralPreview =
+  | { valid: true; invitedByName: string; orgName: string; expiresAt: Date }
+  | { valid: false; reason: "NOT_FOUND" | "EXPIRED" | "NOT_ACTIVE" };
+
+export async function previewReferral(deps: Pick<FlowDeps, "store">, token: string, now: Date): Promise<ReferralPreview> {
+  const referral = await deps.store.findReferralByTokenHash(hashOpaqueToken(token));
+  if (!referral) return { valid: false, reason: "NOT_FOUND" };
+  if (referral.status !== "SENT") return { valid: false, reason: "NOT_ACTIVE" };
+  if (now.getTime() >= referral.expiresAt.getTime()) return { valid: false, reason: "EXPIRED" };
+  return { valid: true, invitedByName: referral.workerName, orgName: referral.orgName, expiresAt: referral.expiresAt };
+}
+
+/**
+ * Aceptar lleva a crear la cuenta en /register (rol por defecto, sin el correo en la URL).
+ * "No por ahora" cierra esta invitación; "no volver a invitar" bloquea las siguientes del mismo contacto.
+ */
+export async function respondReferral(
+  deps: Pick<FlowDeps, "store">,
+  input: { token: string; response: "accept" | "decline" | "opt_out" },
+  now: Date,
+): Promise<{ ok: true; status: OwnerReferral["status"]; next: "/register" | null } | { ok: false; reason: "NOT_FOUND" | "EXPIRED" | "NOT_ACTIVE" | "TOKEN_MISMATCH" | "CONFLICT" }> {
+  const referral = await deps.store.findReferralByTokenHash(hashOpaqueToken(input.token));
+  if (!referral) return { ok: false, reason: "NOT_FOUND" };
+  const decision = respondToOwnerReferral(referral, input.token, input.response, now);
+  if (!decision.ok) return { ok: false, reason: decision.reason };
+  const committed = await deps.store.commitReferralResponse({ id: referral.id, status: decision.referral.status, respondedAt: now });
+  if (!committed) return { ok: false, reason: "CONFLICT" };
+  return { ok: true, status: decision.referral.status, next: decision.referral.status === "ACCEPTED" ? "/register" : null };
 }

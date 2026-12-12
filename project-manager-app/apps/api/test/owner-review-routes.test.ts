@@ -6,8 +6,13 @@ import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import { IS_PUBLIC_KEY } from "../dist/common/public.decorator.js";
 import { REQUIRED_PERMISSIONS_KEY } from "../dist/common/permissions.decorator.js";
 import { RATE_LIMIT_TIER_KEY } from "../dist/common/rate-limit-tiers.js";
-import { OrgOwnerReviewController, OwnerReviewLinkController, OwnerReviewSchedulerController } from "../dist/modules/labor-engine/owner-review/owner-review.controller.js";
-import { OwnerReviewService, resolveOwnerReviewWebBase, summarizeTimesheet } from "../dist/modules/labor-engine/owner-review/owner-review.service.js";
+import {
+  OrgOwnerReviewController,
+  OwnerReferralController,
+  OwnerReviewLinkController,
+  OwnerReviewSchedulerController,
+} from "../dist/modules/labor-engine/owner-review/owner-review.controller.js";
+import { OwnerReviewService, resolveOwnerReferralHashKey, resolveOwnerReviewWebBase, summarizeTimesheet } from "../dist/modules/labor-engine/owner-review/owner-review.service.js";
 
 type Ctor = { prototype: Record<string, unknown>; name: string };
 
@@ -33,7 +38,7 @@ test("rutas del dueño: públicas (la autorización es el token), en el nivel de
 
 test("rutas del encargado: todas exigen org:labor:manage y ninguna es pública", () => {
   const routes = handlers(OrgOwnerReviewController as Ctor).sort();
-  assert.deepEqual(routes, ["create", "get", "list", "pause", "send"]);
+  assert.deepEqual(routes, ["businessIdentity", "create", "get", "invitation", "list", "notice", "pause", "send"]);
   for (const handler of routes) {
     assert.deepEqual(meta(OrgOwnerReviewController as Ctor, handler, REQUIRED_PERMISSIONS_KEY), ["org:labor:manage"], handler);
     assert.notEqual(meta(OrgOwnerReviewController as Ctor, handler, IS_PUBLIC_KEY), true, handler);
@@ -46,7 +51,7 @@ test("con el flag apagado todo responde 404 y el barrido no hace nada", async ()
   delete process.env.SEMSE_OWNER_EMAIL_APPROVAL_ENABLED;
   try {
     const untouchable = new Proxy({}, { get: () => { throw new Error("must not be called while the flag is off"); } });
-    const service = new OwnerReviewService(untouchable as never, untouchable as never, untouchable as never, untouchable as never, untouchable as never);
+    const service = new OwnerReviewService(untouchable as never, untouchable as never, untouchable as never, untouchable as never, untouchable as never, untouchable as never);
     const actor = { tenantId: "t1", userId: "u1" };
     await assert.rejects(service.preview("x".repeat(43)), NotFoundException);
     await assert.rejects(service.act({ token: "x".repeat(43) }), NotFoundException);
@@ -54,6 +59,11 @@ test("con el flag apagado todo responde 404 y el barrido no hace nada", async ()
     await assert.rejects(service.listCycles(actor, "o1", undefined), NotFoundException);
     await assert.rejects(service.sendNow(actor, "o1", "c1", "r1"), NotFoundException);
     await assert.rejects(service.pauseReminders(actor, "o1", "c1", "r1"), NotFoundException);
+    await assert.rejects(service.postNotice(actor, "o1", "c1", "hola equipo", "r1"), NotFoundException);
+    await assert.rejects(service.setInvitation(actor, "o1", "c1", null, "r1"), NotFoundException);
+    await assert.rejects(service.prepareBusinessIdentity(actor, "o1", "c1", { ein: "12-3456789", declaredLegalName: "Demo LLC" }, "r1"), NotFoundException);
+    await assert.rejects(service.referralPreview("x".repeat(43)), NotFoundException);
+    await assert.rejects(service.referralRespond({ token: "x".repeat(43), response: "accept" }), NotFoundException);
     await assert.rejects(
       service.createCycle(actor, "o1", { crewId: "c", cycleDate: "2026-12-17", owner: { email: "owner@example.com", firstName: "Alex" }, plan: [] }, "r1"),
       NotFoundException,
@@ -98,4 +108,17 @@ test("resumen de la hoja de horas para la lista del encargado", () => {
   assert.equal(summarizeTimesheet(sheet("APPROVED", "APPROVED")), "APPROVED");
   assert.equal(summarizeTimesheet(sheet("APPROVED", "PENDING")), "PENDING");
   assert.equal(summarizeTimesheet(sheet("PENDING", "RETURNED")), "RETURNED");
+});
+
+test("invitación: rutas públicas en el nivel de invitaciones; la clave dedicada exige 32 caracteres", () => {
+  assert.equal(Reflect.getMetadata("path", OwnerReferralController), "v1/owner-referral");
+  const routes = handlers(OwnerReferralController as Ctor).sort();
+  assert.deepEqual(routes, ["preview", "respond"]);
+  for (const handler of routes) {
+    assert.equal(meta(OwnerReferralController as Ctor, handler, IS_PUBLIC_KEY), true, handler);
+    assert.equal((meta(OwnerReferralController as Ctor, handler, RATE_LIMIT_TIER_KEY) as { tier: string }).tier, "invite", handler);
+  }
+  assert.equal(resolveOwnerReferralHashKey({}), null);
+  assert.equal(resolveOwnerReferralHashKey({ SEMSE_OWNER_REFERRAL_HASH_KEY: "corta" }), null);
+  assert.equal(resolveOwnerReferralHashKey({ SEMSE_OWNER_REFERRAL_HASH_KEY: "x".repeat(32) }), "x".repeat(32));
 });

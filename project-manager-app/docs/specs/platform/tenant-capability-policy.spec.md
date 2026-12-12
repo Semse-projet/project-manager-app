@@ -137,7 +137,7 @@ Para cada petición o trabajo que actúa en nombre de un tenant:
 | `fieldops.daily-report` | Parte diario: crear, enviar, revisar | `daily-reports.controller.ts` |
 | `notifications.ops` | Notificaciones del flujo y token push del dispositivo | `notifications:read`; `push-notifications.controller.ts` |
 | `audit.system-write` | Escritura de auditoría por el sistema | sin ruta; la lectura por el dueño llega con T-04 |
-| `audit.org-read` | Lectura y descarga de la auditoría de su org por el dueño (T-06, `core.org-audit-export`) | `GET /v1/organizations/:orgId/audit` y `/export`; añadida en la rama de integración T-10 |
+| `audit.org-read` | Lectura y descarga de la auditoría de su org por el dueño (T-06, `core.org-audit-export`) | `GET /v1/organizations/:orgId/audit` y `/export` |
 
 Denegado por defecto, sin lista negra que mantener: agentes y ejecuciones
 (`agents:run:*`, `autonomy:*`), Prometeo (chat, copiloto, misión, sesiones en vivo),

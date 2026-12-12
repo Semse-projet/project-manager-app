@@ -21,6 +21,10 @@
     "./verifiers": {
       "types": "./dist/verifiers.d.ts",
       "default": "./dist/verifiers.js"
+    },
+    "./business-identity": {
+      "types": "./dist/business-identity.d.ts",
+      "default": "./dist/business-identity.js"
     }
   },
   "scripts": {

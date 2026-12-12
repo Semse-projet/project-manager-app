@@ -61,7 +61,7 @@ export class GlmProvider {
       throw new Error(`GLM API ${resp.status}: ${err.slice(0, 200)}`);
     }
 
-    const json = (await resp.json()) as { choices: Array<{ message: { content: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+    const json = (await resp.json()) as { choices: Array<{ finish_reason?: string; message: { content: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };
     const output = json.choices[0]?.message.content ?? "";
 
     this.logger.log(`[glm] model=${this.modelName} tokens=${json.usage?.completion_tokens ?? 0} latency=${Date.now() - start}ms`);
@@ -69,7 +69,7 @@ export class GlmProvider {
     return {
       output, provider: "glm", modelSlug: this.modelSlug, modelName: this.modelName,
       inputTokens: json.usage?.prompt_tokens, outputTokens: json.usage?.completion_tokens,
-      latencyMs: Date.now() - start, success: true,
+      latencyMs: Date.now() - start, success: true, finishReason: json.choices[0]?.finish_reason,
     };
   }
 }
