@@ -286,6 +286,10 @@ model OrgInvitation {
   canceledByUserId String?
   cancelReason     String?
   lastSentAt       DateTime?
+  // T-08 (core.org-invitations-roles): puesto y responsabilidades descriptivos;
+  // no otorgan permisos (salen del rol). Aditivos y anulables.
+  jobTitle         String?
+  responsibilities String?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   org              Org       @relation(fields: [orgId], references: [id], onDelete: Cascade)
@@ -663,7 +667,6 @@ model BusinessEngagement {
   @@index([userId, status])
 }
 
-
 model User {
   id                                  String                        @id @default(cuid())
   email                               String                        @unique
@@ -1015,18 +1018,21 @@ model RolePermission {
 }
 
 model Membership {
-  userId    String
-  orgId     String
-  roleId    String
+  userId           String
+  orgId            String
+  roleId           String
   // INVITED | ACTIVE | SUSPENDED | REVOKED — WS-01C org-context slice 1
   // (docs/architecture/ADR-040). Only ACTIVE memberships authorize login/org
   // selection or count toward @semse/users:me/capabilities; additive column,
   // backfilled ACTIVE for every pre-existing row.
-  status    String   @default("ACTIVE")
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  org       Org      @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  role      Role     @relation(fields: [roleId], references: [id], onDelete: Restrict)
-  createdAt DateTime @default(now())
+  status           String   @default("ACTIVE")
+  // T-08: puesto y responsabilidades copiados de la invitación al aceptarse (descriptivos).
+  jobTitle         String?
+  responsibilities String?
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  org              Org      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  role             Role     @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  createdAt        DateTime @default(now())
 
   @@id([userId, orgId, roleId])
 }
@@ -1603,7 +1609,7 @@ model AgentApproval {
   executionError      String?   @db.VarChar(500)
   executionId         String?
 
-  tenant            Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, status, requestedAt])
   @@index([tenantId, runId])
@@ -2811,7 +2817,7 @@ model PrometeoDocument {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  tenant Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   chunks DocumentChunk[]
   grants PrometeoDocumentGrant[]
 
@@ -5811,7 +5817,6 @@ model WorkerVerificationEvent {
   @@index([tenantId, userId, occurredAt])
 }
 
- 
 /// Evidence-preserving, provider-neutral signature dispatch journal.
 /// External side effects MUST be checkpointed and never auto-retried on ambiguous failures.
 /// No FK cascade: contract/tenant deletion must not silently erase signature dispatch audit.
@@ -5838,29 +5843,28 @@ model SignatureDispatchOutbox {
 /// provider/PDF/certificate verification + policy workflow promotes them.
 /// This table has NO status capable of independently authorizing escrow.
 model ContractSignatureEvidenceCandidate {
-  id                      String   @id @default(cuid())
-  tenantId                String
-  connectionId            String
-  contractId              String
-  providerId              String
-  externalRequestId       String
-  documentVersionSha256   String
-  signedPdfSha256         String
-  certificateSha256       String
-  auditLogSha256          String
-  signedPdfRef            String
-  certificateRef          String
-  auditLogRef             String
-  signerProofsJson        Json
-  status                  String   @default("PENDING_VERIFICATION")
-  createdAt               DateTime @default(now())
+  id                    String   @id @default(cuid())
+  tenantId              String
+  connectionId          String
+  contractId            String
+  providerId            String
+  externalRequestId     String
+  documentVersionSha256 String
+  signedPdfSha256       String
+  certificateSha256     String
+  auditLogSha256        String
+  signedPdfRef          String
+  certificateRef        String
+  auditLogRef           String
+  signerProofsJson      Json
+  status                String   @default("PENDING_VERIFICATION")
+  createdAt             DateTime @default(now())
 
   // Do not silently replace an existing candidate for the same envelope.
   // Retain raw signed artifacts in scoped private immutable storage.
   @@unique([tenantId, connectionId, providerId, externalRequestId, contractId, documentVersionSha256], map: "SignatureEvidenceCandidate_scope_uniq")
   @@index([tenantId, contractId, createdAt], map: "SignatureEvidenceCandidate_contract_idx")
 }
-
 
 /// Authoritative execution proof is separate from unverified legacy timestamps.
 /// There is intentionally NO HTTP create endpoint and NO automatic promotion
@@ -5926,7 +5930,6 @@ model ContractSignerStepUpReceipt {
   @@index([tenantId, contractId, revokedAt], map: "ContractSignerStepUpReceipt_contract_idx")
 }
 
- 
 /// T-008: globally scoped durable control for storage write admission.
 /// This schema alone does not enable runtime enforcement or FROZEN transitions.
 model StorageWriteGate {
@@ -5960,7 +5963,6 @@ model StorageWriteOperation {
   @@index([scope, epoch], map: "StorageWriteOperation_scope_epoch_idx")
 }
 
- 
 /// T-008: append-only journal for audited phase changes; no public route.
 model StorageWriteGateAudit {
   id                String           @id @db.Uuid
