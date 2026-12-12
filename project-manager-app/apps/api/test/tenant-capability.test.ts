@@ -212,6 +212,8 @@ modules/daily-reports/daily-reports.controller.ts#CrewDailyReportsController.exp
 modules/daily-reports/daily-reports.controller.ts#CrewDailyReportsController.generate=fieldops.daily-report
 modules/daily-reports/daily-reports.controller.ts#CrewDailyReportsController.get=fieldops.daily-report
 modules/daily-reports/daily-reports.controller.ts#CrewDailyReportsController.list=fieldops.daily-report
+modules/daily-reports/daily-reports.controller.ts#DailyReportReviewController.declareExternalReview=fieldops.daily-report
+modules/daily-reports/daily-reports.controller.ts#DailyReportReviewController.getExternalReview=fieldops.daily-report
 modules/daily-reports/daily-reports.controller.ts#DailyReportReviewController.publish=fieldops.daily-report
 modules/daily-reports/daily-reports.controller.ts#DailyReportReviewController.review=fieldops.daily-report
 modules/labor-engine/labor-engine.controller.ts#LaborEngineController.createManual=fieldops.time

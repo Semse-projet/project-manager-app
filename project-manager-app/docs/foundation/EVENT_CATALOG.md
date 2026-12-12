@@ -646,3 +646,4 @@ Spec: `docs/specs/core/worksite-location-binding.spec.md`. Ningún evento lleva 
 - `daily_report.returned`
 - `daily_report.published`
 - `daily_report.exported` (T-05, spec `core.daily-reports-export`: auditoría de cada descarga CSV de un parte publicado; afterJson = format, contentHash, fileSha256, rows; sin datos personales)
+- `daily_report.external_review_declared` — el encargado declara que el dueño revisó un parte PUBLISHED fuera de SEMSE (no es firma digital del dueño; spec core.daily-reports-external-review)
