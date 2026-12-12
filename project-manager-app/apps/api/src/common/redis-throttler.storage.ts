@@ -1,6 +1,11 @@
-import { Logger, type OnApplicationShutdown } from "@nestjs/common";
+import { Logger, ServiceUnavailableException, type OnApplicationShutdown } from "@nestjs/common";
 import { ThrottlerStorageService, type ThrottlerStorage } from "@nestjs/throttler";
 import { Redis } from "ioredis";
+import {
+  failsClosedOnStoreOutage,
+  recordRateLimitRedisUnavailable,
+  tierFromKey
+} from "./rate-limit-tiers.js";
 
 type ThrottlerStorageRecord = Awaited<ReturnType<ThrottlerStorage["increment"]>>;
 
@@ -13,9 +18,14 @@ type ThrottlerStorageRecord = Awaited<ReturnType<ThrottlerStorage["increment"]>>
  * Fixed window per key + throttler, with an optional block once the limit is
  * exceeded, matching the semantics of the stock ThrottlerStorageService.
  *
- * Failure policy: if Redis is unreachable or slow, the request is counted in
- * the in-memory store instead, so a Redis outage degrades rate limiting to the
- * previous per-replica behaviour rather than taking the API down.
+ * Failure policy (SEC-04): if Redis is unreachable or slow, requests of the
+ * auth, invite, ai and finance tiers are refused with 503 in production
+ * (RATE_LIMIT_FAIL_CLOSED_TIERS), because per-replica memory counters would
+ * multiply their limit by the replica count and reset on every deploy. Every
+ * other request is counted in the in-memory store, so a Redis outage degrades
+ * the rest of the API to the previous per-replica behaviour rather than
+ * taking it down. Both paths log `rate_limit_redis_unavailable` and bump the
+ * `semse_rate_limit_redis_unavailable_total{tier,outcome}` counter.
  */
 
 const INCREMENT_SCRIPT = `
@@ -39,7 +49,16 @@ return { hits, ttl, blocked }
 
 type ScriptClient = {
   eval(script: string, numKeys: number, ...args: (string | number)[]): Promise<unknown>;
+  /** ioredis connection state; absent on test doubles. */
+  status?: string;
+  once?(event: string, listener: () => void): unknown;
+  off?(event: string, listener: () => void): unknown;
 };
+
+// While the first connection is still being established, commands would fail
+// immediately (enableOfflineQueue: false) and a cold replica would answer 503
+// to its first fail-closed burst. Wait for it, bounded, instead.
+const CONNECTING_STATES = new Set(["wait", "connecting", "connect"]);
 
 export const RATE_LIMIT_KEY_PREFIX = "semse:throttle:";
 
@@ -47,10 +66,12 @@ export class RedisThrottlerStorage implements ThrottlerStorage, OnApplicationShu
   private readonly logger = new Logger(RedisThrottlerStorage.name);
   private readonly fallback = new ThrottlerStorageService();
   private lastFailureLoggedAt = 0;
+  private readyPromise: Promise<void> | undefined;
 
   constructor(
     private readonly client: ScriptClient & { disconnect?: () => void },
-    private readonly prefix = RATE_LIMIT_KEY_PREFIX
+    private readonly prefix = RATE_LIMIT_KEY_PREFIX,
+    private readonly readyTimeoutMs = 2_000
   ) {}
 
   async increment(
@@ -63,6 +84,7 @@ export class RedisThrottlerStorage implements ThrottlerStorage, OnApplicationShu
     const hitsKey = `${this.prefix}${throttlerName}:${key}`;
     const blockKey = `${hitsKey}:blocked`;
     try {
+      await this.waitUntilReady();
       const result = (await this.client.eval(
         INCREMENT_SCRIPT,
         2,
@@ -80,9 +102,37 @@ export class RedisThrottlerStorage implements ThrottlerStorage, OnApplicationShu
         timeToBlockExpire: Math.ceil(blockedMs / 1000)
       };
     } catch (error) {
-      this.logFailure(error);
+      const tier = tierFromKey(key);
+      if (failsClosedOnStoreOutage(tier)) {
+        recordRateLimitRedisUnavailable(tier!, "fail_closed");
+        this.logFailure(error, `refusing ${tier} tier with 503`);
+        throw new ServiceUnavailableException("Rate limiting temporarily unavailable, retry shortly");
+      }
+      recordRateLimitRedisUnavailable(tier ?? "default", "memory_fallback");
+      this.logFailure(error, "falling back to in-memory counters");
       return this.fallback.increment(key, ttl, limit, blockDuration, throttlerName);
     }
+  }
+
+  private waitUntilReady(): Promise<void> | void {
+    const client = this.client;
+    if (!client.status || !CONNECTING_STATES.has(client.status) || !client.once) return;
+    this.readyPromise ??= new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        client.off?.("ready", done);
+        client.off?.("end", done);
+        client.off?.("close", done);
+        this.readyPromise = undefined;
+        resolve();
+      };
+      const timer = setTimeout(done, this.readyTimeoutMs);
+      timer.unref?.();
+      client.once!("ready", done);
+      client.once!("end", done);
+      client.once!("close", done);
+    });
+    return this.readyPromise;
   }
 
   onApplicationShutdown(): void {
@@ -90,12 +140,12 @@ export class RedisThrottlerStorage implements ThrottlerStorage, OnApplicationShu
     this.client.disconnect?.();
   }
 
-  private logFailure(error: unknown): void {
+  private logFailure(error: unknown, action: string): void {
     const now = Date.now();
     if (now - this.lastFailureLoggedAt < 60_000) return;
     this.lastFailureLoggedAt = now;
     this.logger.warn(
-      `rate_limit_redis_unavailable: falling back to in-memory counters (${error instanceof Error ? error.message : String(error)})`
+      `rate_limit_redis_unavailable: ${action} (${error instanceof Error ? error.message : String(error)})`
     );
   }
 }

@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Logger, Param, Post, Query, Req, Patch } from "@nestjs/common";
-import { SkipThrottle } from "@nestjs/throttler";
 import { agentCatalog } from "@semse/agents";
 import {
   agentApprovalDecisionSchema,
@@ -22,6 +21,7 @@ import { PlanTemplatesService } from "./plan-templates.service.js";
 import { ProjectCopilotHarness } from "./harnesses/project-copilot.harness.js";
 import type { ProjectCopilotHarnessInput } from "./harnesses/project-copilot.types.js";
 import { PlanModeService } from "./plan-mode.service.js";
+import { RateLimitTier } from "../../common/rate-limit-tiers.js";
 
 const claimedJobContextSchema = z.object({
   workerId: z.string().min(1),
@@ -329,9 +329,17 @@ export class AgentsController {
   }
 
   // ── Runs ──────────────────────────────────────────────────────────────────
+  // SEC-04: these endpoints used @SkipThrottle() so workers (claim, start,
+  // heartbeat, claimed-job-context, complete, fail, reclaim) and the runs list
+  // UI poll were never limited. They now use the "worker" tier: 600 req/min
+  // per identity and per endpoint (RATE_LIMIT_WORKER_LIMIT), far above a
+  // worker's real rate (BullMQ concurrency 1–2, one heartbeat per run every
+  // SEMSE_HEARTBEAT_MS), and it never fails closed when Redis is down, so
+  // worker throughput is unchanged while a leaked token can no longer hammer
+  // them without bound.
 
   @Get("runs")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:create")
   async listRuns(@Req() req: { headers?: Record<string, unknown> }) {
     const actor = resolveRequestContext(req);
@@ -357,7 +365,7 @@ export class AgentsController {
   }
 
   @Get("runs/:runId/worker")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   // AGENT_RUNNER has only claim/execute; do not grant broad WORKER management.
   @RequirePermissions("agents:run:claim")
   async workerDetail(@Req() req: { headers?: Record<string, unknown> }, @Param("runId") runId: string) {
@@ -407,7 +415,7 @@ export class AgentsController {
   }
 
   @Post("runs/claim")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:claim")
   async claim(@Req() req: { headers?: Record<string, unknown> }, @Body() body: Record<string, unknown>) {
     const parsed = claimAgentRunSchema.safeParse(body);
@@ -437,7 +445,7 @@ export class AgentsController {
   }
 
   @Post("runs/reclaim-stale")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:claim")
   async reclaimStale(@Req() req: { headers?: Record<string, unknown> }, @Body() body: Record<string, unknown>) {
     const parsed = reclaimSchema.safeParse(body);
@@ -500,7 +508,7 @@ export class AgentsController {
   }
 
   @Post("runs/:runId/start")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:execute")
   async start(@Req() req: { headers?: Record<string, unknown> }, @Param("runId") runId: string, @Body() body: unknown) {
     const parsed = parseWithSchema(startRunSchema, body ?? {});
@@ -534,7 +542,7 @@ export class AgentsController {
   }
 
   @Post("runs/:runId/heartbeat")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:execute")
   async heartbeat(
     @Req() req: { headers?: Record<string, unknown> },
@@ -562,7 +570,7 @@ export class AgentsController {
   }
 
   @Post("runs/:runId/claimed-job-context")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:execute")
   async claimedJobContext(
     @Req() req: { headers?: Record<string, unknown> },
@@ -595,7 +603,7 @@ export class AgentsController {
   }
 
   @Post("runs/:runId/complete")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:execute")
   async complete(
     @Req() req: { headers?: Record<string, unknown> },
@@ -621,7 +629,7 @@ export class AgentsController {
   }
 
   @Post("runs/:runId/fail")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:execute")
   async fail(
     @Req() req: { headers?: Record<string, unknown> },

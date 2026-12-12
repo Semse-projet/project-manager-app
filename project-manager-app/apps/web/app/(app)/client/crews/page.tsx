@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { HardHat } from "lucide-react";
+import { HardHat, MailCheck } from "lucide-react";
 import { CrewsWorkspace } from "../../../../components/crews/CrewsWorkspace";
 
 // Spec: docs/specs/core/crews-worksites.spec.md (APPROVED 2026-11-12).
@@ -33,6 +33,13 @@ export default function ClientCrewsPage() {
               Organiza tus equipos de campo: obras, cuadrillas, supervisores y miembros.
             </p>
           </div>
+          <Link
+            href="/client/owner-review"
+            style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 6, color: "var(--brand)", fontSize: 13, fontWeight: 700, textDecoration: "none" }}
+          >
+            <MailCheck size={15} aria-hidden />
+            Confirmación del dueño →
+          </Link>
         </div>
       </header>
       <CrewsWorkspace />

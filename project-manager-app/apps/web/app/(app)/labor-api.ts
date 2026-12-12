@@ -17,11 +17,12 @@ async function fetchLabor<T>(path: string, init?: RequestInit): Promise<T> {
   return json.data;
 }
 
-async function mutateLabor<T>(path: string, body?: unknown, method = "POST"): Promise<T> {
+async function mutateLabor<T>(path: string, body?: unknown, method = "POST", signal?: AbortSignal): Promise<T> {
   return fetchLabor<T>(path, {
     method,
     headers: { "content-type": "application/json" },
     body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal,
   });
 }
 
@@ -77,6 +78,8 @@ export type WeeklySummaryView = {
   totalHours: number;
   totalEntries: number;
   byDay: { date: string; minutes: number }[];
+  byProject?: { jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[];
+  previousByProject?: { jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[];
   previousWeekMinutes: number;
   changePercent: number | null;
 };
@@ -89,6 +92,18 @@ export type MonthlySummaryView = {
   totalHours: number;
   totalEntries: number;
   byDay: { date: string; minutes: number }[];
+  byProject?: { jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[];
+  byDayProject?: { date: string; jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[];
+  previousMonthMinutes?: number;
+  previousByProject?: { jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[];
+  latestEntry?: {
+    startedAt: string;
+    endedAt: string | null;
+    durationMinutes: number | null;
+    jobId: string | null;
+    freeProjectId: string | null;
+    purpose: string;
+  } | null;
 };
 
 export type LaborChatResponse = {
@@ -220,18 +235,35 @@ export async function fetchLaborEntries(params?: {
 
 // ── Summaries ─────────────────────────────────────────────────────────────────
 
-export async function fetchWeeklySummary(weekOffset = 0): Promise<WeeklySummaryView> {
-  return fetchLabor<WeeklySummaryView>(`/api/semse/labor/summary/week?offset=${weekOffset}`);
+export function deviceTimeZone(): string {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return zone && zone.length > 0 ? zone : "UTC";
+  } catch {
+    return "UTC";
+  }
 }
 
-export async function fetchMonthlySummary(): Promise<MonthlySummaryView> {
-  return fetchLabor<MonthlySummaryView>("/api/semse/labor/summary/month");
+export async function fetchWeeklySummary(weekOffset = 0, timeZone = deviceTimeZone()): Promise<WeeklySummaryView> {
+  const qs = new URLSearchParams({ offset: String(weekOffset), tz: timeZone });
+  return fetchLabor<WeeklySummaryView>(`/api/semse/labor/summary/week?${qs.toString()}`);
+}
+
+export async function fetchMonthlySummary(timeZone = deviceTimeZone()): Promise<MonthlySummaryView> {
+  const qs = new URLSearchParams({ tz: timeZone });
+  return fetchLabor<MonthlySummaryView>(`/api/semse/labor/summary/month?${qs.toString()}`);
 }
 
 // ── Chat (Cronos, vía Ollama local) ────────────────────────────────────────────
 
-export async function sendLaborChatMessage(message: string, threadId?: string): Promise<LaborChatResponse> {
-  return mutateLabor<LaborChatResponse>("/api/semse/labor/chat", { message, threadId });
+export async function sendLaborChatMessage(
+  message: string,
+  threadId?: string,
+  locale?: "es" | "en",
+  timeZone = deviceTimeZone(),
+  signal?: AbortSignal,
+): Promise<LaborChatResponse> {
+  return mutateLabor<LaborChatResponse>("/api/semse/labor/chat", { message, threadId, locale, timeZone }, "POST", signal);
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

@@ -133,7 +133,15 @@ export class MetricsService {
       "# TYPE semse_event_consumer_dead_letter_total counter",
       "# HELP semse_product_intelligence_ingest_rejections_total Product Intelligence ingest batches rejected with 400, by reason",
       "# TYPE semse_product_intelligence_ingest_rejections_total counter",
+      "# HELP semse_rate_limit_redis_unavailable_total Rate-limit checks that could not reach Redis, by tier and outcome (fail_closed = 503, memory_fallback = per-replica counter)",
+      "# TYPE semse_rate_limit_redis_unavailable_total counter",
     ];
+
+    for (const { tier, outcome, count } of rateLimitRedisUnavailableSnapshot()) {
+      lines.push(
+        `semse_rate_limit_redis_unavailable_total{tier="${escapePrometheusLabel(tier)}",outcome="${escapePrometheusLabel(outcome)}"} ${count}`,
+      );
+    }
 
     for (const [key, value] of this.eventConsumerAttempts.entries()) {
       const [consumer, outcome] = key.split("\u0000");
@@ -189,4 +197,21 @@ function escapePrometheusLabel(value: string): string {
     .replace(/\\/g, "\\\\")
     .replace(/"/g, '\\"')
     .replace(/\n/g, "\\n");
+}
+
+/**
+ * SEC-04: rate_limit_redis_unavailable counts are kept by the throttler
+ * storage (common/rate-limit-tiers.ts), which is built before Nest's DI.
+ * Shared through a global registry so this file stays import-free (tests load
+ * it straight from src with node's strip-types loader).
+ */
+const RATE_LIMIT_REDIS_UNAVAILABLE_REGISTRY = Symbol.for("semse.metrics.rateLimitRedisUnavailable");
+
+function rateLimitRedisUnavailableSnapshot(): Array<{ tier: string; outcome: string; count: number }> {
+  const registry = (globalThis as Record<symbol, unknown>)[RATE_LIMIT_REDIS_UNAVAILABLE_REGISTRY];
+  if (!(registry instanceof Map)) return [];
+  return [...(registry as Map<string, number>).entries()].map(([key, count]) => {
+    const [tier, outcome] = key.split("\u0000");
+    return { tier: tier ?? "", outcome: outcome ?? "", count };
+  });
 }

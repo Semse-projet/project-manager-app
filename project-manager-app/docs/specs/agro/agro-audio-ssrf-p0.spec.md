@@ -67,6 +67,8 @@ P4: Si un consumidor legacy instancia HttpUrlStorageReader y llama readBuffer, l
 
 P5: Un usuario no autorizado sigue rechazado antes del análisis de evidencias. Enmienda #911 (2026-11-24): una foto que solo tiene `fileUrl` ya no se reenvía a vision-service. Ese servicio descarga `imageUrl`, así que reenviarla reabría el mismo SSRF que el ASR. La propuesta de texto sigue; `visionSignals` queda vacío hasta que exista un asset de storage autorizado. Las URLs de visualización siguen pudiendo persistirse; este slice no las descarga.
 
+Enmienda #1178 (APROBADA por el propietario el 2026-12-08 13:21 UTC, con el riesgo residual aceptado expresamente; reemplaza a la enmienda #911 para fotos): reenviar a vision-service una foto cuyo `fileUrl` pase `resolveAllowlistedSafeUrl` contra `SEMSE_EVIDENCE_FILE_URL_ALLOWED_HOSTS` (más los hosts de `SEMSE_WEB_BASE_URL`/`SEMSE_API_BASE_URL`), con HTTPS e IP pública. Lista vacía = fail-closed (ninguna foto se reenvía). Riesgo residual a aceptar expresamente: vision-service vuelve a resolver DNS y sigue redirecciones con su propio chequeo de IP pública pero sin la allowlist de hosts, así que un host permitido que redirija a otro host público, o un rebinding DNS entre la validación del API y la descarga, quedan fuera de este control. El camino de ASR no cambia: sigue fail-closed (P1).
+
 ## 5. Contrato API/UI/agente
 
 Endpoint existente, sin añadir rutas: POST /v1/agro/farms/:farmId/intake/propose. Error 400, mensaje sin la URL original, credenciales o información de red. La interfaz debe permitir texto manual y no prometer transcripción en un archivo no verificable.

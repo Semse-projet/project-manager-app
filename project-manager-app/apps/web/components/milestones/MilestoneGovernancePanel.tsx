@@ -3,6 +3,8 @@
 import { useEffect, useState, useCallback } from "react";
 import { AlertTriangle, CheckCircle, Clock, ShieldAlert, XCircle } from "lucide-react";
 import { CrowdDecisionBadge } from "@/components/semse/CrowdDecisionBadge";
+import { effectiveReleaseLabel } from "../../lib/client-journey-presentation";
+import { milestoneFundingCopy, type MilestoneFundingStatus } from "@/lib/milestone-funding-copy";
 import { useLanguage } from "../../lib/language-context";
 import { messageFromError, messageTextOr, renderMessage, UiMessageError, type UiMessage } from "../../lib/ui-message";
 
@@ -19,6 +21,7 @@ type GovernanceResult = {
   paymentReadiness:   string;
   releaseStatus:      ReleaseStatus;
   canRelease:         boolean;
+  fundingStatus?:     MilestoneFundingStatus;
   blockers:           string[];
   requiredActions:    string[];
   riskLevel:          RiskLevel;
@@ -78,9 +81,10 @@ function ReleaseStatusBadge({ status }: { status: ReleaseStatus }) {
 interface Props {
   milestoneId: string;
   onReleaseReady?: () => void;
+  customerView?: boolean;
 }
 
-export function MilestoneGovernancePanel({ milestoneId, onReleaseReady }: Props) {
+export function MilestoneGovernancePanel({ milestoneId, onReleaseReady, customerView = false }: Props) {
   const { t, language } = useLanguage();
   const [data, setData] = useState<GovernanceResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -120,25 +124,30 @@ export function MilestoneGovernancePanel({ milestoneId, onReleaseReady }: Props)
     );
   }
 
+  const releaseLabel = customerView ? effectiveReleaseLabel(data.releaseStatus, data.canRelease) : data.releaseStatus;
+  const fundingMessage = milestoneFundingCopy(data.fundingStatus, language);
+
   return (
-    <div style={{ background: "var(--surface)", border: `1px solid ${releaseStatusColor(data.releaseStatus)}33`, borderRadius: 16, padding: 18, display: "grid", gap: 14 }}>
+    <div style={{ background: "var(--surface)", border: `1px solid ${releaseStatusColor(releaseLabel)}33`, borderRadius: 16, padding: 18, display: "grid", gap: 14 }}>
 
       {/* Header */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <ShieldAlert size={18} color={releaseStatusColor(data.releaseStatus)} />
+          <ShieldAlert size={18} color={releaseStatusColor(releaseLabel)} />
           <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: "var(--ink)" }}>{t("governance.title")}</h3>
         </div>
-        <ReleaseStatusBadge status={data.releaseStatus} />
+        <ReleaseStatusBadge status={releaseLabel} />
+        {fundingMessage && <p className="text-sm font-semibold text-warn">{fundingMessage}</p>}
       </div>
 
-      {/* Crowd Agent decision */}
-      <CrowdDecisionBadge
-        evidenceApproved={data.evidenceSummary.approved > 0 && data.evidenceSummary.missing === 0 && data.evidenceSummary.rejected === 0}
-        changeOrdersPending={data.changeOrderBlockers}
-        disputeOpen={data.releaseStatus === "disputed"}
-        milestoneStatus={data.releaseStatus === "ready" ? "submitted" : data.releaseStatus === "released" ? "approved" : "draft"}
-      />
+      {!customerView && (
+        <CrowdDecisionBadge
+          evidenceApproved={data.evidenceSummary.approved > 0 && data.evidenceSummary.missing === 0 && data.evidenceSummary.rejected === 0}
+          changeOrdersPending={data.changeOrderBlockers}
+          disputeOpen={data.releaseStatus === "disputed"}
+          milestoneStatus={data.releaseStatus === "ready" ? "submitted" : data.releaseStatus === "released" ? "approved" : "draft"}
+        />
+      )}
 
       {/* Bloqueadores */}
       {data.blockers.length > 0 && (
@@ -149,7 +158,7 @@ export function MilestoneGovernancePanel({ milestoneId, onReleaseReady }: Props)
           {data.blockers.map((b, i) => (
             <div key={i} style={{ display: "flex", gap: 8, alignItems: "flex-start", marginBottom: i < data.blockers.length - 1 ? 6 : 0 }}>
               <XCircle size={12} color="#f87171" style={{ marginTop: 2, flexShrink: 0 }} />
-              <span style={{ fontSize: 12, color: "var(--muted)" }}>{b}</span>
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>{fundingMessage && i === data.blockers.length - 1 ? fundingMessage : b}</span>
             </div>
           ))}
         </div>
@@ -160,7 +169,8 @@ export function MilestoneGovernancePanel({ milestoneId, onReleaseReady }: Props)
         <div style={{ fontSize: 11, fontWeight: 800, color: "#a5b4fc", marginBottom: 4, textTransform: "uppercase", letterSpacing: 1 }}>
           {t("governance.nextAction")}
         </div>
-        <div style={{ fontSize: 13, color: "var(--ink)" }}>{data.nextBestAction}</div>
+        <div style={{ fontSize: 13, color: "var(--ink)" }}>{fundingMessage ?? (customerView && releaseLabel === "ready" ? t("governance.action.ready")
+          : customerView && data.releaseStatus === "ready" ? t("governance.action.recheck") : data.nextBestAction)}</div>
       </div>
 
       {/* Evidence summary + counters */}

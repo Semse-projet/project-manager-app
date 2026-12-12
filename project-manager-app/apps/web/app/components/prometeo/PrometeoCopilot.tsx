@@ -14,6 +14,7 @@ import {
 import { buildChatHistory, buildWidgetChatRequest, classifyChatReply, describeChatFailure } from "../../../lib/prometeo-widget-chat";
 import { safeChatRoute, toChatActionViews, type ChatActionView } from "../../../lib/prometeo-chat-actions";
 import { requestEvidenceAnalysis, type EvidenceAnalysisState } from "../../../lib/prometeo-chat-evidence";
+import { invokePrometeoTool, approvePrometeoToolInvocation } from "../../semse-api";
 
 /** Tope de espera del chat real: pasado este tiempo la consulta termina como fallo visible, no queda colgada. */
 const CHAT_TIMEOUT_MS = 45_000;
@@ -24,6 +25,7 @@ import { PrometeoMascot } from "./PrometeoMascot";
 import type { MascotMood } from "../../../lib/prometeo-mascot";
 import { MissionSuggestion } from "./MissionSuggestion";
 import { useModalOpen } from "../../../lib/use-modal-open";
+import { prometeoFabCorner } from "../../../lib/prometeo-fab-placement";
 
 function newId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -57,6 +59,8 @@ export function PrometeoCopilot() {
   const [evidenceResults, setEvidenceResults] = useState<Readonly<Record<string, EvidenceAnalysisState>>>({});
   // Estado de ánimo de la mascota: "pensando" mientras responde; luego guía, confirma o se sorprende un momento.
   const [mood, setMood] = useState<MascotMood>("idle");
+  const [narrow, setNarrow] = useState(false);
+  const [cronosComposer, setCronosComposer] = useState(false);
   const moodTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function flashMood(next: MascotMood, ms = 4000) {
@@ -71,6 +75,21 @@ export function PrometeoCopilot() {
     },
     [],
   );
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px)");
+    const applyWidth = () => setNarrow(media.matches);
+    const applyComposer = () => setCronosComposer(document.documentElement.dataset.cronosComposer === "open");
+    applyWidth();
+    applyComposer();
+    media.addEventListener("change", applyWidth);
+    const observer = new MutationObserver(applyComposer);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-cronos-composer"] });
+    return () => {
+      media.removeEventListener("change", applyWidth);
+      observer.disconnect();
+    };
+  }, []);
+  const fabCorner = prometeoFabCorner({ cronosComposer, viewportWidth: narrow ? 390 : 1280 });
   const shownMood: MascotMood = pending ? "thinking" : mood;
 
   async function handleSend(text: string) {
@@ -117,7 +136,7 @@ export function PrometeoCopilot() {
         if (reply.kind === "answer") {
           if (real.threadId) setChatThreadId(real.threadId);
           // El widget solo puede ofrecer acciones con una pantalla a la que ir (la ruta se valida otra vez al pulsar).
-          const actions = toChatActionViews(real.proposedActions).filter((a) => a.route || a.kind === "analyze_evidence");
+          const actions = toChatActionViews(real.proposedActions).filter((a) => a.route || a.kind === "analyze_evidence" || a.confirmText);
           setMessages((prev) => [...prev, { id: newId(), role: "assistant", content: reply.text, ...(actions.length > 0 ? { actions } : {}) }]);
           flashMood("answered");
           return;
@@ -157,6 +176,37 @@ export function PrometeoCopilot() {
       setUsedActions((prev) => new Set(prev).add(key));
       setEvidenceResults((prev) => ({ ...prev, [key]: { state: "loading" } }));
       void requestEvidenceAnalysis(action.evidenceId).then((outcome) => setEvidenceResults((prev) => ({ ...prev, [key]: outcome })));
+      return;
+    }
+    if (action.confirmText) {
+      if (!window.confirm(action.confirmText)) return;
+      if ((action.kind === "approve_milestone" || action.kind === "propose_release") && !action.milestoneId) return;
+      if (action.kind === "send_client_message" && !action.body) return;
+      if (!action.registryNamespace || !action.registryTool) return;
+      if (action.kind === "save_drawing_budget" && (action.materials === undefined || action.labor === undefined || action.total === undefined || !action.jobId)) return;
+      setUsedActions((prev) => new Set(prev).add(`${messageId}:${action.id}`));
+      const pending = invokePrometeoTool({
+        namespace: action.registryNamespace,
+        name: action.registryTool,
+        input: {
+          ...(action.milestoneId ? { milestoneId: action.milestoneId } : {}),
+          ...(action.body ? { body: action.body } : {}),
+          ...(action.projectId ? { projectId: action.projectId } : {}),
+          ...(action.jobId ? { jobId: action.jobId } : {}),
+          ...(action.materials !== undefined ? { materials: action.materials } : {}),
+          ...(action.labor !== undefined ? { labor: action.labor } : {}),
+          ...(action.total !== undefined ? { total: action.total } : {}),
+          ...(action.source ? { source: action.source } : {}),
+        },
+      });
+      if (action.kind === "save_drawing_budget") {
+        void pending.then((result) => {
+          if (result.actionId && result.status === "queued") return approvePrometeoToolInvocation(result.actionId);
+          return undefined;
+        });
+        return;
+      }
+      void pending;
       return;
     }
     const route = safeChatRoute(action.route);
@@ -238,7 +288,11 @@ export function PrometeoCopilot() {
     // Un modal abierto manda: no tapar sus botones de confirmación.
     if (modalOpen) return null;
     return (
-      <div className="fixed bottom-16 right-3 z-50">
+      <div
+        data-testid="prometeo-fab"
+        data-fab-side={fabCorner}
+        className={`fixed z-50 ${fabCorner === "left" ? "bottom-16 left-3" : "bottom-16 right-3"}`}
+      >
         <PrometeoMascot size={140} mood={shownMood} onActivate={() => setOpen(true)} label="Abrir Prometeo Copilot" />
       </div>
     );

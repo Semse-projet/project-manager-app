@@ -62,7 +62,10 @@ function makeWorld() {
     org: { async findFirst({ where }: any) { return where.id === "orgA" ? { id: "orgA", name: "Acme Remodel", tenantId: "t1" } : null; } },
     async $transaction(fn: any) { return fn({ orgInvitation: invitationApi, membership: membershipApi }); }
   };
-  const audit: any = { async append(entry: Inv) { audits.push(entry); } };
+  const audit: any = {
+    async append(entry: Inv) { audits.push(entry); },
+    async appendInTransaction(entry: Inv, tx: any) { if (!tx) throw new Error("audit outside tx"); audits.push({ ...entry, inTransaction: true }); }
+  };
   return { service: new InvitationsService(prisma, audit), invitations, memberships, audits };
 }
 
@@ -86,11 +89,14 @@ test("AC-01: otra Org o tenant -> 404; membresía sin permiso -> 403", async () 
   assert.equal(w.invitations.length, 0);
 });
 
-test("AC-02: solo WORKER es invitable", async () => {
+test("AC-02 (sustituida por core.org-invitations-roles AC-02/AC-03): PRO/OPS_ADMIN no invitables; un PRO no invita CLIENT", async () => {
   const w = makeWorld();
-  for (const role of ["OPS_ADMIN", "PRO", "CLIENT"]) {
+  for (const role of ["OPS_ADMIN", "PRO"]) {
     await assert.rejects(w.service.create(owner, "orgA", { email: "ana@example.com", role }), { status: 422 });
   }
+  // owner es PRO en orgA: invitar a un dueño es escalada (T-08 R-01).
+  await assert.rejects(w.service.create(owner, "orgA", { email: "ana@example.com", role: "CLIENT" }), { status: 403 });
+  assert.equal(w.invitations.length, 0);
 });
 
 test("AC-03: se guarda solo el hash; el token se devuelve una vez; listar no lo expone", async () => {
@@ -121,6 +127,7 @@ test("accept: destinatario correcto crea Membership ACTIVE y audita; repetir es 
   assert.deepEqual(first.membership, { orgId: "orgA", role: "WORKER", status: "ACTIVE" });
   assert.equal(w.memberships.filter((m) => m.userId === "ana" && m.orgId === "orgA").length, 1);
   assert.equal(w.audits.length, 1);
+  assert.equal(w.audits[0].inTransaction, true, "la auditoría del alta va en la misma transacción");
   const second = await w.service.accept({ userId: "ana" }, { token: token!, requestId: "req2" });
   assert.deepEqual(second, first);
   assert.equal(w.memberships.filter((m) => m.userId === "ana" && m.orgId === "orgA").length, 1);
@@ -194,10 +201,38 @@ test("controller declara permisos RBAC", () => {
   }
 });
 
-test("audit M6: invitation hash key has no hard-coded fallback", async () => {
-  const { invitationHashKey } = await import("../dist/modules/organizations/invitations.service.js");
-  assert.throws(() => invitationHashKey({}), /SEMSE_INVITATION_HASH_KEY or AUTH_SECRET must be set/);
-  assert.throws(() => invitationHashKey({ SEMSE_INVITATION_HASH_KEY: "  ", AUTH_SECRET: "" }), /must be set/);
-  assert.equal(invitationHashKey({ AUTH_SECRET: "auth-secret" }), "auth-secret");
-  assert.equal(invitationHashKey({ SEMSE_INVITATION_HASH_KEY: "inv-key", AUTH_SECRET: "auth-secret" }), "inv-key");
+test("audit M6 / SEC-05: invitation hash key has no fallback (no literal, no AUTH_SECRET)", async () => {
+  const { invitationHashKey, invitationSecureConfigReady } = await import("../dist/modules/organizations/invitations.service.js");
+  const strongKey = "k".repeat(32);
+  assert.throws(() => invitationHashKey({}), /SEMSE_INVITATION_HASH_KEY must be set/);
+  assert.throws(() => invitationHashKey({ SEMSE_INVITATION_HASH_KEY: "  " }), /must be set/);
+  // AUTH_SECRET is no longer a fallback.
+  assert.throws(() => invitationHashKey({ AUTH_SECRET: "a".repeat(64) }), /SEMSE_INVITATION_HASH_KEY must be set/);
+  // Too-short keys are rejected.
+  assert.throws(() => invitationHashKey({ SEMSE_INVITATION_HASH_KEY: "short-key" }), /at least 32 characters/);
+  assert.equal(invitationHashKey({ SEMSE_INVITATION_HASH_KEY: ` ${strongKey} `, AUTH_SECRET: "a".repeat(64) }), strongKey);
+  assert.equal(invitationSecureConfigReady({}), false);
+  assert.equal(invitationSecureConfigReady({ SEMSE_INVITATION_HASH_KEY: strongKey }), true);
+});
+
+test("SEC-05: every invitation operation fails closed (503) without the hash key", async () => {
+  const saved = process.env.SEMSE_INVITATION_HASH_KEY;
+  delete process.env.SEMSE_INVITATION_HASH_KEY;
+  try {
+    const { service } = makeWorld();
+    const ops: Array<[string, () => Promise<unknown>]> = [
+      ["create", () => service.create(owner, "orgA", { email: "ana@example.com", role: "WORKER" })],
+      ["list", () => service.list(owner, "orgA")],
+      ["cancel", () => service.cancel(owner, "orgA", "inv1", "x")],
+      ["resend", () => service.resend(owner, "orgA", "inv1")],
+      ["preview", () => service.preview("any-token")],
+      ["accept", () => service.accept({ userId: "ana" }, { token: "any-token", requestId: "r" })]
+    ];
+    for (const [name, op] of ops) {
+      await assert.rejects(op, { status: 503 }, `${name} must be refused with 503`);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.SEMSE_INVITATION_HASH_KEY;
+    else process.env.SEMSE_INVITATION_HASH_KEY = saved;
+  }
 });
