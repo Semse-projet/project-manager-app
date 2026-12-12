@@ -14,6 +14,9 @@ const SECTIONS = [
       "**Datos de perfil profesional:** especialidades, ubicación, credenciales, fotos de trabajos anteriores y referencias.",
       "**Datos de proyectos:** descripción del trabajo, presupuesto, hitos, mensajes, evidencias fotográficas y documentos de contrato.",
       "**Datos de pagos:** información de transacciones procesadas a través del sistema de escrow. No almacenamos datos completos de tarjeta de crédito.",
+      "**Datos de operación en campo (empresas que usan cuadrillas):** pertenencia a la organización y a cuadrillas, tareas asignadas y su estado, registros de horas (inicio, fin y duración), notas y evidencias de tareas, y partes diarios generados y revisados por el encargado. SEMSE no registra los pagos que la empresa hace a sus trabajadores.",
+      "**Ubicación de obra:** la ubicación de cada obra la registra la empresa (punto en el mapa o captura en sitio).",
+      "**Ubicación del trabajador (opcional):** solo si la empresa activa la detección de llegada a obra (geocerca) y tú la aceptas expresamente en tu preferencia de ubicación. Se usa para sugerir o iniciar el registro de horas al llegar a una obra vinculada; puedes desactivarla en cualquier momento y seguir registrando horas a mano.",
       "**Datos de uso:** páginas visitadas, acciones realizadas en la plataforma, dispositivo, navegador e IP.",
       "**Comunicaciones:** mensajes enviados a través de la plataforma, incluyendo conversaciones con Prometeo IA.",
     ],
@@ -25,6 +28,7 @@ const SECTIONS = [
       "Operar y mejorar la plataforma SEMSE Project.",
       "Conectar clientes con profesionales verificados según las necesidades del proyecto.",
       "Procesar pagos y gestionar el sistema de escrow.",
+      "Permitir a tu empresa organizar cuadrillas y tareas, registrar horas y generar partes diarios para su revisión.",
       "Enviar notificaciones relevantes sobre el estado de tus proyectos y propuestas.",
       "Generar reportes, resúmenes automáticos y análisis asistidos por Prometeo IA.",
       "Verificar identidad y credenciales de profesionales.",
@@ -38,6 +42,7 @@ const SECTIONS = [
     content: [
       "**Entre usuarios de la plataforma:** clientes pueden ver el perfil público, especialidades y calificaciones de profesionales. Los profesionales pueden ver el detalle del proyecto para presentar propuestas.",
       "**Proveedores de servicios:** compartimos datos necesarios con proveedores de pagos, almacenamiento en la nube, y servicios de IA para operar la plataforma.",
+      "**Tu empresa:** si usas SEMSE como trabajador de una empresa, el encargado y los responsables autorizados de esa organización ven tus horas, tareas, evidencias y partes diarios de su organización. No ven datos de otras organizaciones.",
       "**Autoridades competentes:** cuando la ley lo requiera, por orden judicial o para proteger derechos e integridad de los usuarios.",
       "**No vendemos tus datos personales** a terceros con fines publicitarios.",
     ],
@@ -134,7 +139,7 @@ export default function PrivacyPage() {
           En SEMSE Project nos tomamos en serio la privacidad de nuestros usuarios. Esta política explica qué datos recopilamos, cómo los usamos y cómo los protegemos.
         </p>
         <p style={{ fontSize: 13, color: "#94a3b8", marginTop: 16 }}>
-          Última actualización: Mayo 2026
+          Última actualización: Diciembre 2026
         </p>
       </div>
 
