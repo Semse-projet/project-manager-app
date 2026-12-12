@@ -8,7 +8,10 @@ export async function GET(req: NextRequest) {
   try {
     const url = new URL(req.url);
     const offset = url.searchParams.get("offset") ?? "0";
-    const data = await fetchSemseDataForRequest(`/v1/labor/summary/week?offset=${offset}`, req);
+    const tz = url.searchParams.get("tz");
+    const qs = new URLSearchParams({ offset });
+    if (tz) qs.set("tz", tz);
+    const data = await fetchSemseDataForRequest(`/v1/labor/summary/week?${qs.toString()}`, req);
     return NextResponse.json({ requestId: "web-labor-summary-week", data });
   } catch (e) { return handleServerError(e); }
 }

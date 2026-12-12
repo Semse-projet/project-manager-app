@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Send } from "lucide-react";
-import { MarkdownLite } from "./MarkdownLite";
+import { AssistantReply } from "./AssistantReply";
 import type { ChatActionView } from "../../../lib/prometeo-chat-actions";
 import { EVIDENCE_OPINION_LABEL, type EvidenceAnalysisState } from "../../../lib/prometeo-chat-evidence";
 
@@ -65,7 +65,7 @@ export function CopilotChat({
             }`}
             role={m.status === "degraded" ? "alert" : undefined}
           >
-            {m.role === "assistant" ? <MarkdownLite text={m.content} /> : m.content}
+            {m.role === "assistant" ? <AssistantReply text={m.content} /> : m.content}
             {m.role === "assistant" && onAction && m.actions && m.actions.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-2">
                 {m.actions.map((action) => {

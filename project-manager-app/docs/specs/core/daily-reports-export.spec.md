@@ -3,11 +3,11 @@ id: "core.daily-reports-export"
 title: "Exportación del parte diario de cuadrilla (G1 N1, piloto #1152)"
 domain: "core"
 sdd_version: "2.0"
-version: "0.1"
-status: "DRAFT"
+version: "1.0"
+status: "APPROVED"
 owner: "semse-core"
 risk: "high"
-code_status: "NOT_STARTED"
+code_status: "IN_PROGRESS"
 ci_status: "NOT_RUN"
 merge_status: "UNMERGED"
 deploy_status: "NOT_DEPLOYED"
@@ -17,21 +17,30 @@ feature_flags:
   - "SEMSE_DAILY_REPORTS_ENABLED"
 production_evidence: []
 related_files:
+  - "apps/api/src/modules/daily-reports/daily-reports-export.ts"
   - "apps/api/src/modules/daily-reports/daily-reports.service.ts"
   - "apps/api/src/modules/daily-reports/daily-reports.controller.ts"
+  - "apps/web/app/api/semse/crews/[crewId]/daily-reports/[reportDate]/export/route.ts"
+  - "apps/web/app/(app)/daily-report-panel.tsx"
   - "apps/web/app/(app)/client/daily-reports/page.tsx"
-related_tests: []
-related_endpoints: []
-related_events: []
+related_tests:
+  - "apps/api/test/daily-reports-export.test.ts"
+  - "apps/api/test/pilot-fieldops-authz-integration.test.ts"
+related_endpoints:
+  - "GET /v1/crews/:crewId/daily-reports/:reportDate/export"
+related_events:
+  - "daily_report.exported"
 related_agents: []
-last_verified: "2026-12-06"
+last_verified: "2026-12-11"
 ---
 
 # Spec: Exportación del parte diario de cuadrilla
 
-> Borrador (G4 P3, aprobado por el propietario el 6-12-2026 02:00 UTC). No autoriza
-> código. Depende de `core.daily-reports`, que sigue en `DRAFT` v0.1 aunque su código
-> ya está en `main`: esa SDD debe pasar a `APPROVED` antes o junto con esta.
+> **APROBADO por el propietario el 11-12-2026 03:52 UTC** con las recomendaciones:
+> E-01 nombres, E-02 solo CSV, E-03 el trabajador no descarga, E-04 solo PUBLISHED.
+> Borrador original: G4 P3 (6-12-2026). Depende de `core.daily-reports`, que sigue en
+> `DRAFT` aunque su código ya está en `main`: esa SDD debe pasar a `APPROVED` antes o
+> junto con esta. Aprobar el spec no autoriza fusionar, desplegar ni encender flags.
 
 ## 1. Problema y resultado
 
@@ -49,10 +58,10 @@ puede comprobar que no cambió.
 
 ### Incluido
 
-- Descarga de un parte en estado `PUBLISHED` (y, a decidir, `REVIEWED`).
+- Descarga de un parte en estado `PUBLISHED` (E-04: no `REVIEWED`).
 - Formato CSV (UTF-8, una fila por registro de tiempo) más un encabezado con empresa,
   cuadrilla, obra, fecha, zona horaria, quién generó, quién revisó y `contentHash`.
-- PDF de una página con los mismos datos (decisión abierta E-02).
+- PDF: fuera de esta ola (E-02).
 - Evento de auditoría `daily_report.exported` (requiere alta en `EVENT_CATALOG.md`).
 
 ### Fuera de alcance
@@ -68,12 +77,12 @@ puede comprobar que no cambió.
 |---|---|---|---|---|
 | Gestor de cuadrillas | `org:crews:manage` | su Org | exportar partes publicados de su Org | exportar partes de otra Org o en DRAFT |
 | Supervisor de la cuadrilla | supervisor vigente | su cuadrilla | exportar partes publicados de su cuadrilla | exportar otras cuadrillas |
-| Trabajador | ninguno | — | — | exportar (E-03 decide si ve su propia fila) |
+| Trabajador | ninguno | — | — | exportar (E-03: 403) |
 
 - Tenant boundary: el parte se busca por `tenantId` de la sesión y la membresía se revalida en cada llamada, igual que `core.daily-reports`.
 - Ownership/resource policy: misma regla `requireCrewScope` que la lectura del parte.
 - Step-up o aprobación humana: no; el parte ya fue revisado por otra persona.
-- Datos `privacyCritical`: el snapshot solo tiene `userId`. Exportar nombres o correos es dato personal (decisión E-01). Nunca se exportan coordenadas, `hourlyRate`, `currency` ni `location` del registro.
+- Datos `privacyCritical`: el snapshot solo tiene `userId`. El archivo lleva el nombre visible (`UserProfile.displayName`) y el `userId` (E-01, dato personal); nunca correos. Nunca se exportan coordenadas, `hourlyRate`, `currency` ni `location` del registro.
 - Auditoría: cada exportación registra actor, parte, formato y `contentHash`.
 
 ## 4. Escenarios y criterios de aceptación
@@ -95,9 +104,9 @@ Casos borde:
 - [ ] Registro abierto: aparece sin horas, nunca como horas trabajadas.
 - [ ] Flag `SEMSE_DAILY_REPORTS_ENABLED` apagado → 404.
 
-## 5. Decisiones abiertas para el propietario
+## 5. Decisiones del propietario (resueltas 11-12-2026 03:52 UTC)
 
-| ID | Pregunta | Recomendación |
+| ID | Pregunta | Decisión |
 |---|---|---|
 | E-01 | ¿El archivo muestra nombres de las personas o solo identificadores? | Nombres, porque el destinatario es el cliente de la obra; revisar como dato personal (Plan 4 D4-07, Plan 8). |
 | E-02 | ¿CSV solo, o CSV y PDF? | CSV en la primera ola; PDF después. |
@@ -109,3 +118,22 @@ Casos borde:
 - Unitarias del serializador CSV (orden estable, escapes, UTF-8).
 - Integración con PostgreSQL real: permisos y aislamiento (mismo patrón que G2, PR #1233).
 - E2E: extender `tests/e2e-semse/pilot-fieldops-journey.spec.ts` para descargar el parte publicado.
+
+## 7. Contrato implementado (T-05)
+
+- `GET /v1/crews/:crewId/daily-reports/:reportDate/export` → `text/csv; charset=utf-8`,
+  `Content-Disposition: attachment`, cabeceras `x-semse-content-hash` (hash del snapshot)
+  y `x-semse-export-sha256` (hash del archivo), `cache-control: no-store`.
+- Errores: flag apagado o parte/cuadrilla inexistente o de otra Org/tenant → 404;
+  sin alcance → 403; parte no `PUBLISHED` o snapshot que no coincide con su
+  `contentHash` → 409.
+- Formato `daily-report-export/1`: líneas `#` de cabecera (empresa, cuadrilla, obra,
+  fecha, zona horaria, generó, revisó, publicado, `contentHash`), columnas
+  `persona,userId,timeEntryId,inicio,fin,descansoMin,minutosTrabajados,estado,editado`,
+  pie con filas y minutos de la cuadrilla. Celdas que empiezan por `= + - @` se prefijan
+  con `'`. Un registro abierto sale con minutos vacíos y estado `ABIERTO`.
+- Auditoría `daily_report.exported` con `format`, `contentHash`, `fileSha256`, `rows`.
+- Web: BFF `apps/web/app/api/semse/crews/[crewId]/daily-reports/[reportDate]/export` y
+  enlace de descarga en el panel del parte cuando está `PUBLISHED`.
+- Con T-02 (`platform.tenant-capability-policy`), la ruta lleva
+  `@TenantCapability("fieldops.daily-report")` al fusionar ambas ramas.

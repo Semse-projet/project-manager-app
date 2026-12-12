@@ -16,10 +16,10 @@ export async function POST(
       method: "POST",
     });
 
-    return withIntakeSession(NextResponse.json({ data }), sessionToken);
+    return withIntakeSession(request, NextResponse.json({ data }), sessionToken);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Service unavailable";
     const status = message.includes("currentScore") ? 400 : message.includes("estimate") ? 409 : 503;
-    return withIntakeSession(NextResponse.json({ error: { message } }, { status }), sessionToken);
+    return withIntakeSession(request, NextResponse.json({ error: { message } }, { status }), sessionToken);
   }
 }

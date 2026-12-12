@@ -362,6 +362,7 @@ test("detectLanguage keeps English descriptions as English", () => {
 
 test("detectLanguage defaults to English when there is no evidence", () => {
   assert.equal(detectLanguage("12345 !!!"), "en");
+  assert.equal(detectLanguage("12345 !!!", "es"), "es");
 });
 
 // ── keyword matching precision ────────────────────────────────────────────

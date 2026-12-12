@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { type NextRequest, NextResponse } from "next/server";
+import { sessionCookieOptions } from "@/lib/cookie-security";
 
 export const INTAKE_SESSION_COOKIE = "semse_intake_session";
 
@@ -20,14 +21,15 @@ export function ensureIntakeSession(request: NextRequest): { sessionToken: strin
   return { sessionToken: randomUUID(), isNew: true };
 }
 
-export function withIntakeSession(response: NextResponse, sessionToken: string): NextResponse {
+const INTAKE_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
+
+// SEC-02: the intake session id ties an anonymous visitor to their intake, so it
+// gets the same Secure/HttpOnly/SameSite policy as the login session.
+export function withIntakeSession(request: NextRequest, response: NextResponse, sessionToken: string): NextResponse {
   response.cookies.set({
     name: INTAKE_SESSION_COOKIE,
     value: sessionToken,
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 7,
+    ...sessionCookieOptions(request, INTAKE_SESSION_MAX_AGE_SECONDS),
   });
   return response;
 }

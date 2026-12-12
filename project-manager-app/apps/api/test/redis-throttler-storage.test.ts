@@ -4,7 +4,8 @@ import { ThrottlerStorageService } from "@nestjs/throttler";
 import { RedisThrottlerStorage, createThrottlerStorage } from "../dist/common/redis-throttler.storage.js";
 
 // Audit M5: rate-limit counters must be shared across replicas (Redis), and a
-// Redis outage must degrade to in-memory counting, never fail requests.
+// Redis outage must degrade untiered routes to in-memory counting (SEC-04
+// fail-closed tiers are covered in rate-limit-tiers.test.ts).
 
 /** Minimal in-process emulation of the Lua script's contract. */
 function fakeRedis() {

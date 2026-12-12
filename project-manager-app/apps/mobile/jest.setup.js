@@ -7,6 +7,31 @@ jest.mock("@react-native-async-storage/async-storage", () =>
 // Icon glyphs load a font asynchronously in real usage; in tests that's noise
 // (and can leave a pending act() outside the test's control) — render a plain
 // stub instead of the real font-backed icon component.
+jest.mock("expo-file-system", () => ({
+  File: class {
+    uri = "file:///cache/prometeo-reporte.pdf";
+    exists = false;
+    create() {}
+    write() {}
+    delete() {}
+  },
+  Paths: { cache: "cache" },
+}));
+
+jest.mock("expo-sharing", () => ({
+  shareAsync: async () => {},
+}));
+
+jest.mock("expo-speech-recognition", () => ({
+  ExpoSpeechRecognitionModule: {
+    requestPermissionsAsync: async () => ({ granted: false, canAskAgain: false, expires: "never", status: "denied" }),
+    start: () => {},
+    stop: () => {},
+    abort: () => {},
+  },
+  useSpeechRecognitionEvent: () => {},
+}));
+
 jest.mock("@expo/vector-icons", () => {
   const { createElement } = require("react");
   const stub = (name) => (props) => createElement("Icon", { ...props, iconName: name });

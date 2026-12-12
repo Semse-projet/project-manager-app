@@ -59,6 +59,18 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 10
+      # SEC-04: only for the two-replica rate-limit test (SEMSE_TEST_REDIS_URL
+      # on the integration-test step). REDIS_URL stays unset for the job so
+      # the API started below keeps its current in-memory configuration.
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     env:
       DATABASE_URL: postgresql://semse:semse@127.0.0.1:5433/semse?schema=public
       # Isolated synthetic CI only: exercise the explicitly activated grant path.
@@ -100,6 +112,8 @@ jobs:
       # build:api ya se ejecutó antes de aplicar migraciones; usar las mismas
       # pruebas del paquete sin reconstruir el monorepo una segunda vez.
       - name: Run DB-backed API integration tests
+        env:
+          SEMSE_TEST_REDIS_URL: redis://127.0.0.1:6380
         run: pnpm --filter @semse/api test:integration
 
       - name: Start API

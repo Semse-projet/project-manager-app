@@ -18,6 +18,7 @@ export function ClientPageHeader({
   panelStyle,
   minHeight = 88,
   marginBottom = 24,
+  disableCanvas = false,
 }: {
   title: string;
   subtitle?: string;
@@ -27,9 +28,11 @@ export function ClientPageHeader({
   panelStyle?: CSSProperties;
   minHeight?: number;
   marginBottom?: number;
+  disableCanvas?: boolean;
 }) {
   return (
     <HtmlInCanvasPanel
+      disabled={disableCanvas}
       as="section"
       style={{
         display: "flex",

@@ -53,3 +53,12 @@ it("navigates to ForgotPassword when the link is pressed", async () => {
   await fireEvent.press(screen.getByText("¿Olvidaste tu contraseña?"));
   expect(navigate).toHaveBeenCalledWith("ForgotPassword");
 });
+
+it("keeps the password exactly as typed: no auto-capitalisation or autocorrect", async () => {
+  await render(<LoginScreen navigation={mockNavigation} route={mockRoute} />);
+
+  const password = screen.getByPlaceholderText("Contraseña");
+  expect(password.props.autoCapitalize).toBe("none");
+  expect(password.props.autoCorrect).toBe(false);
+  expect(password.props.secureTextEntry).toBe(true);
+});

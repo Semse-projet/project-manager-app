@@ -14,6 +14,8 @@ import { MilestonesRepository } from "./milestones.repository.js";
 import { ResourceScopeResolver } from "../../common/resource-scope.resolver.js";
 import { assertScopeAccess, isOpsAdmin } from "../../common/resource-scope.js";
 import { BuildOpsIntelligenceAgent } from "../operational-intelligence/buildops-intelligence.agent.js";
+import { PaymentsRepository } from "../payments/payments.repository.js";
+import { fundingBlocker } from "./milestone-funding-view.js";
 import { PaymentGovernanceService } from "../payments/payment-governance.service.js";
 import { EvidenceReviewService } from "../operational-intelligence/evidence-review.service.js";
 import { SseEventBusService } from "../../infrastructure/sse/sse-event-bus.service.js";
@@ -28,6 +30,7 @@ export class MilestonesController {
     @Optional() private readonly paymentGovernance?: PaymentGovernanceService,
     @Optional() private readonly evidenceReview?: EvidenceReviewService,
     @Optional() private readonly sse?: SseEventBusService,
+    @Optional() private readonly paymentsRepository?: PaymentsRepository,
   ) {}
 
   /**
@@ -300,6 +303,22 @@ export class MilestonesController {
     return ok(requestId, item);
   }
 
+  private async paymentReadinessForView(milestoneId: string, actor: ReturnType<typeof resolveRequestContext>) {
+    const readiness = await this.milestonesRepository.computePaymentReadiness(milestoneId, actor.tenantId);
+    if (readiness.status !== "ready_to_release") return { ...readiness, fundingStatus: undefined };
+    const fundingStatus = await this.paymentsRepository?.milestoneFundingForView(actor, milestoneId) ?? "unverified";
+    const blocker = fundingBlocker(fundingStatus);
+    if (!blocker) return { ...readiness, fundingStatus };
+    return {
+      ...readiness,
+      status: "not_ready" as const,
+      blockers: [...readiness.blockers, blocker],
+      nextAction: blocker,
+      milestone: { ...readiness.milestone, paymentReadiness: "not_ready" },
+      fundingStatus,
+    };
+  }
+
   // ── Payment Readiness ────────────────────────────────────────────────────────
 
   @Get("v1/milestones/:milestoneId/payment-readiness")
@@ -311,7 +330,7 @@ export class MilestonesController {
     await this.assertMilestoneAccess(req, milestoneId);
     const actor = resolveRequestContext(req);
     const requestId = resolveRequestId(req.headers ?? {});
-    const result = await this.milestonesRepository.computePaymentReadiness(milestoneId, actor.tenantId);
+    const result = await this.paymentReadinessForView(milestoneId, actor);
     return ok(requestId, result);
   }
 
@@ -327,8 +346,7 @@ export class MilestonesController {
     const actor = resolveRequestContext(req);
     const requestId = resolveRequestId(req.headers ?? {});
 
-    // computePaymentReadiness already loads milestone + evidenceItems + disputes
-    const readiness = await this.milestonesRepository.computePaymentReadiness(milestoneId, actor.tenantId);
+    const readiness = await this.paymentReadinessForView(milestoneId, actor);
     const ms = readiness.milestone;
 
     if (!ms) {
@@ -349,6 +367,7 @@ export class MilestonesController {
       status:           ms.status,
       evidenceReadiness,
       paymentReadiness: paymentStatus,
+      fundingStatus: readiness.fundingStatus,
       blockers:         readiness.blockers,
       reasons:          readiness.reasons,
       risk,
@@ -584,11 +603,13 @@ export class MilestonesController {
 
     if (!this.paymentGovernance) {
       // Fallback to basic readiness if governance service not injected
-      const readiness = await this.milestonesRepository.computePaymentReadiness(milestoneId, actor.tenantId);
+      const readiness = await this.paymentReadinessForView(milestoneId, actor);
       return ok(requestId, {
         milestoneId,
-        releaseStatus: readiness.status === "ready_to_release" ? "ready" : readiness.status,
+        releaseStatus: readiness.status === "ready_to_release" ? "ready"
+          : readiness.status === "released" || readiness.status === "disputed" ? readiness.status : "blocked",
         canRelease: readiness.status === "ready_to_release",
+        fundingStatus: readiness.fundingStatus,
         blockers: readiness.blockers,
         nextBestAction: readiness.nextAction,
         governedAt: new Date().toISOString(),
@@ -596,6 +617,20 @@ export class MilestonesController {
     }
 
     const result = await this.paymentGovernance.evaluate(milestoneId, actor.tenantId, actor);
-    return ok(requestId, result);
+    if (!result.canRelease) return ok(requestId, result);
+    const fundingStatus = await this.paymentsRepository?.milestoneFundingForView(actor, milestoneId) ?? "unverified";
+    const blocker = fundingBlocker(fundingStatus);
+    if (!blocker) return ok(requestId, { ...result, fundingStatus });
+    return ok(requestId, {
+      ...result,
+      releaseStatus: "blocked",
+      paymentReadiness: "not_ready",
+      canRelease: false,
+      fundingStatus,
+      blockers: [...result.blockers, blocker],
+      requiredActions: [...result.requiredActions, blocker],
+      nextBestAction: blocker,
+      auditReason: blocker,
+    });
   }
 }
