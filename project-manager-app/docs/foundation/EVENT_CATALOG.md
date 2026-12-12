@@ -624,3 +624,4 @@ Spec: `docs/specs/core/worksite-location-binding.spec.md`. Ningún evento lleva 
 - `daily_report.reviewed`
 - `daily_report.returned`
 - `daily_report.published`
+- `daily_report.external_review_declared` — el encargado declara que el dueño revisó un parte PUBLISHED fuera de SEMSE (no es firma digital del dueño; spec core.daily-reports-external-review)

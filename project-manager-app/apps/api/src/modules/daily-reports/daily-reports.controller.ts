@@ -17,6 +17,13 @@ const generateSchema = z.object({
   tzOffsetMinutes: z.number().int().min(-840).max(840).optional(),
   notes: z.string().trim().max(2000).optional()
 });
+// T-11: sin caracteres de control (salto de línea solo en la nota).
+const externalReviewSchema = z.object({
+  method: z.enum(["IN_PERSON", "PHONE", "PAPER", "EMAIL"]),
+  reviewedOn: dateSchema,
+  reviewerLabel: z.string().trim().min(2).max(80).regex(/^[^\u0000-\u001f\u007f]*$/),
+  note: z.string().trim().max(500).regex(/^[^\u0000-\u0009\u000b-\u001f\u007f]*$/).optional()
+});
 const reviewSchema = z.object({
   decision: z.enum(["APPROVE", "RETURN"]),
   note: z.string().trim().max(500).optional()
@@ -74,6 +81,26 @@ export class DailyReportReviewController {
     const { decision, note } = parseWithSchema(reviewSchema, body);
     const data = await this.reports.review(actor, parseWithSchema(idSchema, reportId), decision, note, requestId);
     return ok(requestId, data);
+  }
+
+  /** T-11: revisión del dueño fuera de SEMSE, declarada por el gestor. */
+  @Post(":reportId/external-review")
+  @AuthenticatedAccess(REVIEW_SCOPE)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  async declareExternalReview(@Req() req: Req_, @Param("reportId") reportId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const input = parseWithSchema(externalReviewSchema, body);
+    const data = await this.reports.declareExternalReview(actor, parseWithSchema(idSchema, reportId), input, requestId);
+    return ok(requestId, data);
+  }
+
+  @Get(":reportId/external-review")
+  @AuthenticatedAccess(CREW_SCOPE)
+  async getExternalReview(@Req() req: Req_, @Param("reportId") reportId: string) {
+    const actor = resolveRequestContext(req);
+    const data = await this.reports.getExternalReview(actor, parseWithSchema(idSchema, reportId));
+    return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
   @Post(":reportId/publish")

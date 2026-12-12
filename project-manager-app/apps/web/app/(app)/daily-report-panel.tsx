@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, ClipboardCheck, Eye, FileText, History, Inbox, RefreshCw, Send, Undo2, Users } from "lucide-react";
 import { useLanguage } from "../../lib/language-context";
+import { ExternalReviewBox } from "./external-review-box";
 import {
   fetchDailyReport,
   fetchDailyReports,
@@ -385,6 +386,9 @@ export function DailyReportPanel({ mode }: { mode: "supervisor" | "manager" }) {
                       </Button>
                     </div>
                   </div>
+                ) : null}
+                {selected.status === "PUBLISHED" ? (
+                  <ExternalReviewBox reportId={selected.reportId} canDeclare={mode === "manager"} />
                 ) : null}
                 {mode === "manager" && selected.status === "REVIEWED" ? (
                   <Button

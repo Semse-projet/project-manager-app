@@ -18,6 +18,10 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export type ReportActor = { tenantId: string; userId: string; roles: string[] };
 
+export const EXTERNAL_REVIEW_METHODS = ["IN_PERSON", "PHONE", "PAPER", "EMAIL"] as const;
+export type ExternalReviewMethod = (typeof EXTERNAL_REVIEW_METHODS)[number];
+export const EXTERNAL_REVIEW_ACTION = "daily_report.external_review_declared";
+
 export function isDailyReportsEnabled(): boolean {
   return process.env.SEMSE_DAILY_REPORTS_ENABLED === "true";
 }
@@ -291,6 +295,74 @@ export class DailyReportsService {
     if (claimed.count !== 1) throw new ConflictException("Solo se publica un reporte revisado");
     await this.record(actor.tenantId, row.orgId, actor.userId, "daily_report.published", row.id, requestId, { contentHash: row.contentHash });
     return { status: "PUBLISHED" as const };
+  }
+
+  /**
+   * T-11 — declara que el dueño revisó el parte publicado FUERA de SEMSE.
+   * Spec: docs/specs/core/daily-reports-external-review.spec.md (APPROVED 2026-12-12).
+   * No cambia el estado del parte ni se atribuye al dueño: queda como declaración del
+   * gestor que la registra, en AuditLog (inmutable).
+   */
+  async declareExternalReview(
+    actor: ReportActor,
+    reportId: string,
+    input: { method: ExternalReviewMethod; reviewedOn: string; reviewerLabel: string; note?: string },
+    requestId: string
+  ) {
+    this.assertEnabled();
+    const row = await this.prisma.dailyReport.findFirst({ where: { id: reportId, tenantId: actor.tenantId } });
+    if (!row) throw new NotFoundException();
+    await this.requireReviewer(actor, row.orgId);
+    if (row.status !== "PUBLISHED") {
+      throw new ConflictException("Solo se registra la revisión del dueño sobre un parte publicado");
+    }
+    if (!DATE_RE.test(input.reviewedOn) || input.reviewedOn < row.reportDate) {
+      throw new UnprocessableEntityException("La fecha de revisión no puede ser anterior al parte");
+    }
+    const today = new Date(Date.now() + 14 * 60 * 60_000).toISOString().slice(0, 10); // margen de zona horaria
+    if (input.reviewedOn > today) {
+      throw new UnprocessableEntityException("La fecha de revisión no puede ser futura");
+    }
+    const existing = await this.findExternalReview(actor.tenantId, row.id);
+    if (existing) throw new ConflictException("Ya hay una revisión del dueño registrada para este parte");
+    const declaration = {
+      method: input.method,
+      reviewedOn: input.reviewedOn,
+      reviewerLabel: input.reviewerLabel,
+      note: input.note ?? null,
+      declaredByUserId: actor.userId,
+      contentHash: row.contentHash
+    };
+    await this.record(actor.tenantId, row.orgId, actor.userId, EXTERNAL_REVIEW_ACTION, row.id, requestId, declaration);
+    return { reportId: row.id, ...declaration, declaredAt: new Date().toISOString() };
+  }
+
+  /** T-11 — lectura con el mismo alcance que el parte (supervisor o gestor de la cuadrilla). */
+  async getExternalReview(actor: ReportActor, reportId: string) {
+    this.assertEnabled();
+    const row = await this.prisma.dailyReport.findFirst({ where: { id: reportId, tenantId: actor.tenantId } });
+    if (!row) throw new NotFoundException();
+    await this.requireCrewScope(actor, row.crewId);
+    const found = await this.findExternalReview(actor.tenantId, row.id);
+    return found ? { reportId: row.id, ...found } : null;
+  }
+
+  private async findExternalReview(tenantId: string, reportId: string) {
+    const log = await this.prisma.auditLog.findFirst({
+      where: { tenantId, action: EXTERNAL_REVIEW_ACTION, entityType: "DailyReport", entityId: reportId },
+      orderBy: { occurredAt: "asc" }
+    });
+    if (!log) return null;
+    const after = (log.afterJson ?? {}) as Record<string, unknown>;
+    return {
+      method: after.method as ExternalReviewMethod,
+      reviewedOn: String(after.reviewedOn ?? ""),
+      reviewerLabel: String(after.reviewerLabel ?? ""),
+      note: typeof after.note === "string" ? after.note : null,
+      declaredByUserId: String(after.declaredByUserId ?? log.actorUserId ?? ""),
+      contentHash: String(after.contentHash ?? ""),
+      declaredAt: log.occurredAt.toISOString()
+    };
   }
 
   private view(row: ReportRow, withSnapshot = true) {
