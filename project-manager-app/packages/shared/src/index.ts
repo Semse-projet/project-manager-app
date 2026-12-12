@@ -24,6 +24,7 @@ export * from "./prometeo-capabilities.js";
 export * from "./prometeo-project-picker.js";
 export * from "./prometeo-session-recap.js";
 export * from "./prometeo-pdf.js";
+export * from "./prometeo-preferences.js";
 export * from "./deploy-provenance.js";
 export * from "./universal-connector/contracts.js";
 export * from "./universal-connector/enforcement.js";

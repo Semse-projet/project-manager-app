@@ -7,6 +7,7 @@ import { shouldRenderPrometeoHtml, continuePrompt, prometeoReplyWasCutOff } from
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { buildPrometeoPdf, plainPrometeoText } from "@semse/shared/prometeo-pdf";
+import { preferenceChangeFromMessage, preferenceSummary, type AssistantPreferencePatch } from "@semse/shared/prometeo-preferences";
 import { messageNeedsProjectPicker, pickerJobs, replyAsksForProject, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { usePrometeoDictation } from "../../lib/use-prometeo-dictation";
 
@@ -29,6 +30,7 @@ import {
   fetchPrometeoOperationalContext,
   fetchPrometeoMemories,
   assistantPublishJob,
+  updateMyProfile,
   uploadPrometeoAttachment,
   type AssistantPublishJobResponse,
   type PrometeoAttachment,
@@ -806,6 +808,8 @@ export function AgentChatPanel() {
   const [pendingProjectPrompt, setPendingProjectPrompt] = useState<string | null>(null);
   const [chosenProject, setChosenProject] = useState<{ id: string; title: string } | null>(null);
   const [sessionRecap, setSessionRecap] = useState<string | null>(null);
+  const [pendingPreference, setPendingPreference] = useState<AssistantPreferencePatch | null>(null);
+  const [preferenceNotice, setPreferenceNotice] = useState<string | null>(null);
   const [attachmentDrafts, setAttachmentDrafts] = useState<AttachmentDraft[]>([]);
   const [composerError, setComposerError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
@@ -988,6 +992,13 @@ export function AgentChatPanel() {
   async function handleSend() {
     const trimmed = input.trim();
     if ((!trimmed && attachmentDrafts.length === 0) || thinking || isUploading) return;
+    const preference = attachmentDrafts.length === 0 ? preferenceChangeFromMessage(trimmed) : null;
+    if (preference) {
+      setPendingPreference(preference);
+      setPreferenceNotice(null);
+      setInput("");
+      return;
+    }
     if (attachmentDrafts.length === 0 && messageNeedsProjectPicker(trimmed, effectiveProjectId)) {
       const jobs = pickerJobs({ portfolio: liveContext?.jobs.portfolio, recent: liveContext?.jobs.recent });
       if (jobs.length > 0) {
@@ -1294,6 +1305,22 @@ export function AgentChatPanel() {
                 </div>
               </div>
             )}
+            {pendingPreference ? (
+              <div style={{ padding: "12px 16px", borderRadius: 16, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.04)" }}>
+                <div style={{ fontWeight: 800, marginBottom: 8 }}>{t("prometeo.preference.confirm")} {preferenceSummary(pendingPreference, language === "en" ? "en" : "es")}</div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button type="button" onClick={() => {
+                    const patch = pendingPreference;
+                    void updateMyProfile(patch).then(() => {
+                      setPreferenceNotice("prometeo.preference.saved");
+                      setPendingPreference(null);
+                    }).catch(() => setPreferenceNotice("prometeo.preference.error"));
+                  }} style={{ border: "none", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.preference.apply")}</button>
+                  <button type="button" onClick={() => setPendingPreference(null)} style={{ border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.preference.cancel")}</button>
+                </div>
+              </div>
+            ) : null}
+            {preferenceNotice ? <div style={{ fontSize: 13, color: "#e2e8f0" }}>{t(preferenceNotice)}</div> : null}
             {projectChoices.length > 0 && (
               <div style={{ padding: "12px 16px", borderRadius: 16, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.04)" }}>
                 <div style={{ fontWeight: 800, marginBottom: 4 }}>{t("prometeo.picker.title")}</div>

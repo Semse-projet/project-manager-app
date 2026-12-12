@@ -45,6 +45,11 @@
       "types": "./dist/prometeo-pdf.d.ts",
       "import": "./dist/prometeo-pdf.js",
       "default": "./dist/prometeo-pdf.js"
+    },
+    "./prometeo-preferences": {
+      "types": "./dist/prometeo-preferences.d.ts",
+      "import": "./dist/prometeo-preferences.js",
+      "default": "./dist/prometeo-preferences.js"
     }
   },
   "scripts": {

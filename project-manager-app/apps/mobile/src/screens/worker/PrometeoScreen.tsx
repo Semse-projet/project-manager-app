@@ -7,11 +7,13 @@ import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { messageNeedsProjectPicker, pickerJobs, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { continuePrompt, presentPrometeoReply, prometeoHtmlToPlain, prometeoReplyDocument, prometeoReplyWasCutOff, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
 import { buildPrometeoPdf, plainPrometeoText } from "@semse/shared/prometeo-pdf";
+import { preferenceChangeFromMessage, preferenceSummary, type AssistantPreferencePatch } from "@semse/shared/prometeo-preferences";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { chatWithPrometeo, deletePrometeoMemory, fetchPrometeoOperationalContext, invokePrometeoTool, listPrometeoMemories, submitPrometeoFeedback, type PrometeoChatAction, type PrometeoChatResponse, type PrometeoMemory } from "../../api/prometeo";
+import { updateAssistantPreferences } from "../../api/profile";
 import { useTheme } from "../../theme/theme";
 import type { WorkerMoreStackParamList } from "../../navigation/types";
 
@@ -28,6 +30,8 @@ export default function PrometeoScreen({ navigation }: Props) {
   const [jobOptions, setJobOptions] = useState<ChatJobOption[]>([]);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [sessionRecap, setSessionRecap] = useState<string | null>(null);
+  const [pendingPreference, setPendingPreference] = useState<AssistantPreferencePatch | null>(null);
+  const [preferenceNotice, setPreferenceNotice] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const [dictationNotice, setDictationNotice] = useState<string | null>(null);
   const dictationBase = useRef("");
@@ -82,6 +86,12 @@ export default function PrometeoScreen({ navigation }: Props) {
   const reloadMemories = async () => { try { const data = await listPrometeoMemories(); setMemories(data.memories ?? []); } catch { setMemories([]); } };
   const sendText = async (trimmed: string, projectId = activeProjectId) => {
     if (!trimmed || loading) return;
+    if (preferenceChangeFromMessage(trimmed)) {
+      setPendingPreference(preferenceChangeFromMessage(trimmed));
+      setPreferenceNotice(null);
+      setMessage("");
+      return;
+    }
     if (messageNeedsProjectPicker(trimmed, projectId)) {
       if (jobOptions.length > 0) { setProjectChoices(jobOptions); return; }
     }
@@ -110,6 +120,12 @@ export default function PrometeoScreen({ navigation }: Props) {
       <Text style={styles.responseText}>{sessionRecap}</Text>
       <Pressable accessibilityRole="button" onPress={() => { void sendText(sessionRecap); setSessionRecap(null); }}><Text style={styles.link}>{lang === "en" ? "Yes, let's continue" : "Sí, continuemos"}</Text></Pressable>
     </View> : null}
+    {pendingPreference ? <View style={styles.hero}>
+      <Text style={styles.responseLabel}>{lang === "en" ? "Apply this change?" : "¿Aplico este cambio?"} {preferenceSummary(pendingPreference, lang)}</Text>
+      <Pressable accessibilityRole="button" onPress={() => { void updateAssistantPreferences(pendingPreference).then(() => { setPreferenceNotice(lang === "en" ? "Done. The change is saved." : "Listo. El cambio quedó guardado."); setPendingPreference(null); }).catch(() => setPreferenceNotice(lang === "en" ? "The change could not be saved." : "No se pudo guardar el cambio.")); }}><Text style={styles.link}>{lang === "en" ? "Confirm" : "Confirmar"}</Text></Pressable>
+      <Pressable accessibilityRole="button" onPress={() => setPendingPreference(null)}><Text style={styles.link}>{lang === "en" ? "Cancel" : "Cancelar"}</Text></Pressable>
+    </View> : null}
+    {preferenceNotice ? <Text style={styles.notice}>{preferenceNotice}</Text> : null}
     {activeProjectId ? <Text style={styles.notice}>{jobOptions.find((job) => job.id === activeProjectId)?.title ?? activeProjectId}</Text> : null}
     {projectChoices.length > 0 ? <View style={styles.hero}>
       <Text style={styles.responseLabel}>{lang === "en" ? "Choose the job" : "Elige el trabajo"}</Text>
