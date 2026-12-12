@@ -35,6 +35,15 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "prometeo.memory.empty": "Prometeo aún no guardó datos de esta cuenta.",
     "prometeo.memory.delete": "Borrar",
     "prometeo.memory.hint": "Hechos de esta cuenta. No se comparten con otros usuarios.",
+    "prometeo.dictation.start": "Dictar",
+    "prometeo.dictation.stop": "Detener dictado",
+    "prometeo.dictation.listening": "Escuchando… revisa el texto antes de enviar.",
+    "prometeo.dictation.unavailable": "El dictado no está disponible aquí. Escribe el mensaje.",
+    "prometeo.picker.title": "Elige el trabajo",
+    "prometeo.picker.hint": "Hace falta un trabajo para seguir. La conversación se queda aquí.",
+    "prometeo.continuation.incomplete": "Respuesta incompleta",
+    "prometeo.continuation.continue": "Continuar",
+    "prometeo.continuation.regenerate": "Regenerar",
 
     // ── Capacidad activa (F10, selector de capacidad) ────────────────────────
     "capability.CLIENT": "Cliente",
@@ -1754,6 +1763,15 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "prometeo.memory.empty": "Prometeo has not saved anything for this account yet.",
     "prometeo.memory.delete": "Delete",
     "prometeo.memory.hint": "Facts for this account. They are not shared with other users.",
+    "prometeo.dictation.start": "Dictate",
+    "prometeo.dictation.stop": "Stop dictation",
+    "prometeo.dictation.listening": "Listening… review the text before sending.",
+    "prometeo.dictation.unavailable": "Dictation is not available here. Type the message.",
+    "prometeo.picker.title": "Choose the job",
+    "prometeo.picker.hint": "A job is needed to continue. The conversation stays here.",
+    "prometeo.continuation.incomplete": "Incomplete reply",
+    "prometeo.continuation.continue": "Continue",
+    "prometeo.continuation.regenerate": "Regenerate",
 
     // ── Active capability (F10, capability selector) ─────────────────────────
     "capability.CLIENT": "Client",

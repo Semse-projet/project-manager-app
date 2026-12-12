@@ -302,34 +302,38 @@ model OrgInvitation {
 // ciclo semanal del jueves para que un dueño sin cuenta revise por correo la planilla
 // (jueves a miércoles) y el plan (viernes a jueves). Detrás de SEMSE_OWNER_EMAIL_APPROVAL_ENABLED.
 model OwnerReviewCycle {
-  id              String                   @id @default(cuid())
-  tenantId        String
-  orgId           String
-  crewId          String
+  id                     String                   @id @default(cuid())
+  tenantId               String
+  orgId                  String
+  crewId                 String
   /// Jueves del correo, YYYY-MM-DD en timeZone.
-  cycleDate       String
-  timeZone        String                   @default("America/New_York")
-  ownerEmail      String
-  ownerFirstName  String
-  createdByUserId String
-  status          String                   @default("OPEN") // OPEN | SETTLED
+  cycleDate              String
+  timeZone               String                   @default("America/New_York")
+  ownerEmail             String
+  ownerFirstName         String
+  createdByUserId        String
+  status                 String                   @default("OPEN") // OPEN | SETTLED
   /// CycleProgress: estado por día de la planilla y del plan.
-  progressJson    Json
+  progressJson           Json
   /// Control de concurrencia optimista: cada cambio exige la versión leída.
-  version         Int                      @default(0)
-  manifestSha256  String?
-  manifestHeader  Json?
-  manifestJsonl   String?
-  sentCount       Int                      @default(0)
-  lastSentAt      DateTime?
-  nextSendAt      DateTime?
+  version                Int                      @default(0)
+  manifestSha256         String?
+  manifestHeader         Json?
+  manifestJsonl          String?
+  sentCount              Int                      @default(0)
+  lastSentAt             DateTime?
+  nextSendAt             DateTime?
   /// Motivo libre del dueño al devolver la planilla. Solo lo ve el encargado; nunca va a eventos ni al registro.
-  returnReason    String?
-  createdAt       DateTime                 @default(now())
-  updatedAt       DateTime                 @updatedAt
-  org             Org                      @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  links           OwnerApprovalLink[]
-  ledger          OwnerReviewLedgerEntry[]
+  returnReason           String?
+  /// Trabajador de la cuadrilla en cuyo nombre el encargado invita al dueño a crear su cuenta.
+  /// La invitación viaja en el primer correo del ciclo; null = sin invitación.
+  invitationWorkerUserId String?
+  createdAt              DateTime                 @default(now())
+  updatedAt              DateTime                 @updatedAt
+  org                    Org                      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  links                  OwnerApprovalLink[]
+  ledger                 OwnerReviewLedgerEntry[]
+  notices                OwnerReviewNotice[]
 
   @@unique([crewId, cycleDate])
   @@index([tenantId, orgId, status])
@@ -355,6 +359,70 @@ model OwnerApprovalLink {
   cycle          OwnerReviewCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
 
   @@index([cycleId, sendSeq])
+}
+
+/// Aviso de la confirmación por correo. MANAGER: lo escribe el encargado y va en el correo
+/// al dueño, que puede marcarlo como leído. OWNER: lo deja el dueño desde el correo y llega
+/// a la vez a la cuadrilla y al encargado. El texto nunca va a eventos ni al registro.
+model OwnerReviewNotice {
+  id              String           @id @default(cuid())
+  tenantId        String
+  orgId           String
+  crewId          String
+  cycleId         String
+  author          String // MANAGER | OWNER
+  body            String
+  createdByUserId String?
+  createdAt       DateTime         @default(now())
+  acknowledgedAt  DateTime?
+  cycle           OwnerReviewCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+
+  @@index([cycleId, author, createdAt])
+}
+
+/// Invitación del trabajador a su patrón (el encargado la manda en nombre de un trabajador).
+/// Solo se guardan la huella del token y el HMAC del correo del dueño, nunca el correo.
+model OwnerReferral {
+  id              String    @id @default(cuid())
+  tenantId        String
+  orgId           String
+  crewId          String
+  workerUserId    String
+  invitedByUserId String
+  contactHash     String
+  tokenHash       String    @unique
+  status          String    @default("SENT") // SENT | ACCEPTED | DECLINED | EXPIRED | OPTED_OUT
+  sentAt          DateTime
+  expiresAt       DateTime
+  resendCount     Int       @default(0)
+  respondedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([tenantId, contactHash])
+  @@index([tenantId, orgId, crewId])
+}
+
+// Informe del agente del EIN sobre la empresa del dueño (OEC-104). Nunca guarda el EIN en claro:
+// solo su HMAC (clave dedicada) y los últimos 4 dígitos. La firma del encargado va aparte.
+model BusinessIdentityCheck {
+  id                  String   @id @default(cuid())
+  tenantId            String
+  orgId               String
+  cycleId             String
+  einHash             String
+  einLast4            String
+  declaredLegalName   String
+  legalNameNormalized String
+  documentLegalName   String?
+  documentKind        String? // IRS_CP575 | IRS_147C | OTHER
+  verdict             String // blocked | needs_review | pass_ready
+  reportJson          Json
+  createdByUserId     String
+  createdAt           DateTime @default(now())
+
+  @@index([tenantId, einHash])
+  @@index([tenantId, orgId, cycleId, createdAt])
 }
 
 // Registro encadenado por hash de lo que pasó en el ciclo. Sin tarifas, ubicación, notas ni motivos.

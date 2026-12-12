@@ -1,3 +1,4 @@
+import { isRestrictedTenant, tenantCapabilityDenied } from "../../common/tenant-capability.js";
 import { Injectable, Logger } from "@nestjs/common";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 
@@ -31,6 +32,14 @@ export class EvidenceGatewayRepository {
     evidenceId: string,
     result: Partial<EvidenceValidationResult>,
   ) {
+    // T-02 (S10): defensa en el único punto que escribe aiQualityScore.
+    const owner = await this.prisma.evidence.findUnique({
+      where: { id: evidenceId },
+      select: { project: { select: { tenantId: true } } },
+    });
+    if (isRestrictedTenant(owner?.project?.tenantId)) {
+      throw tenantCapabilityDenied("evidence");
+    }
     return this.prisma.evidence.update({
       where: { id: evidenceId },
       data: {

@@ -1,31 +1,115 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { WebView } from "react-native-webview";
-import { presentPrometeoReply, prometeoHtmlToPlain, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
+import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
+import { applyDictationTranscript, dictationCopy, dictationLocale } from "@semse/shared/prometeo-dictation";
+import { messageNeedsProjectPicker, pickerJobs, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
+import { continuePrompt, presentPrometeoReply, prometeoHtmlToPlain, prometeoReplyDocument, prometeoReplyWasCutOff, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
+import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { chatWithPrometeo, deletePrometeoMemory, invokePrometeoTool, listPrometeoMemories, submitPrometeoFeedback, type PrometeoChatAction, type PrometeoChatResponse, type PrometeoMemory } from "../../api/prometeo";
+import { chatWithPrometeo, deletePrometeoMemory, fetchPrometeoOperationalContext, invokePrometeoTool, listPrometeoMemories, submitPrometeoFeedback, type PrometeoChatAction, type PrometeoChatResponse, type PrometeoMemory } from "../../api/prometeo";
 import { useTheme } from "../../theme/theme";
 import type { WorkerMoreStackParamList } from "../../navigation/types";
 
+type ChatTurn = { id: string; role: "user" | "assistant"; text: string; truncated?: boolean; prompt?: string };
 type Props = NativeStackScreenProps<WorkerMoreStackParamList, "Prometeo">;
 export default function PrometeoScreen({ navigation }: Props) {
   const theme = useTheme(); const styles = buildStyles(theme);
   const [message, setMessage] = useState(""); const [prompt, setPrompt] = useState(""); const [result, setResult] = useState<PrometeoChatResponse | null>(null); const [error, setError] = useState<string | null>(null); const [loading, setLoading] = useState(false); const [thanks, setThanks] = useState(false); const [note, setNote] = useState("");
   const [memories, setMemories] = useState<PrometeoMemory[]>([]);
   const lang = deviceLang();
+  const [chips, setChips] = useState<string[]>(() => suggestionsFromContext({}, lang));
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [projectChoices, setProjectChoices] = useState<ChatJobOption[]>([]);
+  const [jobOptions, setJobOptions] = useState<ChatJobOption[]>([]);
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [listening, setListening] = useState(false);
+  const [dictationNotice, setDictationNotice] = useState<string | null>(null);
+  const dictationBase = useRef("");
+  const dictation = dictationCopy(lang);
   const memoryCopy = MEMORY_COPY[lang];
+  useSpeechRecognitionEvent("result", (event) => {
+    const transcript = event.results[0]?.transcript ?? "";
+    if (!transcript) return;
+    setMessage(applyDictationTranscript(dictationBase.current, transcript));
+  });
+  useSpeechRecognitionEvent("end", () => setListening(false));
+  useSpeechRecognitionEvent("error", () => { setListening(false); setDictationNotice(dictation.unavailable); });
+  const toggleDictation = async () => {
+    if (listening) { ExpoSpeechRecognitionModule.stop(); setListening(false); return; }
+    try {
+      const permission = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+      if (!permission.granted) { setDictationNotice(dictation.unavailable); return; }
+      dictationBase.current = message;
+      setDictationNotice(dictation.listening);
+      setListening(true);
+      ExpoSpeechRecognitionModule.start({ lang: dictationLocale(lang), interimResults: true, continuous: false });
+    } catch { setListening(false); setDictationNotice(dictation.unavailable); }
+  };
   const feedbackCopy = lang === "en"
     ? { up: "Helpful", down: "Not helpful", comment: "Comment (optional)", thanks: "Thanks, it was saved." }
     : { up: "Útil", down: "No útil", comment: "Comentario (opcional)", thanks: "Gracias, quedó registrado." };
+  useEffect(() => {
+    fetchPrometeoOperationalContext()
+      .then((ctx) => {
+        setChips(suggestionsFromContext({
+          pendingEvidence: ctx.evidences?.pendingReview,
+          waitingJobs: ctx.jobs?.waitingProposals,
+          openDisputes: ctx.disputes?.open,
+          pendingMilestones: ctx.milestones?.pendingApproval,
+        }, lang));
+        setJobOptions(pickerJobs({ portfolio: ctx.jobs?.portfolio, recent: ctx.jobs?.recent }));
+      })
+      .catch(() => setChips(suggestionsFromContext({}, lang)));
+  }, [lang]);
   const reloadMemories = async () => { try { const data = await listPrometeoMemories(); setMemories(data.memories ?? []); } catch { setMemories([]); } };
-  const send = async () => { const trimmed = message.trim(); if (!trimmed || loading) return; setLoading(true); setError(null); setThanks(false); try { setResult(await chatWithPrometeo({ message: trimmed, agentId: "prometeo" })); setPrompt(trimmed); setMessage(""); } catch (cause) { setError(cause instanceof Error ? cause.message : "No se pudo contactar a Prometeo."); } finally { setLoading(false); } };
+  const sendText = async (trimmed: string, projectId = activeProjectId) => {
+    if (!trimmed || loading) return;
+    if (messageNeedsProjectPicker(trimmed, projectId)) {
+      if (jobOptions.length > 0) { setProjectChoices(jobOptions); return; }
+    }
+    setLoading(true); setError(null); setThanks(false);
+    try {
+      const data = await chatWithPrometeo({ message: trimmed, agentId: "prometeo", projectId: projectId ?? undefined });
+      const truncated = data.truncated === true || prometeoReplyWasCutOff(data.response);
+      setResult(data);
+      setTurns((current) => [...current, { id: `u-${Date.now()}`, role: "user", text: trimmed }, { id: `a-${Date.now()}`, role: "assistant", text: data.response, truncated, prompt: trimmed }]);
+      setPrompt(trimmed); setMessage(""); setProjectChoices([]);
+    }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "No se pudo contactar a Prometeo."); }
+    finally { setLoading(false); }
+  };
+  const chooseProject = (job: ChatJobOption) => {
+    setActiveProjectId(job.id);
+    setProjectChoices([]);
+    const pending = message.trim();
+    if (pending) void sendText(pending, job.id);
+  };
   const rate = async (rating: "up" | "down") => { if (!result) return; await submitPrometeoFeedback({ rating, prompt, response: result.response, comment: note, model: undefined }); setThanks(true); };
   return <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
     <View style={styles.hero}><Text style={styles.title}>Prometeo</Text><Text style={styles.subtitle}>Asistente de obra: cronograma de hitos, riesgos y mensajes al cliente. Las acciones sensibles siguen requiriendo tu aprobación.</Text></View>
+    {!result && !loading ? <View style={styles.chips}>{chips.map((chip) => <Pressable key={chip} accessibilityRole="button" onPress={() => void sendText(chip)} style={styles.chip}><Text style={styles.chipText}>{chip}</Text></Pressable>)}</View> : null}
+    {activeProjectId ? <Text style={styles.notice}>{jobOptions.find((job) => job.id === activeProjectId)?.title ?? activeProjectId}</Text> : null}
+    {projectChoices.length > 0 ? <View style={styles.hero}>
+      <Text style={styles.responseLabel}>{lang === "en" ? "Choose the job" : "Elige el trabajo"}</Text>
+      <Text style={styles.subtitle}>{lang === "en" ? "A job is needed to continue. The conversation stays here." : "Hace falta un trabajo para seguir. La conversación se queda aquí."}</Text>
+      {projectChoices.map((job) => <Pressable key={job.id} accessibilityRole="button" accessibilityLabel={job.title} onPress={() => chooseProject(job)} style={styles.chip}><Text style={styles.chipText}>{job.title}</Text></Pressable>)}
+    </View> : null}
     <TextInput accessibilityLabel="Mensaje para Prometeo" multiline value={message} onChangeText={setMessage} placeholder="Ej. Proyecto nuevo de pintura, inicio 16/03/2026, 3 semanas, monto 8500 USD" placeholderTextColor={theme.colors.muted} style={styles.input} />
-    <Pressable accessibilityRole="button" accessibilityLabel="Enviar mensaje" onPress={() => void send()} disabled={!message.trim() || loading} style={[styles.button, (!message.trim() || loading) && styles.disabled]}>{loading ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.buttonText}>Consultar a Prometeo</Text>}</Pressable>
+    <Pressable accessibilityRole="button" accessibilityLabel={listening ? dictation.stop : dictation.start} accessibilityState={{ selected: listening }} onPress={() => void toggleDictation()} style={styles.button}><Text style={styles.buttonText}>{listening ? dictation.stop : dictation.start}</Text></Pressable>
+    {dictationNotice ? <Text style={styles.notice}>{dictationNotice}</Text> : null}
+    <Pressable accessibilityRole="button" accessibilityLabel="Enviar mensaje" onPress={() => void sendText(message.trim())} disabled={!message.trim() || loading} style={[styles.button, (!message.trim() || loading) && styles.disabled]}>{loading ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.buttonText}>Consultar a Prometeo</Text>}</Pressable>
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-    {result ? <PrometeoReply response={result.response} styles={styles} /> : null}
+    {turns.map((turn) => turn.role === "user" ? <Text key={turn.id} style={styles.responseText}>{turn.text}</Text> : (
+      <View key={turn.id}>
+        <PrometeoReply response={turn.text} styles={styles} />
+        {turn.truncated || prometeoReplyWasCutOff(turn.text) ? <View style={styles.hero}>
+          <Text style={styles.notice}>{lang === "en" ? "Incomplete reply" : "Respuesta incompleta"}</Text>
+          <Pressable accessibilityRole="button" onPress={() => void sendText(continuePrompt(lang))}><Text style={styles.link}>{lang === "en" ? "Continue" : "Continuar"}</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => turn.prompt ? void sendText(turn.prompt) : undefined}><Text style={styles.link}>{lang === "en" ? "Regenerate" : "Regenerar"}</Text></Pressable>
+        </View> : null}
+      </View>
+    ))}
     {result?.proposedActions?.length ? <InlineActions actions={result.proposedActions} navigation={navigation} styles={styles} /> : null}
     {result && !thanks ? <View style={styles.hero}>
       <Pressable accessibilityRole="button" accessibilityLabel={feedbackCopy.up} onPress={() => void rate("up")}><Text style={styles.link}>{feedbackCopy.up}</Text></Pressable>
@@ -87,7 +171,7 @@ function PrometeoReply({ response, styles }: { response: string; styles: ReturnT
   if (!shouldRenderPrometeoHtml(safe)) {
     return <View style={styles.response}><Text style={styles.responseLabel}>Respuesta</Text><Text style={styles.responseText}>{safe}</Text></View>;
   }
-  const document = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0">${safe}</body></html>`;
+  const document = prometeoReplyDocument(safe);
   return <View style={styles.response}>
     <Text style={styles.responseLabel}>Respuesta</Text>
     <WebView
@@ -103,11 +187,14 @@ function PrometeoReply({ response, styles }: { response: string; styles: ReturnT
   </View>;
 }
 function deviceLang(): "es" | "en" {
-  const locale = Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase();
-  return locale.startsWith("en") ? "en" : "es";
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase().startsWith("en") ? "en" : "es";
+  } catch {
+    return "es";
+  }
 }
 const MEMORY_COPY = {
   es: { title: "Memoria", hint: "Hechos de esta cuenta. No se comparten con otros usuarios.", show: "Ver memoria", empty: "Prometeo aún no guardó datos de esta cuenta.", delete: "Borrar" },
   en: { title: "Memory", hint: "Facts for this account. They are not shared with other users.", show: "View memory", empty: "Prometeo has not saved anything for this account yet.", delete: "Delete" },
 } as const;
-function buildStyles(theme: ReturnType<typeof useTheme>) { return StyleSheet.create({ container: { padding: theme.spacing.lg, gap: theme.spacing.md }, hero: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border }, title: { color: theme.colors.ink, fontSize: 24, fontWeight: "800" }, subtitle: { color: theme.colors.muted, lineHeight: 20, marginTop: theme.spacing.xs }, input: { minHeight: 110, borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.radius.md, padding: theme.spacing.md, color: theme.colors.ink, backgroundColor: theme.colors.surface, textAlignVertical: "top" }, button: { backgroundColor: theme.colors.brand, borderRadius: theme.radius.md, minHeight: 48, alignItems: "center", justifyContent: "center", paddingHorizontal: theme.spacing.lg }, disabled: { opacity: 0.5 }, buttonText: { color: "#ffffff", fontWeight: "800" }, error: { color: theme.colors.error }, response: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border }, responseLabel: { color: theme.colors.muted, fontSize: 12, fontWeight: "700", textTransform: "uppercase" }, responseText: { color: theme.colors.ink, lineHeight: 22, marginTop: theme.spacing.sm }, web: { height: 560, marginTop: theme.spacing.sm, backgroundColor: "transparent" }, notice: { color: theme.colors.warn, marginTop: theme.spacing.md, fontWeight: "700" }, link: { color: theme.colors.brand, fontWeight: "700", marginTop: theme.spacing.sm }, memoryRow: { marginTop: theme.spacing.sm, gap: 4 } }); }
+function buildStyles(theme: ReturnType<typeof useTheme>) { return StyleSheet.create({ container: { padding: theme.spacing.lg, gap: theme.spacing.md }, hero: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border }, title: { color: theme.colors.ink, fontSize: 24, fontWeight: "800" }, subtitle: { color: theme.colors.muted, lineHeight: 20, marginTop: theme.spacing.xs }, input: { minHeight: 110, borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.radius.md, padding: theme.spacing.md, color: theme.colors.ink, backgroundColor: theme.colors.surface, textAlignVertical: "top" }, button: { backgroundColor: theme.colors.brand, borderRadius: theme.radius.md, minHeight: 48, alignItems: "center", justifyContent: "center", paddingHorizontal: theme.spacing.lg }, disabled: { opacity: 0.5 }, buttonText: { color: "#ffffff", fontWeight: "800" }, error: { color: theme.colors.error }, response: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border }, responseLabel: { color: theme.colors.muted, fontSize: 12, fontWeight: "700", textTransform: "uppercase" }, responseText: { color: theme.colors.ink, lineHeight: 22, marginTop: theme.spacing.sm }, web: { height: 560, marginTop: theme.spacing.sm, backgroundColor: "transparent" }, notice: { color: theme.colors.warn, marginTop: theme.spacing.md, fontWeight: "700" }, link: { color: theme.colors.brand, fontWeight: "700", marginTop: theme.spacing.sm }, memoryRow: { marginTop: theme.spacing.sm, gap: 4 }, chips: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing.sm }, chip: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 99, paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.sm, backgroundColor: theme.colors.surface }, chipText: { color: theme.colors.ink, fontSize: 13, fontWeight: "700" } }); }

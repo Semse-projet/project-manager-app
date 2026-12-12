@@ -7,7 +7,19 @@ import type { ManifestHeader, ManifestSourceEntry } from "./reconciliation-manif
 import type { OrgAuthorityGrant } from "./owner-review-decisions.js";
 import type { OwnerLinkAction } from "./owner-approval-link.js";
 import { appendLedgerEntry, LEDGER_GENESIS_HASH, type LedgerEntry } from "./owner-review-ledger.js";
-import { MAX_PREVIOUS_TIMESHEETS, type CycleSnapshot, type FlowEvent, type OwnerReviewStore, type SendCommit, type StoredLink } from "./owner-review-flow.js";
+import {
+  MAX_PREVIOUS_TIMESHEETS,
+  type CycleSnapshot,
+  type FlowEvent,
+  type OpenNotice,
+  type OwnerReviewStore,
+  type SendCommit,
+  type StoredLink,
+  type StoredNotice,
+} from "./owner-review-flow.js";
+import type { OwnerReferral, ReferralStatus } from "./owner-referral.js";
+import type { BusinessIdentityReport } from "@semse/agents/business-identity";
+import type { BusinessIdentityStore, StoredBusinessIdentityCheck } from "./business-identity.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -133,9 +145,12 @@ export class OwnerReviewRepository implements OwnerReviewStore {
   async getCycle(cycleId: string): Promise<CycleSnapshot | null> {
     const row = await this.prisma.ownerReviewCycle.findUnique({ where: { id: cycleId }, include: { org: { select: { name: true } } } });
     if (!row) return null;
-    const [crew, manager] = await Promise.all([
+    const [crew, manager, worker] = await Promise.all([
       this.prisma.crew.findFirst({ where: { id: row.crewId, orgId: row.orgId }, select: { name: true } }),
       this.prisma.userProfile.findUnique({ where: { userId: row.createdByUserId }, select: { displayName: true } }),
+      row.invitationWorkerUserId
+        ? this.prisma.userProfile.findUnique({ where: { userId: row.invitationWorkerUserId }, select: { displayName: true } })
+        : Promise.resolve(null),
     ]);
     return {
       id: row.id,
@@ -158,6 +173,10 @@ export class OwnerReviewRepository implements OwnerReviewStore {
           : null,
       sentCount: row.sentCount,
       nextSendAt: row.nextSendAt,
+      createdByUserId: row.createdByUserId,
+      invitation: row.invitationWorkerUserId
+        ? { workerUserId: row.invitationWorkerUserId, workerName: worker?.displayName?.trim() || "Un trabajador de tu cuadrilla" }
+        : null,
     };
   }
 
@@ -308,6 +327,25 @@ export class OwnerReviewRepository implements OwnerReviewStore {
               })),
             });
           }
+          if (commit.referral) {
+            const referral = commit.referral.record;
+            await tx.ownerReferral.create({
+              data: {
+                id: referral.id,
+                tenantId: referral.tenantId,
+                orgId: commit.referral.orgId,
+                crewId: commit.referral.crewId,
+                workerUserId: referral.workerRef,
+                invitedByUserId: referral.invitedByRef,
+                contactHash: referral.contactHash,
+                tokenHash: referral.tokenHash,
+                status: referral.status,
+                sentAt: referral.sentAt,
+                expiresAt: referral.expiresAt,
+                resendCount: referral.resendCount,
+              },
+            });
+          }
           await this.appendEvents(tx, commit.cycleId, commit.events);
         }
       });
@@ -381,6 +419,220 @@ export class OwnerReviewRepository implements OwnerReviewStore {
         if (!isUniqueViolation(error) || attempt === 2) throw error;
       }
     }
+  }
+
+  async openManagerNotices(cycleId: string, limit: number): Promise<OpenNotice[]> {
+    return this.prisma.ownerReviewNotice.findMany({
+      where: { cycleId, author: "MANAGER", acknowledgedAt: null },
+      orderBy: { createdAt: "asc" },
+      take: limit,
+      select: { id: true, body: true, createdAt: true },
+    });
+  }
+
+  async findNotice(noticeId: string): Promise<StoredNotice | null> {
+    const row = await this.prisma.ownerReviewNotice.findUnique({
+      where: { id: noticeId },
+      select: { id: true, cycleId: true, author: true, body: true, acknowledgedAt: true },
+    });
+    if (!row) return null;
+    return { ...row, author: row.author === "OWNER" ? "OWNER" : "MANAGER" };
+  }
+
+  async commitNoticeAck(input: Parameters<OwnerReviewStore["commitNoticeAck"]>[0]): Promise<boolean> {
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await this.useLink(tx, input.cycleId, input.linkId, input.usedAt);
+        // Un segundo "Enterado" (por ejemplo, desde un recordatorio) gasta su enlace y no cambia la fecha.
+        await tx.ownerReviewNotice.updateMany({ where: { id: input.noticeId, cycleId: input.cycleId, acknowledgedAt: null }, data: { acknowledgedAt: input.usedAt } });
+        await this.appendEvents(tx, input.cycleId, input.events);
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof WriteConflict || isUniqueViolation(error)) return false;
+      throw error;
+    }
+  }
+
+  async commitOwnerNotice(input: Parameters<OwnerReviewStore["commitOwnerNotice"]>[0]): Promise<boolean> {
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await this.useLink(tx, input.cycleId, input.linkId, input.usedAt);
+        const cycle = await tx.ownerReviewCycle.findUniqueOrThrow({ where: { id: input.cycleId }, select: { tenantId: true, orgId: true, crewId: true } });
+        await tx.ownerReviewNotice.create({
+          data: { id: input.noticeId, tenantId: cycle.tenantId, orgId: cycle.orgId, crewId: cycle.crewId, cycleId: input.cycleId, author: "OWNER", body: input.body, createdAt: input.usedAt },
+        });
+        await this.appendEvents(tx, input.cycleId, input.events);
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof WriteConflict || isUniqueViolation(error)) return false;
+      throw error;
+    }
+  }
+
+  async commitManagerNotice(input: Parameters<OwnerReviewStore["commitManagerNotice"]>[0]): Promise<boolean> {
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const cycle = await tx.ownerReviewCycle.findUniqueOrThrow({ where: { id: input.cycleId }, select: { tenantId: true, orgId: true, crewId: true } });
+        await tx.ownerReviewNotice.create({
+          data: {
+            id: input.noticeId,
+            tenantId: cycle.tenantId,
+            orgId: cycle.orgId,
+            crewId: cycle.crewId,
+            cycleId: input.cycleId,
+            author: "MANAGER",
+            body: input.body,
+            createdByUserId: input.createdByUserId,
+            createdAt: input.createdAt,
+          },
+        });
+        await this.appendEvents(tx, input.cycleId, input.events);
+      });
+      return true;
+    } catch (error) {
+      if (isUniqueViolation(error)) return false;
+      throw error;
+    }
+  }
+
+  async referralsForContact(tenantId: string, contactHash: string): Promise<OwnerReferral[]> {
+    const rows = await this.prisma.ownerReferral.findMany({ where: { tenantId, contactHash }, orderBy: { sentAt: "desc" }, take: 50 });
+    return rows.map((row) => this.toReferral(row));
+  }
+
+  async findReferralByTokenHash(tokenHash: string): Promise<(OwnerReferral & { orgName: string; workerName: string }) | null> {
+    const row = await this.prisma.ownerReferral.findUnique({ where: { tokenHash } });
+    if (!row) return null;
+    const [org, worker] = await Promise.all([
+      this.prisma.org.findUnique({ where: { id: row.orgId }, select: { name: true } }),
+      this.prisma.userProfile.findUnique({ where: { userId: row.workerUserId }, select: { displayName: true } }),
+    ]);
+    return { ...this.toReferral(row), orgName: org?.name ?? "tu empresa", workerName: worker?.displayName?.trim() || "Un trabajador de tu cuadrilla" };
+  }
+
+  async commitReferralResponse(input: { id: string; status: ReferralStatus; respondedAt: Date }): Promise<boolean> {
+    const updated = await this.prisma.ownerReferral.updateMany({
+      where: { id: input.id, status: "SENT" },
+      data: { status: input.status, respondedAt: input.respondedAt },
+    });
+    return updated.count === 1;
+  }
+
+  // ── Encargado: avisos e invitación ────────────────────────────────────────
+
+  async isActiveCrewMember(crewId: string, userId: string): Promise<boolean> {
+    const row = await this.prisma.crewMember.findFirst({ where: { crewId, userId, status: "ACTIVE" }, select: { id: true } });
+    return row !== null;
+  }
+
+  /** Activa o quita la invitación. Solo antes del primer correo: después ya no viajaría. */
+  async setInvitationWorker(cycleId: string, workerUserId: string | null): Promise<"OK" | "ALREADY_SENT"> {
+    const updated = await this.prisma.ownerReviewCycle.updateMany({ where: { id: cycleId, sentCount: 0 }, data: { invitationWorkerUserId: workerUserId } });
+    return updated.count === 1 ? "OK" : "ALREADY_SENT";
+  }
+
+  // ── Agente del EIN (OEC-104) ─────────────────────────────────────────────
+
+  async namesForEinHash(tenantId: string, einHash: string): Promise<string[]> {
+    const rows = await this.prisma.businessIdentityCheck.findMany({
+      where: { tenantId, einHash },
+      select: { legalNameNormalized: true },
+      take: 200,
+    });
+    return rows.map((row) => row.legalNameNormalized);
+  }
+
+  async saveBusinessIdentityCheck(row: Parameters<BusinessIdentityStore["saveBusinessIdentityCheck"]>[0]): Promise<StoredBusinessIdentityCheck> {
+    const created = await this.prisma.businessIdentityCheck.create({
+      data: {
+        tenantId: row.tenantId,
+        orgId: row.orgId,
+        cycleId: row.cycleId,
+        einHash: row.einHash,
+        einLast4: row.einLast4,
+        declaredLegalName: row.declaredLegalName,
+        legalNameNormalized: row.legalNameNormalized,
+        documentLegalName: row.documentLegalName,
+        documentKind: row.documentKind,
+        verdict: row.report.verdict,
+        reportJson: row.report as unknown as Prisma.InputJsonValue,
+        createdByUserId: row.createdByUserId,
+      },
+    });
+    return { id: created.id, einLast4: created.einLast4, verdict: row.report.verdict, report: row.report, createdAt: created.createdAt };
+  }
+
+  /** Último informe del EIN del ciclo, para la pantalla del encargado. */
+  async latestBusinessIdentityCheck(tenantId: string, cycleId: string) {
+    const row = await this.prisma.businessIdentityCheck.findFirst({
+      where: { tenantId, cycleId },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, einLast4: true, declaredLegalName: true, documentLegalName: true, documentKind: true, verdict: true, reportJson: true, createdAt: true },
+    });
+    if (!row) return null;
+    const { reportJson, ...rest } = row;
+    return { ...rest, report: reportJson as unknown as BusinessIdentityReport };
+  }
+
+  /** Avisos del ciclo y estado de la invitación, para la pantalla del encargado. Sin el correo del dueño. */
+  async noticesAndInvitation(cycleId: string) {
+    const cycle = await this.prisma.ownerReviewCycle.findUnique({
+      where: { id: cycleId },
+      select: { tenantId: true, orgId: true, crewId: true, invitationWorkerUserId: true },
+    });
+    if (!cycle) return null;
+    const notices = await this.prisma.ownerReviewNotice.findMany({
+      where: { cycleId },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: { id: true, author: true, body: true, createdAt: true, acknowledgedAt: true },
+    });
+    const referral = cycle.invitationWorkerUserId
+      ? await this.prisma.ownerReferral.findFirst({
+          where: { tenantId: cycle.tenantId, orgId: cycle.orgId, crewId: cycle.crewId, workerUserId: cycle.invitationWorkerUserId },
+          orderBy: { sentAt: "desc" },
+          select: { status: true, sentAt: true, expiresAt: true, respondedAt: true, resendCount: true },
+        })
+      : null;
+    // Para elegir en nombre de quién va la invitación: solo nombre visible, nada más del perfil.
+    const members = await this.prisma.crewMember.findMany({ where: { crewId: cycle.crewId, status: "ACTIVE" }, select: { userId: true }, take: 100 });
+    const profiles = await this.prisma.userProfile.findMany({ where: { userId: { in: members.map((member) => member.userId) } }, select: { userId: true, displayName: true } });
+    const names = new Map(profiles.map((profile) => [profile.userId, profile.displayName?.trim() || null]));
+    const crewMembers = members.map((member) => ({ userId: member.userId, displayName: names.get(member.userId) ?? null }));
+    return { notices, invitation: { workerUserId: cycle.invitationWorkerUserId, referral }, crewMembers };
+  }
+
+  private async useLink(tx: Tx, cycleId: string, linkId: string, usedAt: Date): Promise<void> {
+    const used = await tx.ownerApprovalLink.updateMany({ where: { id: linkId, cycleId, usedAt: null, revokedAt: null }, data: { usedAt } });
+    if (used.count !== 1) throw new WriteConflict();
+  }
+
+  private toReferral(row: {
+    id: string;
+    tenantId: string;
+    workerUserId: string;
+    invitedByUserId: string;
+    contactHash: string;
+    tokenHash: string;
+    status: string;
+    sentAt: Date;
+    expiresAt: Date;
+    resendCount: number;
+  }): OwnerReferral {
+    return {
+      id: row.id,
+      tenantId: row.tenantId,
+      workerRef: row.workerUserId,
+      invitedByRef: row.invitedByUserId,
+      contactHash: row.contactHash,
+      tokenHash: row.tokenHash,
+      status: row.status as ReferralStatus,
+      sentAt: row.sentAt,
+      expiresAt: row.expiresAt,
+      resendCount: row.resendCount,
+    };
   }
 
   private async appendEvents(tx: Tx, cycleId: string, events: FlowEvent[]): Promise<void> {

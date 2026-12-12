@@ -2,7 +2,7 @@ import "reflect-metadata";
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DailyReportsService, dayWindow, hashSnapshot, stableStringify } from "../dist/modules/daily-reports/daily-reports.service.js";
+import { DailyReportsService, dayWindow, hasOwnHours, hashSnapshot, stableStringify } from "../dist/modules/daily-reports/daily-reports.service.js";
 
 type Row = Record<string, any>;
 
@@ -153,6 +153,38 @@ test("AC-06 el generador no revisa su propio reporte; un trabajador sin permiso 
   await assert.rejects(w.service.review(boss, r.reportId, "APPROVE", undefined, "r"), { status: 403 });
   await assert.rejects(w.service.review(sup, r.reportId, "APPROVE", undefined, "r"), { status: 403 });
   assert.equal(w.reports[0].status, "DRAFT");
+});
+
+test("AC-09 quien tiene horas en el reporte no lo aprueba ni lo devuelve (H16, CA-02)", async () => {
+  const w = makeWorld();
+  // boss gestiona la org y además es miembro activo de la cuadrilla con horas ese día.
+  w.crewMembers.push({ crewId: "c1", userId: "boss", status: "ACTIVE" });
+  w.entries.push({ id: "e6", tenantId: "t1", orgId: "orgA", createdBy: "boss", status: "completed", startedAt: at("09:00"), endedAt: at("13:00"), breakMinutes: 0, editedBy: null });
+  const r: any = await w.service.generate(sup, "c1", "r", input);
+  assert.ok(r.snapshot.workers.some((x: any) => x.userId === "boss" && x.entries.length === 1));
+  await assert.rejects(w.service.review(boss, r.reportId, "APPROVE", undefined, "r2"), { status: 403 });
+  await assert.rejects(w.service.review(boss, r.reportId, "RETURN", "corrige", "r3"), { status: 403 });
+  assert.equal(w.reports[0].status, "DRAFT");
+  assert.equal(w.reports[0].reviewedByUserId, null);
+  assert.equal(w.audits.some((a) => a.action === "daily_report.reviewed" || a.action === "daily_report.returned"), false);
+});
+
+test("AC-09 ser miembro de la cuadrilla sin horas ese día no impide revisar", async () => {
+  const w = makeWorld();
+  w.crewMembers.push({ crewId: "c1", userId: "boss", status: "ACTIVE" });
+  const r: any = await w.service.generate(sup, "c1", "r", input);
+  const mine = r.snapshot.workers.find((x: any) => x.userId === "boss");
+  assert.equal(mine.entries.length, 0);
+  const res = await w.service.review(boss, r.reportId, "APPROVE", undefined, "r2");
+  assert.equal(res.status, "REVIEWED");
+});
+
+test("AC-09 snapshot ilegible: ante la duda se trata como horas propias", () => {
+  assert.equal(hasOwnHours(null, "boss"), true);
+  assert.equal(hasOwnHours({}, "boss"), true);
+  assert.equal(hasOwnHours({ workers: [{ userId: "boss" }] }, "boss"), true);
+  assert.equal(hasOwnHours({ workers: [{ userId: "ana", entries: [{}] }] }, "boss"), false);
+  assert.equal(hasOwnHours({ workers: [{ userId: "boss", entries: [] }] }, "boss"), false);
 });
 
 test("AC-07 revisar congela: aprobar -> REVIEWED, ya no se regenera ni se revisa de nuevo", async () => {

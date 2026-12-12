@@ -99,6 +99,14 @@ activación sigue limitada por flags y allowlists; no es rollout global.
 - `membership.created`
 - `membership.updated`
 
+### Política de capacidades por tenant (T-02)
+
+- `platform.capability.denied` — una petición o trabajo de un tenant listado en
+  `SEMSE_CAPABILITY_RESTRICTED_TENANT_IDS` pidió una capacidad fuera de la lista
+  del piloto. Se escribe como `AuditLog` (`entityType: "route"`, `entityId` =
+  método y ruta; `afterJson`: `surface`, `capability`, `roles`, `requestId`). Sin
+  cuerpo de la petición. Spec: `docs/specs/platform/tenant-capability-policy.spec.md`.
+
 ## Jobs & Bids Event Projection
 
 Reconciliación 2026-08-26 (ver
