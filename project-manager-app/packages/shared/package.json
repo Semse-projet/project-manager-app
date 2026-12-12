@@ -50,6 +50,11 @@
       "types": "./dist/prometeo-preferences.d.ts",
       "import": "./dist/prometeo-preferences.js",
       "default": "./dist/prometeo-preferences.js"
+    },
+    "./prometeo-grounding": {
+      "types": "./dist/prometeo-grounding.d.ts",
+      "import": "./dist/prometeo-grounding.js",
+      "default": "./dist/prometeo-grounding.js"
     }
   },
   "scripts": {

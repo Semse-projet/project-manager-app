@@ -52,6 +52,8 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "prometeo.preference.cancel": "Cancelar",
     "prometeo.preference.saved": "Listo. El cambio quedó guardado.",
     "prometeo.preference.error": "No se pudo guardar el cambio.",
+    "prometeo.grounding.verified": "✅ dato verificado",
+    "prometeo.grounding.general": "📚 conocimiento general",
 
     // ── Capacidad activa (F10, selector de capacidad) ────────────────────────
     "capability.CLIENT": "Cliente",
@@ -1788,6 +1790,8 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "prometeo.preference.cancel": "Cancel",
     "prometeo.preference.saved": "Done. The change is saved.",
     "prometeo.preference.error": "The change could not be saved.",
+    "prometeo.grounding.verified": "✅ verified data",
+    "prometeo.grounding.general": "📚 general knowledge",
 
     // ── Active capability (F10, capability selector) ─────────────────────────
     "capability.CLIENT": "Client",

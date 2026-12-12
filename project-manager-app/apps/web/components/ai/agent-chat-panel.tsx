@@ -8,6 +8,7 @@ import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { buildPrometeoPdf, plainPrometeoText } from "@semse/shared/prometeo-pdf";
 import { preferenceChangeFromMessage, preferenceSummary, type AssistantPreferencePatch } from "@semse/shared/prometeo-preferences";
+import { groundingMarks } from "@semse/shared/prometeo-grounding";
 import { messageNeedsProjectPicker, pickerJobs, replyAsksForProject, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { usePrometeoDictation } from "../../lib/use-prometeo-dictation";
 
@@ -1060,6 +1061,12 @@ export function AgentChatPanel() {
   }
 
   const liveContext = lastReplyMeta?.context ?? context;
+  const groundingFacts = useMemo(() => [
+    liveContext?.activeProject?.title,
+    chosenProject?.title,
+    ...(liveContext?.jobs.portfolio ?? []).map((job) => job.title),
+    ...(liveContext?.jobs.recent ?? []).map((job) => job.title),
+  ].filter((title): title is string => Boolean(title && title.trim().length >= 4)), [chosenProject?.title, liveContext]);
   const shownProject = chosenProject ?? (liveContext?.activeProject ? { id: liveContext.activeProject.id, title: liveContext.activeProject.title } : null);
   function chooseProject(job: ChatJobOption) {
     setSelectedProjectId(job.id);
@@ -1239,6 +1246,13 @@ export function AgentChatPanel() {
                     }}
                   >
                     {message.role === "assistant" ? <AssistantReply text={displayText(message.content)} /> : displayText(message.content)}
+                    {message.role === "assistant" ? (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                        {groundingMarks(displayText(message.content), groundingFacts).map((mark) => (
+                          <span key={mark} style={{ fontSize: 12, fontWeight: 800 }}>{t(mark === "verified" ? "prometeo.grounding.verified" : "prometeo.grounding.general")}</span>
+                        ))}
+                      </div>
+                    ) : null}
                     {message.role === "assistant" && message.feedback ? <PrometeoFeedbackBar feedback={message.feedback} response={message.content} /> : null}
                     {message.role === "assistant" && (message.truncated || prometeoReplyWasCutOff(message.content)) ? (
                       <div style={{ marginTop: 8 }}>
