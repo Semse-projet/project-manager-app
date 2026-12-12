@@ -25,7 +25,9 @@ export const PILOT_CAPABILITIES = [
   "fieldops.evidence.text",
   "fieldops.daily-report",
   "notifications.ops",
-  "audit.system-write"
+  "audit.system-write",
+  // T-06 (core.org-audit-export): el dueño lee y descarga la auditoría de su org.
+  "audit.org-read"
 ] as const;
 
 export type TenantCapabilityName = (typeof PILOT_CAPABILITIES)[number];

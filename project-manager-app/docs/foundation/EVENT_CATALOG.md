@@ -98,6 +98,10 @@ activación sigue limitada por flags y allowlists; no es rollout global.
 - `organization.created`
 - `membership.created`
 - `membership.updated`
+- `org.audit.exported` — alguien con `org:audit:read` descargó la auditoría de su
+  organización. `AuditLog` con `entityType: "org"`, `entityId` = orgId y
+  `afterJson`: `format`, `from`, `to`, `rows`, `sha256` (sin el contenido).
+  Spec: `docs/specs/core/org-audit-export.spec.md`.
 
 ### Política de capacidades por tenant (T-02)
 
