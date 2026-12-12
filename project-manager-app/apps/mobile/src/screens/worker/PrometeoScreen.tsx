@@ -6,7 +6,7 @@ import { applyDictationTranscript, dictationCopy, dictationLocale } from "@semse
 import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { messageNeedsProjectPicker, pickerJobs, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { continuePrompt, presentPrometeoReply, prometeoHtmlToPlain, prometeoReplyDocument, prometeoReplyWasCutOff, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
-import { buildPrometeoPdf, plainPrometeoText } from "@semse/shared/prometeo-pdf";
+import { buildPrometeoPdf, type PrometeoPdfInput } from "@semse/shared/prometeo-pdf";
 import { groundingMarks } from "@semse/shared/prometeo-grounding";
 import { preferenceChangeFromMessage, preferenceSummary, type AssistantPreferencePatch } from "@semse/shared/prometeo-preferences";
 import { File, Paths } from "expo-file-system";
@@ -18,7 +18,7 @@ import { updateAssistantPreferences } from "../../api/profile";
 import { useTheme } from "../../theme/theme";
 import type { WorkerMoreStackParamList } from "../../navigation/types";
 
-type ChatTurn = { id: string; role: "user" | "assistant"; text: string; truncated?: boolean; prompt?: string };
+type ChatTurn = { id: string; role: "user" | "assistant"; text: string; at?: number; truncated?: boolean; prompt?: string };
 type Props = NativeStackScreenProps<WorkerMoreStackParamList, "Prometeo">;
 export default function PrometeoScreen({ navigation, route }: Props) {
   const theme = useTheme(); const styles = buildStyles(theme);
@@ -45,11 +45,12 @@ export default function PrometeoScreen({ navigation, route }: Props) {
   });
   useSpeechRecognitionEvent("end", () => setListening(false));
   useSpeechRecognitionEvent("error", () => { setListening(false); setDictationNotice(dictation.unavailable); });
-  const sharePdf = async (title: string, body: string) => {
+  const sharePdf = async (input: PrometeoPdfInput) => {
+    const jobName = jobOptions.find((item) => item.id === activeProjectId)?.title;
     const file = new File(Paths.cache, "prometeo-reporte.pdf");
     if (file.exists) file.delete();
     file.create();
-    file.write(buildPrometeoPdf({ title, body: plainPrometeoText(body) }));
+    file.write(buildPrometeoPdf({ language: lang, exportedAt: new Date(), jobName, ...input }));
     await Sharing.shareAsync(file.uri, { mimeType: "application/pdf", UTI: "com.adobe.pdf" });
   };
   const toggleDictation = async () => {
@@ -107,7 +108,8 @@ export default function PrometeoScreen({ navigation, route }: Props) {
       const data = await chatWithPrometeo({ message: trimmed, agentId: "prometeo", projectId: projectId ?? undefined });
       const truncated = data.truncated === true || prometeoReplyWasCutOff(data.response);
       setResult(data);
-      setTurns((current) => [...current, { id: `u-${Date.now()}`, role: "user", text: trimmed }, { id: `a-${Date.now()}`, role: "assistant", text: data.response, truncated, prompt: trimmed }]);
+      const sentAt = Date.now();
+      setTurns((current) => [...current, { id: `u-${sentAt}`, role: "user", text: trimmed, at: sentAt }, { id: `a-${sentAt}`, role: "assistant", text: data.response, at: sentAt, truncated, prompt: trimmed }]);
       setPrompt(trimmed); setMessage(""); setProjectChoices([]);
     }
     catch (cause) { setError(cause instanceof Error ? cause.message : "No se pudo contactar a Prometeo."); }
@@ -153,10 +155,10 @@ export default function PrometeoScreen({ navigation, route }: Props) {
           <Pressable accessibilityRole="button" onPress={() => void sendText(continuePrompt(lang))}><Text style={styles.link}>{lang === "en" ? "Continue" : "Continuar"}</Text></Pressable>
           <Pressable accessibilityRole="button" onPress={() => turn.prompt ? void sendText(turn.prompt) : undefined}><Text style={styles.link}>{lang === "en" ? "Regenerate" : "Regenerar"}</Text></Pressable>
         </View> : null}
-        <Pressable accessibilityRole="button" onPress={() => void sharePdf(lang === "en" ? "PDF of this reply" : "PDF de esta respuesta", turn.text)}><Text style={styles.link}>{lang === "en" ? "PDF of this reply" : "PDF de esta respuesta"}</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => void sharePdf({ title: lang === "en" ? "PDF of this reply" : "PDF de esta respuesta", body: turn.text })}><Text style={styles.link}>{lang === "en" ? "PDF of this reply" : "PDF de esta respuesta"}</Text></Pressable>
       </View>
     ))}
-    {turns.length > 0 ? <Pressable accessibilityRole="button" onPress={() => void sharePdf(lang === "en" ? "Export PDF" : "Exportar PDF", turns.map((turn) => `${turn.role === "user" ? "Usuario" : "Prometeo"}: ${turn.text}`).join("\n"))}><Text style={styles.link}>{lang === "en" ? "Export PDF" : "Exportar PDF"}</Text></Pressable> : null}
+    {turns.length > 0 ? <Pressable accessibilityRole="button" onPress={() => void sharePdf({ title: lang === "en" ? "Export PDF" : "Exportar PDF", messages: turns.map((turn) => ({ role: turn.role, text: turn.text, at: turn.at })) })}><Text style={styles.link}>{lang === "en" ? "Export PDF" : "Exportar PDF"}</Text></Pressable> : null}
     {result?.proposedActions?.length ? <InlineActions actions={result.proposedActions} navigation={navigation} styles={styles} /> : null}
     {result && !thanks ? <View style={styles.hero}>
       <Pressable accessibilityRole="button" accessibilityLabel={feedbackCopy.up} onPress={() => void rate("up")}><Text style={styles.link}>{feedbackCopy.up}</Text></Pressable>

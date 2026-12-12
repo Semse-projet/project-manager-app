@@ -6,14 +6,14 @@ import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
 import { shouldRenderPrometeoHtml, continuePrompt, prometeoReplyWasCutOff } from "@semse/shared/prometeo-html";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
-import { buildPrometeoPdf, plainPrometeoText } from "@semse/shared/prometeo-pdf";
+import { buildPrometeoPdf, type PrometeoPdfInput } from "@semse/shared/prometeo-pdf";
 import { preferenceChangeFromMessage, preferenceSummary, type AssistantPreferencePatch } from "@semse/shared/prometeo-preferences";
 import { groundingMarks } from "@semse/shared/prometeo-grounding";
 import { messageNeedsProjectPicker, pickerJobs, replyAsksForProject, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { usePrometeoDictation } from "../../lib/use-prometeo-dictation";
 
-function downloadPrometeoPdf(title: string, body: string) {
-  const bytes = buildPrometeoPdf({ title, body: plainPrometeoText(body) });
+function downloadPrometeoPdf(input: PrometeoPdfInput) {
+  const bytes = buildPrometeoPdf(input);
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   const blob = new Blob([copy], { type: "application/pdf" });
@@ -1114,6 +1114,18 @@ export function AgentChatPanel() {
       pendingMilestones: liveContext.milestones.pendingApproval,
     }, language)
     : SUGGESTIONS[activeAgent] ?? SUGGESTIONS.assistant;
+  const project = liveContext?.activeProject;
+  const knownJobs = [...(liveContext?.jobs.portfolio ?? []), ...(liveContext?.jobs.recent ?? [])];
+  const linkedJob = project?.jobId ? knownJobs.find((item) => item.id === project.jobId) : undefined;
+  const projectName = project?.title ?? shownProject?.title;
+  const jobName = linkedJob?.title && linkedJob.title !== projectName ? linkedJob.title : undefined;
+  const pdfContext = (): Pick<PrometeoPdfInput, "language" | "exportedAt" | "projectName" | "jobName" | "jobId"> => ({
+    language: language === "en" ? "en" : "es",
+    exportedAt: new Date(),
+    projectName,
+    jobName,
+    jobId: jobName ? undefined : project?.jobId,
+  });
   const routeLabel = pathname?.split("/").filter(Boolean).slice(-2).join(" / ") || "Inicio";
   const contextChips = [
     { key: "agent", label: `${agent.emoji} ${agent.name}` },
@@ -1167,7 +1179,7 @@ export function AgentChatPanel() {
             </div>
             <div style={{ flex: 1 }} />
             {messages.length > 0 ? (
-              <button type="button" onClick={() => downloadPrometeoPdf(t("prometeo.pdf.conversation"), messages.map((item) => `${item.role === "user" ? "Usuario" : "Prometeo"}: ${item.content}`).join("\n"))} style={{ border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "5px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.conversation")}</button>
+              <button type="button" onClick={() => downloadPrometeoPdf({ title: t("prometeo.pdf.conversation"), messages: messages.map((item) => ({ role: item.role, text: item.content, at: item.ts })), ...pdfContext() })} style={{ border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "5px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.conversation")}</button>
             ) : null}
             {/* Context pill */}
             {liveContext && (
@@ -1288,7 +1300,7 @@ export function AgentChatPanel() {
                       </div>
                     ) : null}
                     {message.role === "assistant" ? (
-                      <button type="button" onClick={() => downloadPrometeoPdf(t("prometeo.pdf.reply"), message.content)} style={{ marginTop: 8, border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.reply")}</button>
+                      <button type="button" onClick={() => downloadPrometeoPdf({ title: t("prometeo.pdf.reply"), body: message.content, ...pdfContext() })} style={{ marginTop: 8, border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.reply")}</button>
                     ) : null}
                     {message.attachments ? <SentAttachmentPills attachments={message.attachments} /> : null}
                     {message.role === "assistant" && (
