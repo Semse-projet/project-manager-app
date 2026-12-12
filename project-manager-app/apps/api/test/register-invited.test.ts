@@ -9,7 +9,7 @@ process.env.SEMSE_INVITATION_HASH_KEY ??= "test-invitation-hash-key-0123456789";
 
 type Row = Record<string, any>;
 
-function makeWorld(opts: { emailOk?: boolean; existingUserEmail?: string } = {}) {
+function makeWorld(opts: { emailOk?: boolean; existingUserEmail?: string; orgName?: string } = {}) {
   const invitations: Row[] = [];
   const users: Row[] = opts.existingUserEmail ? [{ id: "u_old", email: opts.existingUserEmail }] : [];
   const profiles: Row[] = [];
@@ -63,10 +63,13 @@ function makeWorld(opts: { emailOk?: boolean; existingUserEmail?: string } = {})
     user: userApi,
     membership: membershipApi,
     role: { async findUnique({ where }: any) { return where.key === "WORKER" ? { id: "r_worker", key: "WORKER" } : null; } },
-    org: { async findFirst({ where }: any) { return where.id === "orgA" ? { id: "orgA", name: "Acme Remodel", tenantId: "t1" } : null; } },
+    org: { async findFirst({ where }: any) { return where.id === "orgA" ? { id: "orgA", name: opts.orgName ?? "Acme Remodel", tenantId: "t1" } : null; } },
     async $transaction(fn: any) { return fn(tx); }
   };
-  const audit: any = { async append(entry: Row) { audits.push(entry); } };
+  const audit: any = {
+    async append(entry: Row) { audits.push(entry); },
+    async appendInTransaction(entry: Row, tx: any) { if (!tx) throw new Error("audit outside tx"); audits.push({ ...entry, inTransaction: true }); }
+  };
   const email: any = { async send(msg: Row) { sent.push(msg); return opts.emailOk === false ? { sent: false, error: "x" } : { sent: true }; } };
   const auth: any = { async issueSession(input: Row) { sessions.push(input); return { accessToken: "at", user: input.userId }; } };
   const logger: any = { error() {}, warn() {}, info() {} };
@@ -98,6 +101,24 @@ test("entrega por correo: el token va al destinatario y NO se devuelve a quien i
   assert.ok(!JSON.stringify(created).includes("token="));
 });
 
+test("AC-12 el enlace del correo lleva el token en el fragmento, nunca en la query", async () => {
+  const w = makeWorld();
+  await w.service.create(owner, "orgA", { email: "frag@example.com", role: "WORKER" });
+  assert.match(w.sent[0].text, /\/invitations\/accept#token=/);
+  assert.doesNotMatch(w.sent[0].text, /\?token=/);
+  assert.match(w.sent[0].html, /href="[^"]*\/invitations\/accept#token=/);
+  assert.doesNotMatch(w.sent[0].html, /\?token=/);
+});
+
+test("el nombre de la empresa se escapa en el HTML del correo y no rompe el asunto", async () => {
+  const w = makeWorld({ orgName: 'Evil <script>alert(1)</script> & "Co"\nBcc: x@example.com' });
+  await w.service.create(owner, "orgA", { email: "html@example.com", role: "WORKER" });
+  const html = w.sent[0].html as string;
+  assert.ok(!html.includes("<script>"), "sin etiquetas inyectadas");
+  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;Co&quot;"));
+  assert.ok(!/[\r\n]/.test(w.sent[0].subject), "asunto en una sola línea");
+});
+
 test("sin entrega por correo se conserva el comportamiento BO-01 (token a quien invita)", async () => {
   const w = makeWorld();
   process.env.SEMSE_INVITATION_EMAIL_DELIVERY = "false";
@@ -122,6 +143,7 @@ test("register-invited: crea User + Membership WORKER en la Org que invita, sin 
   assert.equal(w.sessions[0].orgId, "orgA");
   assert.deepEqual(w.sessions[0].roles, ["WORKER"]);
   assert.equal(w.audits.at(-1)?.action, "membership.created");
+  assert.equal(w.audits.at(-1)?.inTransaction, true, "la auditoría del alta va en la misma transacción");
 });
 
 test("register-invited: token inválido, vencido o ya usado -> 404 neutro", async () => {

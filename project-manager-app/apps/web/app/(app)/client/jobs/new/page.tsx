@@ -611,10 +611,10 @@ export default function NewJobPage() {
               {subcategory ? `${subcategory.name} · ${category?.name}` : "Elige categoría y especialidad"}
             </p>
             <p style={{ fontSize: "12px", color: "var(--muted)", marginBottom: "4px" }}>
-              {recommendedBudget ? `Referencia desde ${fmt(recommendedBudget)}` : "Sin referencia todavía"}
+              {recommendedBudget ? `Referencia general desde ${fmt(recommendedBudget)}` : "Sin referencia todavía"}
             </p>
             <p style={{ fontSize: "12px", color: "var(--muted)" }}>
-              Propuestas estimadas: {estimatedProposalWindow}
+              Plazo orientativo, no garantizado: {estimatedProposalWindow}
             </p>
             {preferredProfessional && (
               <p style={{ fontSize: "12px", color: "#a78bfa", marginTop: "6px" }}>
@@ -927,7 +927,7 @@ export default function NewJobPage() {
                 { label: "Categoría",   value: `${category?.name} → ${subcategory?.name}` },
                 { label: "Título",      value: title },
                 { label: "Ubicación",   value: locationType === "remote" ? "Remoto" : `${locationType === "on_site" ? "En sitio" : "Híbrido"}${city ? ` · ${city}` : ""}` },
-                { label: "Presupuesto", value: budgetType === "range" ? `${fmt(budgetMin)} – ${fmt(budgetMax)}` : fmt(budgetMin) },
+                { label: "Presupuesto a confirmar al publicar", value: budgetType === "range" ? `${fmt(budgetMin)} – ${fmt(budgetMax)}` : fmt(budgetMin) },
                 { label: "Urgencia",    value: JOB_URGENCY_OPTIONS.find(o => o.value === urgency)?.label ?? urgency },
                 ...(preferredProfessional ? [{ label: "Profesional objetivo", value: preferredProfessional.name }] : []),
                 ...(deadline ? [{ label: "Fecha límite", value: new Date(deadline).toLocaleDateString("es-ES") }] : []),

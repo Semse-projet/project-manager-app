@@ -120,6 +120,10 @@ test("workspace exposes accessible file, camera, drop and paste controls", () =>
   assert.match(source, /onPaste=/);
   assert.match(source, /aria-live="polite"/);
   assert.match(source, /<StructuredResponseCards/);
+  assert.match(source, /<details>/);
+  assert.match(source, />Detalles</);
+  assert.match(source, /semse_app_role=admin/);
+  assert.match(source, /debug && hasDebug/);
   assert.match(source, /safeCitationUrl\(citation\.url\)/);
 });
 

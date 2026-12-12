@@ -2,10 +2,15 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ActiveTimer } from "../api/labor";
 
 const LOCAL_TIMER_KEY = "semse.local.timer.v1";
-const LOCAL_HISTORY_KEY = "semse.local.timer.history.v1";
+export const LOCAL_HISTORY_KEY = "semse.local.timer.history.v1";
 const MAX_HISTORY_ITEMS = 20;
 export const MAX_REASONABLE_ACTIVE_SECONDS = 7 * 24 * 60 * 60;
 type TimerRecord = NonNullable<ActiveTimer>;
+/**
+ * A finished session kept on the phone. `localSyncRejectedAt` marks one the server refused for good (or one that can
+ * never be sent): it is no longer retried and is shown as «No sincronizada» instead of being treated as synced.
+ */
+export type LocalHistoryEntry = TimerRecord & { localSyncRejectedAt?: string | null; localSyncRejectReason?: string | null };
 
 function createTimer(startedAt = new Date().toISOString()): TimerRecord {
   return { id: `local-timer-${Date.now()}`, tenantId: "local", orgId: "local", createdBy: "local", mode: "realtime", purpose: "personal", jobId: null, freeProjectId: null, status: "running", startedAt, endedAt: null, resumedAt: null, pausedAt: null, breakMinutes: 0, durationMinutes: null, accumulatedSeconds: 0, hourlyRate: null, currency: "USD", location: null, checkInLatitude: null, checkInLongitude: null, checkInDistanceMeters: null, checkInMethod: null, notes: null, editedBy: null, editReason: null, contextEntityType: null, contextEntityId: null, clientEventId: `local-${Date.now()}`, createdAt: startedAt, updatedAt: startedAt };
@@ -18,5 +23,8 @@ export async function startLocalTimer(): Promise<TimerRecord> { const current = 
 export async function pauseLocalTimer(timer: TimerRecord): Promise<TimerRecord> { const pausedAt = new Date().toISOString(); const paused = { ...timer, status: "paused" as const, pausedAt, resumedAt: null, accumulatedSeconds: elapsedSince(timer), updatedAt: pausedAt }; await saveLocalTimer(paused); return paused; }
 export async function resumeLocalTimer(timer: TimerRecord): Promise<TimerRecord> { const resumedAt = new Date().toISOString(); const resumed = { ...timer, status: "running" as const, resumedAt, pausedAt: null, updatedAt: resumedAt }; await saveLocalTimer(resumed); return resumed; }
 export async function stopLocalTimer(timer: TimerRecord): Promise<TimerRecord> { const endedAt = new Date().toISOString(); const stopped = { ...timer, status: "completed" as const, endedAt, resumedAt: null, accumulatedSeconds: elapsedSince(timer), durationMinutes: Math.floor(elapsedSince(timer) / 60), updatedAt: endedAt }; const history = await loadLocalHistory(); await AsyncStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify([stopped, ...history].slice(0, MAX_HISTORY_ITEMS))); await AsyncStorage.removeItem(LOCAL_TIMER_KEY); return stopped; }
-export async function loadLocalHistory(): Promise<TimerRecord[]> { const raw = await AsyncStorage.getItem(LOCAL_HISTORY_KEY); if (!raw) return []; try { const parsed = JSON.parse(raw); return Array.isArray(parsed) ? parsed as TimerRecord[] : []; } catch { await AsyncStorage.removeItem(LOCAL_HISTORY_KEY); return []; } }
+export async function loadLocalHistory(): Promise<LocalHistoryEntry[]> { const raw = await AsyncStorage.getItem(LOCAL_HISTORY_KEY); if (!raw) return []; try { const parsed = JSON.parse(raw); return Array.isArray(parsed) ? parsed as LocalHistoryEntry[] : []; } catch { await AsyncStorage.removeItem(LOCAL_HISTORY_KEY); return []; } }
 export async function replaceLocalHistoryEntry(localId: string, replacement: TimerRecord): Promise<void> { const history = await loadLocalHistory(); await AsyncStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(history.map((entry) => entry.id === localId ? replacement : entry).slice(0, MAX_HISTORY_ITEMS))); }
+
+/** Marks a local session as rejected so it stops being retried; the entry stays visible (never silently dropped). */
+export async function markLocalHistoryRejected(localId: string, reason: string, now = new Date()): Promise<void> { const history = await loadLocalHistory(); await AsyncStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(history.map((entry) => entry.id === localId ? { ...entry, localSyncRejectedAt: now.toISOString(), localSyncRejectReason: reason } : entry).slice(0, MAX_HISTORY_ITEMS))); }

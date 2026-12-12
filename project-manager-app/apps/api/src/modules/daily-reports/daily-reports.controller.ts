@@ -1,5 +1,6 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Req } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Param, Post, Req, Res } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
+import type { FastifyReply } from "fastify";
 import { z } from "zod";
 import { ok } from "../../common/api-response.js";
 import { AuthenticatedAccess } from "../../common/permissions.decorator.js";
@@ -7,6 +8,7 @@ import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { parseWithSchema } from "../../common/zod-validation.js";
 import { DailyReportsService } from "./daily-reports.service.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 type Req_ = { headers?: Record<string, unknown> };
 
@@ -32,6 +34,7 @@ const REVIEW_SCOPE =
 export class CrewDailyReportsController {
   constructor(private readonly reports: DailyReportsService) {}
 
+  @TenantCapability("fieldops.daily-report")
   @Post()
   @AuthenticatedAccess(CREW_SCOPE)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
@@ -42,6 +45,7 @@ export class CrewDailyReportsController {
     return ok(requestId, data);
   }
 
+  @TenantCapability("fieldops.daily-report")
   @Get()
   @AuthenticatedAccess(CREW_SCOPE)
   async list(@Req() req: Req_, @Param("crewId") crewId: string) {
@@ -50,6 +54,30 @@ export class CrewDailyReportsController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  /** T-05 — CSV de un parte PUBLICADO. Spec: docs/specs/core/daily-reports-export.spec.md */
+  @TenantCapability("fieldops.daily-report")
+  @Get(":reportDate/export")
+  @AuthenticatedAccess(CREW_SCOPE)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async export(@Req() req: Req_, @Res() reply: FastifyReply, @Param("crewId") crewId: string, @Param("reportDate") reportDate: string) {
+    const actor = resolveRequestContext(req);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const result = await this.reports.exportPublished(
+      actor,
+      parseWithSchema(idSchema, crewId),
+      parseWithSchema(dateSchema, reportDate),
+      requestId
+    );
+    return reply
+      .header("content-type", "text/csv; charset=utf-8")
+      .header("content-disposition", `attachment; filename="${result.filename}"`)
+      .header("x-semse-content-hash", result.contentHash)
+      .header("x-semse-export-sha256", result.fileSha256)
+      .header("cache-control", "no-store")
+      .send(result.content);
+  }
+
+  @TenantCapability("fieldops.daily-report")
   @Get(":reportDate")
   @AuthenticatedAccess(CREW_SCOPE)
   async get(@Req() req: Req_, @Param("crewId") crewId: string, @Param("reportDate") reportDate: string) {
@@ -64,6 +92,7 @@ export class CrewDailyReportsController {
 export class DailyReportReviewController {
   constructor(private readonly reports: DailyReportsService) {}
 
+  @TenantCapability("fieldops.daily-report")
   @Post(":reportId/review")
   @HttpCode(200)
   @AuthenticatedAccess(REVIEW_SCOPE)
@@ -76,6 +105,7 @@ export class DailyReportReviewController {
     return ok(requestId, data);
   }
 
+  @TenantCapability("fieldops.daily-report")
   @Post(":reportId/publish")
   @HttpCode(200)
   @AuthenticatedAccess(REVIEW_SCOPE)

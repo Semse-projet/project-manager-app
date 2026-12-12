@@ -35,3 +35,45 @@ export function shouldUseSecureCookies(
   if (forwardedProto === "https") return true;
   return env.NODE_ENV === "production" && !isLoopbackHost(req.nextUrl.hostname);
 }
+
+/**
+ * SEC-02 (2026-12-07): every cookie the BFF sets goes through these helpers so
+ * the Secure / HttpOnly / SameSite policy lives in one place.
+ *
+ * SameSite=Lax (not Strict, not None):
+ *  - Lax keeps the cookie off cross-site subresource requests and cross-site
+ *    POST/PUT/PATCH/DELETE, which is the CSRF surface of the /api/semse/* BFF.
+ *  - Strict would drop the session on top-level navigations from other sites
+ *    (invitation and password e-mails, Stripe/OAuth return URLs), forcing a
+ *    second login.
+ *  - None is not needed: the session is never read cross-site. The mobile app
+ *    does not use these cookies at all (it sends a Bearer token to the API).
+ */
+export type BffCookieOptions = {
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite: "lax";
+  path: "/";
+  maxAge: number;
+};
+
+/** Cookie that carries a credential or session identifier: never readable by JS. */
+export function sessionCookieOptions(
+  req: CookieSecurityRequest,
+  maxAge: number,
+  env: { NODE_ENV?: string } = process.env
+): BffCookieOptions {
+  return { httpOnly: true, secure: shouldUseSecureCookies(req, env), sameSite: "lax", path: "/", maxAge };
+}
+
+/**
+ * Non-secret UI hint the client reads with `document.cookie` (e.g. the app
+ * role or the demo flag). It must never carry a credential.
+ */
+export function clientReadableCookieOptions(
+  req: CookieSecurityRequest,
+  maxAge: number,
+  env: { NODE_ENV?: string } = process.env
+): BffCookieOptions {
+  return { httpOnly: false, secure: shouldUseSecureCookies(req, env), sameSite: "lax", path: "/", maxAge };
+}

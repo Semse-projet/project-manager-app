@@ -26,10 +26,10 @@ export async function POST(request: NextRequest) {
         { error: { message: json.error?.message ?? "No se pudo enviar tu aplicación." } },
         { status: response.status },
       );
-      return withIntakeSession(errorResponse, sessionToken);
+      return withIntakeSession(request, errorResponse, sessionToken);
     }
 
-    return withIntakeSession(NextResponse.json({ data: json.data }), sessionToken);
+    return withIntakeSession(request, NextResponse.json({ data: json.data }), sessionToken);
   } catch {
     return NextResponse.json({ error: { message: "Service unavailable" } }, { status: 503 });
   }

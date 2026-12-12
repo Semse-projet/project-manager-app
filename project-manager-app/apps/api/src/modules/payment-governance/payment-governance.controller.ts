@@ -7,6 +7,7 @@ import { resolveRequestId } from "../../common/request-id.js";
 import { RequirePermissions } from "../../common/permissions.decorator.js";
 import { ResourceScopeResolver } from "../../common/resource-scope.resolver.js";
 import { isOpsAdmin } from "../../common/resource-scope.js";
+import { RateLimitTier } from "../../common/rate-limit-tiers.js";
 
 function actor(req: FastifyRequest) {
   return resolveRequestContext(req as Parameters<typeof resolveRequestContext>[0]);
@@ -17,6 +18,7 @@ function toEscrowActor(ctx: ReturnType<typeof actor>): EscrowActor {
 }
 
 @Controller("v1/payments")
+@RateLimitTier("finance")
 export class PaymentGovernanceController {
   constructor(
     private readonly service: PaymentGovernanceService,

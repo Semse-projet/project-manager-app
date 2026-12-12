@@ -23,7 +23,9 @@ import { WorkerEvidenceSummary } from "../../../../components/semse/WorkerEviden
 import type { Job, JobRecordView } from "@semse/schemas";
 import { useLanguage, type LanguagePreference } from "../../../../lib/language-context";
 import { messageKey, messageTextOr, renderMessage, type UiMessage } from "../../../../lib/ui-message";
-import { fetchRatings, fetchMyBids, normalizeErrorMessage, type RatingListItem, type MyBidView } from "../../../semse-api";
+import { fetchRatings, fetchMyBids, fetchJobEvidence, normalizeErrorMessage, type RatingListItem, type MyBidView } from "../../../semse-api";
+import { proactiveAlerts, type AlertSource, type ProactiveAlert } from "@semse/shared/prometeo-alerts";
+import { useAgentPanelState } from "../../../../components/ai/agent-panel-state";
 
 function formatMoney(value: number, language: LanguagePreference) {
   return new Intl.NumberFormat(language === "en" ? "en-US" : "es-US", {
@@ -94,7 +96,9 @@ function reputationTier(totalRatings: number, avg: number): string {
 
 export default function WorkerDashboardPage() {
   const { t, language } = useLanguage();
+  const { openPanel, setOpenPrompt } = useAgentPanelState();
   const [jobs, setJobs] = useState<JobRecordView[]>([]);
+  const [alerts, setAlerts] = useState<ProactiveAlert[]>([]);
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState<UiMessage | null>(null);
   const [receivedRatings, setReceivedRatings] = useState<RatingListItem[]>([]);
@@ -128,6 +132,24 @@ export default function WorkerDashboardPage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    const lang = language === "en" ? "en" : "es";
+    const jobSources: AlertSource[] = jobs.flatMap((job) => job.deadline ? [{ id: job.id, title: job.title, kind: "job" as const, at: job.deadline }] : []);
+    let cancelled = false;
+    setAlerts(proactiveAlerts(jobSources, lang));
+    void Promise.all(jobs.slice(0, 3).map((job) => fetchJobEvidence(job.id).catch(() => [] as Record<string, unknown>[]))).then((groups) => {
+      if (cancelled) return;
+      const evidence: AlertSource[] = groups.flat().flatMap((row) => {
+        const status = String(row.validationStatus ?? row.status ?? "").toLowerCase();
+        const at = typeof row.createdAt === "string" ? row.createdAt : null;
+        if (!at || (status !== "pending" && status !== "under_review")) return [];
+        return [{ id: String(row.id ?? at), title: typeof row.filename === "string" ? row.filename : "evidencia", kind: "evidence" as const, at, pending: true }];
+      });
+      setAlerts(proactiveAlerts([...jobSources, ...evidence], lang));
+    });
+    return () => { cancelled = true; };
+  }, [jobs, language]);
 
   const statValue = (value: number | string) => (loading || bidsError ? "—" : value);
 
@@ -171,6 +193,14 @@ export default function WorkerDashboardPage() {
         <div>
           <h1 style={{ fontSize: "24px", fontWeight: 800, color: "var(--ink)", marginBottom: "4px" }}>{t("workerDash.title")} </h1>
           <p style={{ color: "var(--muted)", fontSize: "14px" }}>{t("workerDash.subtitle")} </p>
+          {alerts.length > 0 ? (
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "10px" }}>
+              <span style={{ fontSize: "12px", fontWeight: 800 }}>{t("prometeo.alerts.title")}</span>
+              {alerts.map((alert) => (
+                <button key={`${alert.kind}-${alert.id}`} type="button" onClick={() => { setOpenPrompt(alert.prompt); openPanel("assistant"); }} style={{ border: "1px solid var(--border)", background: "var(--surface)", color: "var(--ink)", borderRadius: "999px", padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{alert.title}</button>
+              ))}
+            </div>
+          ) : null}
         </div>
 
         <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
