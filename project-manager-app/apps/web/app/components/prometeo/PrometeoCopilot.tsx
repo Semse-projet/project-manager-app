@@ -14,7 +14,7 @@ import {
 import { buildChatHistory, buildWidgetChatRequest, classifyChatReply, describeChatFailure } from "../../../lib/prometeo-widget-chat";
 import { safeChatRoute, toChatActionViews, type ChatActionView } from "../../../lib/prometeo-chat-actions";
 import { requestEvidenceAnalysis, type EvidenceAnalysisState } from "../../../lib/prometeo-chat-evidence";
-import { invokePrometeoTool } from "../../semse-api";
+import { invokePrometeoTool, approvePrometeoToolInvocation } from "../../semse-api";
 
 /** Tope de espera del chat real: pasado este tiempo la consulta termina como fallo visible, no queda colgada. */
 const CHAT_TIMEOUT_MS = 45_000;
@@ -183,8 +183,9 @@ export function PrometeoCopilot() {
       if ((action.kind === "approve_milestone" || action.kind === "propose_release") && !action.milestoneId) return;
       if (action.kind === "send_client_message" && !action.body) return;
       if (!action.registryNamespace || !action.registryTool) return;
+      if (action.kind === "save_drawing_budget" && (action.materials === undefined || action.labor === undefined || action.total === undefined || !action.jobId)) return;
       setUsedActions((prev) => new Set(prev).add(`${messageId}:${action.id}`));
-      void invokePrometeoTool({
+      const pending = invokePrometeoTool({
         namespace: action.registryNamespace,
         name: action.registryTool,
         input: {
@@ -192,8 +193,20 @@ export function PrometeoCopilot() {
           ...(action.body ? { body: action.body } : {}),
           ...(action.projectId ? { projectId: action.projectId } : {}),
           ...(action.jobId ? { jobId: action.jobId } : {}),
+          ...(action.materials !== undefined ? { materials: action.materials } : {}),
+          ...(action.labor !== undefined ? { labor: action.labor } : {}),
+          ...(action.total !== undefined ? { total: action.total } : {}),
+          ...(action.source ? { source: action.source } : {}),
         },
       });
+      if (action.kind === "save_drawing_budget") {
+        void pending.then((result) => {
+          if (result.actionId && result.status === "queued") return approvePrometeoToolInvocation(result.actionId);
+          return undefined;
+        });
+        return;
+      }
+      void pending;
       return;
     }
     const route = safeChatRoute(action.route);

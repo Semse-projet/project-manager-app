@@ -2,6 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  forwardRef,
+  Inject,
   Injectable,
   NotFoundException,
   Optional,
@@ -10,6 +12,7 @@ import {
 import {
   calculateMaterials,
   MaterialsCalculatorError,
+  buildCostSummary,
 } from "@semse/tools";
 import type {
   PrometeoToolDescriptor,
@@ -28,6 +31,7 @@ import { AgroTaskService } from "../agro/agro-task.service.js";
 import { AgroIncidentService } from "../agro/agro-incident.service.js";
 import { AgroIntakeService } from "../agro/agro-intake.service.js";
 import { FieldOpsService } from "../field-ops/field-ops.service.js";
+import { JobsService } from "../jobs/jobs.service.js";
 import { BusinessOsToolsService } from "./business-os-tools.service.js";
 import { CommunicationsService } from "../communications/communications.service.js";
 import { MilestonesService } from "../milestones/milestones.service.js";
@@ -157,6 +161,7 @@ export class PrometeoToolExecutionService {
     @Optional() private readonly businessOs?: BusinessOsToolsService,
     @Optional() private readonly milestones?: MilestonesService,
     @Optional() private readonly communications?: CommunicationsService,
+    @Optional() @Inject(forwardRef(() => JobsService)) private readonly jobs?: JobsService,
   ) {
     this.auditor = new ToolCallAuditor(toolGovernance);
   }
@@ -775,6 +780,33 @@ export class PrometeoToolExecutionService {
           requestId,
           source: "agent",
         });
+
+      case "jobs.save_drawing_budget": {
+        if (!this.jobs) return { __blockedReason: "JobsService is not available." };
+        if (optionalString(input, "source") !== "technical-drawing-reader") {
+          return { __blockedReason: "El presupuesto no viene de la lectura del plano." };
+        }
+        const materials = optionalNumber(input, "materials");
+        const labor = optionalNumber(input, "labor");
+        const total = optionalNumber(input, "total");
+        if (materials === undefined || labor === undefined || total === undefined || materials < 0 || labor < 0 || total <= 0) {
+          return { __blockedReason: "El presupuesto está incompleto. No se guardó nada." };
+        }
+        const expected = buildCostSummary(materials, labor).total;
+        if (Math.abs(expected - total) > 0.02) {
+          return { __blockedReason: "El total no coincide con la fórmula SEMSE. No se guardó nada." };
+        }
+        const job = await this.jobs.update({
+          tenantId: actor.tenantId,
+          orgId: actor.orgId,
+          userId: actor.userId,
+          roles: actor.roles ?? [],
+          jobId: requiredString(input, "jobId"),
+          patch: { budgetMin: total, budgetMax: total, budgetType: "drawing_base" },
+          requestId,
+        });
+        return { jobId: job.id, budgetMin: total, budgetMax: total, currency: "USD" };
+      }
 
       default:
         return {

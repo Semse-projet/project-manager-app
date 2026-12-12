@@ -6,10 +6,10 @@
  * navega a rutas relativas de los espacios conocidos (segunda barrera además del catálogo cerrado del servidor).
  */
 
-export type ChatActionKind = "create_job_draft" | "navigate" | "analyze_evidence" | "approve_milestone" | "send_client_message" | "propose_release";
+export type ChatActionKind = "create_job_draft" | "navigate" | "analyze_evidence" | "approve_milestone" | "send_client_message" | "propose_release" | "save_drawing_budget";
 
-const CHAT_TOOLS = new Set<string>(["create_job_draft", "navigate", "analyze_evidence", "approve_milestone", "send_client_message", "propose_release"]);
-const MUTATING_TOOLS = new Set<string>(["approve_milestone", "send_client_message", "propose_release"]);
+const CHAT_TOOLS = new Set<string>(["create_job_draft", "navigate", "analyze_evidence", "approve_milestone", "send_client_message", "propose_release", "save_drawing_budget"]);
+const MUTATING_TOOLS = new Set<string>(["approve_milestone", "send_client_message", "propose_release", "save_drawing_budget"]);
 
 export type ChatActionView = {
   id: string;
@@ -27,6 +27,10 @@ export type ChatActionView = {
   body?: string;
   projectId?: string;
   jobId?: string;
+  materials?: number;
+  labor?: number;
+  total?: number;
+  source?: string;
 };
 
 type RawAction = {
@@ -69,6 +73,7 @@ export function toChatActionViews(actions: ReadonlyArray<RawAction> | null | und
     const id = typeof action.id === "string" && action.id ? action.id : `chat-${kind}`;
     if (views.some((v) => v.id === id)) continue;
     const text = (key: string) => typeof input[key] === "string" && SAFE_EVIDENCE_ID.test(input[key] as string) ? input[key] as string : undefined;
+    const amount = (key: string) => typeof input[key] === "number" && Number.isFinite(input[key]) ? input[key] as number : undefined;
     views.push({
       id,
       kind,
@@ -82,6 +87,10 @@ export function toChatActionViews(actions: ReadonlyArray<RawAction> | null | und
       ...(typeof input.body === "string" && input.body.trim() ? { body: input.body.trim().slice(0, 500) } : {}),
       ...(text("projectId") ? { projectId: text("projectId") } : {}),
       ...(text("jobId") ? { jobId: text("jobId") } : {}),
+      ...(amount("materials") !== undefined ? { materials: amount("materials") } : {}),
+      ...(amount("labor") !== undefined ? { labor: amount("labor") } : {}),
+      ...(amount("total") !== undefined ? { total: amount("total") } : {}),
+      ...(typeof input.source === "string" ? { source: input.source } : {}),
     });
   }
   return views;

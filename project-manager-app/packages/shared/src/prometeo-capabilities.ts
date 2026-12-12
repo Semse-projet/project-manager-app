@@ -20,8 +20,9 @@ export const PROMETEO_CAPABILITIES: readonly PrometeoCapability[] = [
   { id: "session-recap", summary: "tarjeta de la última memoria" },
   { id: "pdf-export", summary: "PDF de la conversación o una respuesta" },
   { id: "preference-commands", summary: "idioma o modo, con confirmación" },
-  { id: "grounding-marks", summary: "dato verificado o conocimiento general" },
-  { id: "proactive-alerts", summary: "aviso en el tablero, sin abrir el chat" },
+  { id: "grounding-marks", summary: "dato verificado o general" },
+  { id: "proactive-alerts", summary: "aviso en el tablero" },
+  { id: "technical-drawings", summary: "lee JPG, PNG y PDF; no inventa medidas" },
 ];
 
 const MANIFEST_CHAR_BUDGET = 900;

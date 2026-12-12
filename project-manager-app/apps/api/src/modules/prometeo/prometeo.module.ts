@@ -7,6 +7,7 @@ import { CommunicationsModule } from "../communications/communications.module.js
 import { MilestonesModule } from "../milestones/milestones.module.js";
 import { PaymentsModule } from "../payments/payments.module.js";
 import { VisionModule } from "../vision/vision.module.js";
+import { JobsModule } from "../jobs/jobs.module.js";
 import { ChunkerService } from "./chunker.service.js";
 import { DocumentParserService } from "./document-parser.service.js";
 import { EmbeddingService } from "./embedding.service.js";
@@ -23,7 +24,7 @@ import { ToolGovernanceRepository } from "./tool-governance/tool-governance.repo
 import { ToolExecutionQueryService } from "./tool-governance/tool-execution-query.service.js";
 
 @Module({
-  imports: [ResourceScopeModule, LLMModule, GraphifyModule, FieldOpsModule, AgroModule, VisionModule, PaymentsModule, forwardRef(() => MilestonesModule), forwardRef(() => CommunicationsModule)],
+  imports: [ResourceScopeModule, LLMModule, GraphifyModule, FieldOpsModule, AgroModule, VisionModule, PaymentsModule, forwardRef(() => JobsModule), forwardRef(() => MilestonesModule), forwardRef(() => CommunicationsModule)],
   controllers: [PrometeoController],
   providers: [PrometeoAccessPolicy, PrometeoDocumentGrantService, ChunkerService, DocumentParserService, EmbeddingService, PrometeoRepository, PrometeoService, PrometeoToolExecutionService, TradeGuideService, ToolGovernanceRepository, ToolExecutionQueryService, BusinessOsToolsService],
   exports: [PrometeoService, EmbeddingService, ChunkerService, DocumentParserService, PrometeoToolExecutionService, TradeGuideService, ToolGovernanceRepository],

@@ -2662,6 +2662,13 @@ export async function invokePrometeoTool(input: PrometeoToolInvokeInput): Promis
   return mutateSemse<PrometeoToolExecutionResult>("/api/semse/prometeo/tools/invoke", input);
 }
 
+export async function approvePrometeoToolInvocation(actionId: string): Promise<PrometeoToolExecutionResult> {
+  return mutateSemse<PrometeoToolExecutionResult>(
+    `/api/semse/prometeo/tools/invocations/${encodeURIComponent(actionId)}/approve`,
+    {},
+  );
+}
+
 export async function createPrometeoMission(input: PrometeoMissionCreateInput): Promise<PrometeoMissionState> {
   return mutateSemse<PrometeoMissionState>(
     "/api/semse/prometeo/missions",

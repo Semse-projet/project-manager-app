@@ -28,6 +28,7 @@ import { AssistantReply } from "../../app/components/prometeo/AssistantReply";
 import {
   chatWithPrometeo,
   invokePrometeoTool,
+  approvePrometeoToolInvocation,
   fetchPrometeoOperationalContext,
   fetchPrometeoMemories,
   assistantPublishJob,
@@ -873,8 +874,9 @@ export function AgentChatPanel() {
       if ((action.kind === "approve_milestone" || action.kind === "propose_release") && !action.milestoneId) return;
       if (action.kind === "send_client_message" && !action.body) return;
       if (!action.registryNamespace || !action.registryTool) return;
+      if (action.kind === "save_drawing_budget" && (action.materials === undefined || action.labor === undefined || action.total === undefined || !action.jobId)) return;
       setUsedChatActions((prev) => new Set(prev).add(key));
-      void invokePrometeoTool({
+      const pending = invokePrometeoTool({
         namespace: action.registryNamespace,
         name: action.registryTool,
         input: {
@@ -882,8 +884,20 @@ export function AgentChatPanel() {
           ...(action.body ? { body: action.body } : {}),
           ...(action.projectId ? { projectId: action.projectId } : {}),
           ...(action.jobId ? { jobId: action.jobId } : {}),
+          ...(action.materials !== undefined ? { materials: action.materials } : {}),
+          ...(action.labor !== undefined ? { labor: action.labor } : {}),
+          ...(action.total !== undefined ? { total: action.total } : {}),
+          ...(action.source ? { source: action.source } : {}),
         },
       });
+      if (action.kind === "save_drawing_budget") {
+        void pending.then((result) => {
+          if (result.actionId && result.status === "queued") return approvePrometeoToolInvocation(result.actionId);
+          return undefined;
+        });
+        return;
+      }
+      void pending;
       return;
     }
     // create_job_draft: reutiliza el borrador del asistente con el mensaje que el usuario ya escribió. No se publica

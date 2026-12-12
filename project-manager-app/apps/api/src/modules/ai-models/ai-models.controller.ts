@@ -46,7 +46,9 @@ import {
   resolveChatIntent,
 } from "./decision/agent-router.js";
 import { RateLimitTier } from "../../common/rate-limit-tiers.js";
-import { deviceTypeContextLine, presentPrometeoReply, prometeoReplyWasCutOff } from "@semse/shared";
+import { hasPermission } from "../../common/rbac.js";
+import { TechnicalDrawingChatService } from "./technical-drawing/technical-drawing-chat.service.js";
+import { deviceTypeContextLine, isTechnicalDrawingAttachment, presentPrometeoReply, prometeoReplyWasCutOff } from "@semse/shared";
 import { PrometeoFeedbackService } from "./feedback/prometeo-feedback.service.js";
 import { PrometeoMemoryService } from "./memory/prometeo-memory.service.js";
 import type { PrometeoMemoryKind } from "./memory/prometeo-memory.logic.js";
@@ -97,6 +99,7 @@ export class AiModelsController {
     @Optional() private readonly chatEvidence?: ChatEvidenceChatService,
     @Optional() private readonly userMemory?: PrometeoMemoryService,
     @Optional() private readonly replyFeedback?: PrometeoFeedbackService,
+    @Optional() private readonly technicalDrawings?: TechnicalDrawingChatService,
   ) {}
 
   /**
@@ -470,6 +473,35 @@ export class AiModelsController {
     const memoryBlock = await this.captureUserMemory(actor, projectId ?? null, message);
     const fullContextBlock = [contextBlock, requestContextBlock, evidencePrep?.contextBlock, memoryBlock].filter(Boolean).join("\n\n");
 
+    const drawingReply = await this.replyFromTechnicalDrawing(actor, runtimeRequest, ctx, message);
+    if (drawingReply) {
+      await this.logger.logSyntheticInteraction({
+        tenantId: actor.tenantId,
+        agentId,
+        projectId: ctx.activeProject?.id ?? projectId,
+        userId: actor.userId,
+        taskType,
+        provider: "semse-context",
+        modelSlug: "prometeo-technical-drawing",
+        modelName: "Prometeo Lectura de Planos",
+        input: message,
+        output: drawingReply.html,
+        routeReason: `${route.primaryAgent}: technical_drawing`,
+        mode: "report",
+      });
+      return ok(rid, this.buildPrometeoChatEnvelope({
+        threadId,
+        agentId,
+        mode: "report",
+        response: drawingReply.html,
+        route,
+        ctx,
+        runtimeRequest,
+        executionResults,
+        chatActions: [...chatActions, ...(drawingReply.saveAction ? [drawingReply.saveAction] : [])],
+      }));
+    }
+
     const NO_PROJECT_REQUIRED: string[] = ["operational_summary", "system_health", "developer_diagnostics", "budget_estimate", "unknown"];
     const noProjectGuardSkipped = NO_PROJECT_REQUIRED.includes(intent)
       || intent === "project_management"
@@ -703,6 +735,41 @@ export class AiModelsController {
       });
     } catch {
       return "";
+    }
+  }
+
+  private async replyFromTechnicalDrawing(
+    actor: RequestContext,
+    runtimeRequest: PrometeoRequest,
+    ctx: SemseOperationalContext,
+    message: string,
+  ): Promise<{ html: string; saveAction: PrometeoProposedAction | null } | null> {
+    if (!this.technicalDrawings) return null;
+    const attached = runtimeRequest.attachments.some((attachment) => isTechnicalDrawingAttachment({
+      name: attachment.name,
+      mimeType: attachment.mimeType,
+    }));
+    if (!attached) return null;
+    try {
+      return await this.technicalDrawings.prepare({
+        attachments: runtimeRequest.attachments.map((attachment) => ({
+          name: attachment.name,
+          mimeType: attachment.mimeType,
+          fileId: attachment.fileId,
+          metadata: attachment.metadata,
+        })),
+        message,
+        assistantLanguage: ctx.assistantSettings.assistantLanguage,
+        jobLocation: ctx.activeProject?.location,
+        jobId: ctx.activeProject?.jobId,
+        canSaveBudget: Boolean(ctx.activeProject?.jobId) && hasPermission(actor.roles, "projects:financials:write"),
+      });
+    } catch {
+      const english = ctx.assistantSettings.assistantLanguage === "en";
+      return {
+        html: `<div style="font-family: Arial, sans-serif; max-width: 800px; margin: auto; padding: 16px; color: #1a1a1a;"><p>${english ? "I could not read the file. Nothing was assumed. [VERIFY WITH CLIENT]" : "No pude leer el archivo. No asumí ningún dato. [VERIFICAR CON CLIENTE]"}</p></div>`,
+        saveAction: null,
+      };
     }
   }
 
@@ -960,12 +1027,18 @@ export class AiModelsController {
     ];
 
     if (input.request.attachments.length > 0) {
+      const drawingAttached = input.request.attachments.some((attachment) => isTechnicalDrawingAttachment({
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+      }));
       blocks.push({
         id: "attachments",
         type: "attachment_summary",
         title: "Adjuntos recibidos",
-        status: "pending",
-        summary: "Prometeo recibió el envelope multimodal; el análisis binario se ejecutará cuando el pipeline de adjuntos esté conectado.",
+        status: drawingAttached ? "completed" : "pending",
+        summary: drawingAttached
+          ? "Prometeo leyó el texto extraíble del plano o documento. Lo que no está en el archivo queda para verificar con el cliente."
+          : "Prometeo recibió el envelope multimodal; el análisis binario se ejecutará cuando el pipeline de adjuntos esté conectado.",
         payload: {
           count: input.request.attachments.length,
           attachments: input.request.attachments.map((attachment) => ({

@@ -655,6 +655,30 @@ export const PROMETEO_TOOL_REGISTRY: PrometeoToolDescriptor[] = [
     outputKind: "TaskAllocationView",
     tags: ["business-os", "tasks", "write", "disabled"],
   }),
+  writeTool({
+    namespace: "jobs",
+    name: "save_drawing_budget",
+    label: "Guardar presupuesto del plano",
+    description: "Escribe el presupuesto base de una lectura de plano en el trabajo. No se ejecuta hasta la confirmación. El total tiene que coincidir con la fórmula SEMSE.",
+    permissions: ["projects:financials:write"],
+    endpoint: { method: "PATCH", path: "/v1/jobs/:jobId" },
+    inputSchema: {
+      type: "object",
+      required: ["jobId", "materials", "labor", "total", "source"],
+      properties: {
+        jobId: { type: "string" },
+        materials: { type: "number" },
+        labor: { type: "number" },
+        total: { type: "number" },
+        source: { type: "string" },
+      },
+    },
+    outputKind: "JobRecord",
+    tags: ["jobs", "budget", "write"],
+    riskLevel: "medium",
+    approvalPolicy: "confirm",
+    adapterPending: false,
+  }),
 ];
 
 export function listPrometeoToolRegistry(): PrometeoToolDescriptor[] {
