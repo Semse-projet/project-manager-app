@@ -68,6 +68,20 @@ type ReportRow = {
   publishedAt: Date | null;
 };
 
+/**
+ * H16 / CA-02: nadie decide sobre sus propias horas. Un reporte incluye horas de una
+ * persona si su snapshot tiene al menos un registro de tiempo suyo (abierto o cerrado).
+ * Un snapshot ilegible se trata como «sí incluye»: ante la duda, se deniega.
+ */
+export function hasOwnHours(snapshot: unknown, userId: string): boolean {
+  const workers = (snapshot as { workers?: unknown } | null)?.workers;
+  if (!Array.isArray(workers)) return true;
+  return workers.some((w) => {
+    const worker = w as { userId?: unknown; entries?: unknown };
+    return worker?.userId === userId && (!Array.isArray(worker.entries) || worker.entries.length > 0);
+  });
+}
+
 @Injectable()
 export class DailyReportsService {
   constructor(
@@ -256,6 +270,9 @@ export class DailyReportsService {
     await this.requireReviewer(actor, row.orgId);
     if (row.generatedByUserId === actor.userId) {
       throw new ForbiddenException("No se puede revisar el propio reporte");
+    }
+    if (hasOwnHours(row.snapshot, actor.userId)) {
+      throw new ForbiddenException("No se puede revisar un reporte que incluye horas propias");
     }
     if (decision === "RETURN" && !note) {
       throw new UnprocessableEntityException("Indica el motivo de la devolución");

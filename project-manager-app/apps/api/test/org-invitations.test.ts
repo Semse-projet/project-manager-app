@@ -62,7 +62,10 @@ function makeWorld() {
     org: { async findFirst({ where }: any) { return where.id === "orgA" ? { id: "orgA", name: "Acme Remodel", tenantId: "t1" } : null; } },
     async $transaction(fn: any) { return fn({ orgInvitation: invitationApi, membership: membershipApi }); }
   };
-  const audit: any = { async append(entry: Inv) { audits.push(entry); } };
+  const audit: any = {
+    async append(entry: Inv) { audits.push(entry); },
+    async appendInTransaction(entry: Inv, tx: any) { if (!tx) throw new Error("audit outside tx"); audits.push({ ...entry, inTransaction: true }); }
+  };
   return { service: new InvitationsService(prisma, audit), invitations, memberships, audits };
 }
 
@@ -121,6 +124,7 @@ test("accept: destinatario correcto crea Membership ACTIVE y audita; repetir es 
   assert.deepEqual(first.membership, { orgId: "orgA", role: "WORKER", status: "ACTIVE" });
   assert.equal(w.memberships.filter((m) => m.userId === "ana" && m.orgId === "orgA").length, 1);
   assert.equal(w.audits.length, 1);
+  assert.equal(w.audits[0].inTransaction, true, "la auditoría del alta va en la misma transacción");
   const second = await w.service.accept({ userId: "ana" }, { token: token!, requestId: "req2" });
   assert.deepEqual(second, first);
   assert.equal(w.memberships.filter((m) => m.userId === "ana" && m.orgId === "orgA").length, 1);

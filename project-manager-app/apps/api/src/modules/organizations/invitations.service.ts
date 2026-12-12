@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import {
   ConflictException,
   ForbiddenException,
@@ -9,6 +8,7 @@ import {
   UnprocessableEntityException
 } from "@nestjs/common";
 import { hasPermission } from "../../common/rbac.js";
+import { hashOpaqueToken, keyedHash, newOpaqueToken } from "../../common/opaque-token.js";
 import { hashPassword } from "../../common/auth-password.js";
 import { AuditService } from "../../infrastructure/audit/audit.service.js";
 import { EmailService } from "../../infrastructure/email/email.service.js";
@@ -20,6 +20,21 @@ import { AuthService } from "../auth/auth.service.js";
  * BO-01 — invitaciones personales a una organización.
  * Spec: docs/specs/core/org-invitations.spec.md
  */
+
+/** Escapa texto que proviene de datos (p. ej. el nombre de la empresa) antes de meterlo en HTML. */
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/** Una sola línea: evita saltos de línea de datos en el asunto o el texto del correo. */
+function singleLine(value: string): string {
+  return value.replace(/[\r\n\t]+/g, " ").trim();
+}
 
 export const INVITABLE_ROLES = ["WORKER"] as const;
 const DEFAULT_EXPIRY_DAYS = 7;
@@ -66,7 +81,7 @@ export function maskEmail(email: string): string {
 }
 
 export function hashToken(token: string): string {
-  return crypto.createHash("sha256").update(token).digest("hex");
+  return hashOpaqueToken(token);
 }
 
 // Audit M6 / SEC-05: invitation contact hashes use a dedicated HMAC key with no
@@ -101,11 +116,11 @@ function assertInvitationSecureConfig(): void {
 }
 
 function hashContact(email: string): string {
-  return crypto.createHmac("sha256", invitationHashKey()).update(email).digest("hex");
+  return keyedHash(invitationHashKey(), email);
 }
 
 function newToken(): string {
-  return crypto.randomBytes(32).toString("base64url");
+  return newOpaqueToken();
 }
 
 function expiryFromNow(days: number): Date {
@@ -281,6 +296,21 @@ export class InvitationsService {
       if (!existing.some((m) => m.roleId === role.id)) {
         await tx.membership.create({ data: { userId: user.id, orgId: invitation.orgId, roleId: role.id, status: "ACTIVE" } });
       }
+      // La auditoría va en la misma transacción: si falla, no queda un alta sin rastro.
+      await this.audit.appendInTransaction(
+        {
+          tenantId: invitation.tenantId,
+          orgId: invitation.orgId,
+          actorUserId: user.id,
+          action: "membership.created",
+          entityType: "Membership",
+          entityId: `${user.id}:${invitation.orgId}`,
+          requestId: input.requestId,
+          timestamp: new Date().toISOString(),
+          afterJson: { invitationId: invitation.id, role: invitation.roleKey }
+        },
+        tx
+      );
       return "ACCEPTED" as const;
     });
 
@@ -289,18 +319,6 @@ export class InvitationsService {
       if (current?.status === "ACCEPTED" && current.acceptedByUserId === user.id) return done;
       throw new GoneException();
     }
-
-    await this.audit.append({
-      tenantId: invitation.tenantId,
-      orgId: invitation.orgId,
-      actorUserId: user.id,
-      action: "membership.created",
-      entityType: "Membership",
-      entityId: `${user.id}:${invitation.orgId}`,
-      requestId: input.requestId,
-      timestamp: new Date().toISOString(),
-      afterJson: { invitationId: invitation.id, role: invitation.roleKey }
-    });
     return done;
   }
 
@@ -324,12 +342,13 @@ export class InvitationsService {
     }
     const org = await this.prisma.org.findFirst({ where: { id: orgId } });
     const base = (process.env.SEMSE_WEB_BASE_URL?.trim() || "https://semseproject.com").replace(/\/+$/, "");
-    const link = `${base}/invitations/accept?token=${encodeURIComponent(fullToken)}`;
-    const company = org?.name ?? "una empresa en SEMSE";
+    // AC-12: el token viaja en el fragmento (#token=), que el navegador no envía al servidor.
+    const link = `${base}/invitations/accept#token=${encodeURIComponent(fullToken)}`;
+    const company = singleLine(org?.name ?? "una empresa en SEMSE");
     const result = await this.email.send({
       to: row.contactEmail,
       subject: `${company} te invitó a unirte en SEMSE`,
-      html: `<p>${company} te invitó a unirte como trabajador en SEMSE.</p><p><a href="${link}">Aceptar invitación</a></p><p>El enlace vence pronto y solo funciona para este correo. Si no lo esperabas, ignora este mensaje.</p>`,
+      html: `<p>${escapeHtml(company)} te invitó a unirte como trabajador en SEMSE.</p><p><a href="${escapeHtml(link)}">Aceptar invitación</a></p><p>El enlace vence pronto y solo funciona para este correo. Si no lo esperabas, ignora este mensaje.</p>`,
       text: `${company} te invitó a unirte en SEMSE: ${link} (solo funciona para este correo; ignóralo si no lo esperabas)`
     });
     if (!result.sent) {
@@ -371,19 +390,21 @@ export class InvitationsService {
       await tx.userProfile.create({ data: { userId: user.id, displayName: input.name } });
       await tx.membership.create({ data: { userId: user.id, orgId: invitation.orgId, roleId: role.id, status: "ACTIVE" } });
       await tx.orgInvitation.update({ where: { id: invitation.id }, data: { acceptedByUserId: user.id } });
+      await this.audit.appendInTransaction(
+        {
+          tenantId: invitation.tenantId,
+          orgId: invitation.orgId,
+          actorUserId: user.id,
+          action: "membership.created",
+          entityType: "Membership",
+          entityId: `${user.id}:${invitation.orgId}`,
+          requestId: input.requestId,
+          timestamp: new Date().toISOString(),
+          afterJson: { invitationId: invitation.id, role: invitation.roleKey, source: "register-invited" }
+        },
+        tx
+      );
       return user.id;
-    });
-
-    await this.audit.append({
-      tenantId: invitation.tenantId,
-      orgId: invitation.orgId,
-      actorUserId: userId,
-      action: "membership.created",
-      entityType: "Membership",
-      entityId: `${userId}:${invitation.orgId}`,
-      requestId: input.requestId,
-      timestamp: new Date().toISOString(),
-      afterJson: { invitationId: invitation.id, role: invitation.roleKey, source: "register-invited" }
     });
     return this.auth.issueSession({
       userId,

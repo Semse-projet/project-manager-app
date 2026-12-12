@@ -57,6 +57,7 @@ import {
 } from "@semse/shared";
 import { describeError, getCurrentTraceId, processJobWithLogging } from "./observability/job-logging.mjs";
 import { executeSpecializedWorkerRun, shouldUseSpecializedWorkerHandler } from "./agent-run-handlers.mjs";
+import { isRestrictedTenant, TENANT_CAPABILITY_DENY_REASON } from "./tenant-capability.mjs";
 import { loadClaimedJobContext } from "./claimed-job-context.mjs";
 import { processDomainEventQueueJob } from "./domain-event-worker.mjs";
 import { executeDeveloperRuntimeJob } from "./modules/developer-runtime/runtime.executor.mjs";
@@ -108,6 +109,7 @@ const PI_ENGINES_INTERVAL_MS = 6 * 60 * 60 * 1_000; // PI-07/08: engines cada 6h
 const LIEN_DEADLINE_CHECK_INTERVAL_MS = 60 * 60 * 1_000; // m2.1-lien-rights: cada hora
 const WEATHER_CHECK_INTERVAL_MS = 60 * 60 * 1_000; // m2.3-weather: cada hora
 const PAYMENTS_RECONCILE_INTERVAL_MS = 15 * 60 * 1_000; // ADR-041 2b: PENDING estancados, cada 15 min
+const OWNER_REVIEW_SENDS_INTERVAL_MS = 5 * 60 * 1_000; // owner-email-confirmation: correo del jueves y recordatorios, cada 5 min
 
 let shouldStop = false;
 let reclaimTimer;
@@ -119,6 +121,7 @@ let piRetentionTimer;
 let lienDeadlineTimer;
 let weatherCheckTimer;
 let paymentsReconcileTimer;
+let ownerReviewSendsTimer;
 let piEnginesTimer;
 let authState = {
   accessToken: null,
@@ -384,6 +387,15 @@ async function main() {
     paymentsReconcileTimer = setInterval(() => { void runPaymentsReconcileSafe(); }, PAYMENTS_RECONCILE_INTERVAL_MS);
   }
 
+  // owner-email-confirmation — envía el correo semanal del dueño y sus recordatorios cuando
+  // les toca. Kill switch propio (apagado por defecto) además del flag de la API
+  // SEMSE_OWNER_EMAIL_APPROVAL_ENABLED: con cualquiera de los dos apagado no sale ningún correo.
+  // Varias instancias no duplican correos: la API exige la versión leída de cada ciclo.
+  if (process.env.OWNER_REVIEW_SENDS_ENABLED === "true") {
+    void runOwnerReviewSendsSafe();
+    ownerReviewSendsTimer = setInterval(() => { void runOwnerReviewSendsSafe(); }, OWNER_REVIEW_SENDS_INTERVAL_MS);
+  }
+
   // m2.3-weather Bloque 2.3.A — chequeo de clima cada hora para proyectos
   // IN_PROGRESS con coordenadas, solo con el kill switch activo. Push
   // notifications, auto-halt y change orders (Bloques 2.3.B/2.3.C) no están
@@ -421,6 +433,7 @@ async function main() {
   if (piEnginesTimer) clearInterval(piEnginesTimer);
   if (lienDeadlineTimer) clearInterval(lienDeadlineTimer);
   if (weatherCheckTimer) clearInterval(weatherCheckTimer);
+  if (ownerReviewSendsTimer) clearInterval(ownerReviewSendsTimer);
   if (paymentsReconcileTimer) clearInterval(paymentsReconcileTimer);
 
   await worker.close();
@@ -481,6 +494,13 @@ async function processQueuedRun(queueRun) {
         logger.warn({ runId: run.id, error }, "heartbeat failed");
       });
     }, config.heartbeatIntervalMs);
+
+    const runTenantId = run.tenantId ?? queueRun.tenantId;
+    if (isRestrictedTenant(runTenantId)) {
+      logger.warn({ runId: run.id, tenantId: runTenantId }, "agent run denied by tenant capability policy");
+      await failRun(run.id, TENANT_CAPABILITY_DENY_REASON, runTenantId, expectedAttempts, claimToken);
+      return { failed: true, denied: true };
+    }
 
     if (shouldFail()) {
       await failRun(run.id, "simulated worker failure", run.tenantId ?? queueRun.tenantId, expectedAttempts, claimToken);
@@ -593,6 +613,22 @@ async function runPaymentsReconcileSafe() {
   } catch (err) {
     logger.warn({ error: err instanceof Error ? err.message : String(err) },
       "escrow release reconcile check failed (non-fatal)");
+  }
+}
+
+async function runOwnerReviewSendsSafe() {
+  try {
+    const response = await postJson("/v1/admin/owner-review/run-due", {});
+    const data = response?.data ?? {};
+    if ((data.skipped ?? 0) > 0) {
+      logger.warn({ attempted: data.attempted, delivered: data.delivered, skipped: data.skipped },
+        "owner review sends: some due cycles were skipped");
+    } else {
+      logger.info({ attempted: data.attempted ?? 0, delivered: data.delivered ?? 0 }, "owner review sends complete");
+    }
+  } catch (err) {
+    logger.warn({ error: err instanceof Error ? err.message : String(err) },
+      "owner review sends failed (non-fatal)");
   }
 }
 
