@@ -317,3 +317,6 @@ Caminos:
 
 Recomendación: no ejecutar nada de T-07 antes del piloto; cuando haga falta, E-1, y
 dejar E-3 como trabajo de seguridad aparte.
+
+**Decisión del propietario (12-12-2026 05:19 UTC):** aplazar T-07 hasta después del
+piloto; luego E-1. La spec sigue en DRAFT y no autoriza código.
