@@ -208,6 +208,7 @@ const EXPECTED_ROUTES = `
 modules/auth/auth.controller.ts#AuthController.changePassword=auth.self
 modules/auth/auth.controller.ts#AuthController.logout=auth.self
 modules/auth/auth.controller.ts#AuthController.me=auth.self
+modules/daily-reports/daily-reports.controller.ts#CrewDailyReportsController.export=fieldops.daily-report
 modules/daily-reports/daily-reports.controller.ts#CrewDailyReportsController.generate=fieldops.daily-report
 modules/daily-reports/daily-reports.controller.ts#CrewDailyReportsController.get=fieldops.daily-report
 modules/daily-reports/daily-reports.controller.ts#CrewDailyReportsController.list=fieldops.daily-report
