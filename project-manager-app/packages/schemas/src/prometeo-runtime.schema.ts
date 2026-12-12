@@ -60,6 +60,7 @@ export const prometeoRequestSchema = z.object({
   missionId: z.string().trim().min(1).optional(),
   agentId: z.string().trim().min(1).optional(),
   projectId: z.string().trim().min(1).optional(),
+  deviceType: z.enum(["mobile", "desktop"]).optional(),
   pageContext: prometeoPageContextSchema.optional(),
   context: z.unknown().optional(),
 }).superRefine((value, ctx) => {
