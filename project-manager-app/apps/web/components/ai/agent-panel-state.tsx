@@ -13,6 +13,8 @@ type AgentPanelStateValue = {
   setSelectedAgentId: (agentId: PanelAgentId) => void;
   setActiveConversationId: (conversationId: string | null) => void;
   setSelectedProjectId: (projectId: string | null) => void;
+  openPrompt: string | null;
+  setOpenPrompt: (prompt: string | null) => void;
   openPanel: (agentId?: PanelAgentId) => void;
   closePanel: () => void;
   minimizePanel: () => void;
@@ -25,6 +27,7 @@ export function AgentPanelStateProvider({ children }: { children: ReactNode }) {
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [agentPanelMode, setAgentPanelMode] = useState<AgentPanelMode>("idle");
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [openPrompt, setOpenPrompt] = useState<string | null>(null);
 
   const value = useMemo<AgentPanelStateValue>(() => ({
     selectedAgentId,
@@ -34,13 +37,15 @@ export function AgentPanelStateProvider({ children }: { children: ReactNode }) {
     setSelectedAgentId,
     setActiveConversationId,
     setSelectedProjectId,
+    openPrompt,
+    setOpenPrompt,
     openPanel: (agentId) => {
       if (agentId) setSelectedAgentId(agentId);
       setAgentPanelMode("open");
     },
     closePanel: () => setAgentPanelMode("idle"),
     minimizePanel: () => setAgentPanelMode("minimized"),
-  }), [activeConversationId, agentPanelMode, selectedAgentId, selectedProjectId]);
+  }), [activeConversationId, agentPanelMode, openPrompt, selectedAgentId, selectedProjectId]);
 
   return (
     <AgentPanelStateContext.Provider value={value}>

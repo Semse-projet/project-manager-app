@@ -20,7 +20,7 @@ import type { WorkerMoreStackParamList } from "../../navigation/types";
 
 type ChatTurn = { id: string; role: "user" | "assistant"; text: string; truncated?: boolean; prompt?: string };
 type Props = NativeStackScreenProps<WorkerMoreStackParamList, "Prometeo">;
-export default function PrometeoScreen({ navigation }: Props) {
+export default function PrometeoScreen({ navigation, route }: Props) {
   const theme = useTheme(); const styles = buildStyles(theme);
   const [message, setMessage] = useState(""); const [prompt, setPrompt] = useState(""); const [result, setResult] = useState<PrometeoChatResponse | null>(null); const [error, setError] = useState<string | null>(null); const [loading, setLoading] = useState(false); const [thanks, setThanks] = useState(false); const [note, setNote] = useState("");
   const [memories, setMemories] = useState<PrometeoMemory[]>([]);
@@ -84,6 +84,12 @@ export default function PrometeoScreen({ navigation }: Props) {
       .then((data) => setSessionRecap(formatSessionRecap(data.memories ?? [], lang)))
       .catch(() => setSessionRecap(null));
   }, [lang]);
+  useEffect(() => {
+    const prompt = route.params?.prompt;
+    if (!prompt) return;
+    setMessage(prompt);
+    navigation.setParams({ prompt: undefined });
+  }, [navigation, route.params?.prompt]);
   const reloadMemories = async () => { try { const data = await listPrometeoMemories(); setMemories(data.memories ?? []); } catch { setMemories([]); } };
   const sendText = async (trimmed: string, projectId = activeProjectId) => {
     if (!trimmed || loading) return;

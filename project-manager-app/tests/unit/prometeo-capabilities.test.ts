@@ -17,6 +17,7 @@ const REQUIRED = [
   "pdf-export",
   "preference-commands",
   "grounding-marks",
+  "proactive-alerts",
 ];
 
 test("el manifiesto nombra las capacidades que ya existen y cabe en el presupuesto", () => {

@@ -55,6 +55,11 @@
       "types": "./dist/prometeo-grounding.d.ts",
       "import": "./dist/prometeo-grounding.js",
       "default": "./dist/prometeo-grounding.js"
+    },
+    "./prometeo-alerts": {
+      "types": "./dist/prometeo-alerts.d.ts",
+      "import": "./dist/prometeo-alerts.js",
+      "default": "./dist/prometeo-alerts.js"
     }
   },
   "scripts": {
