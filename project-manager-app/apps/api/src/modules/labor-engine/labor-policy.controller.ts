@@ -7,6 +7,7 @@ import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { parseWithSchema } from "../../common/zod-validation.js";
 import { LaborPolicyService } from "./labor-policy.service.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 type Req_ = { headers?: Record<string, unknown> };
 
@@ -36,6 +37,7 @@ const reviewSchema = z.object({ note: z.string().trim().max(500).optional() });
 export class OrgLaborController {
   constructor(private readonly labor: LaborPolicyService) {}
 
+  @TenantCapability("fieldops.time")
   @Post("policies")
   @RequirePermissions("org:labor:manage")
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
@@ -50,6 +52,7 @@ export class OrgLaborController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("fieldops.time")
   @Get("policies")
   @RequirePermissions("org:labor:manage")
   async listPolicies(@Req() req: Req_, @Param("orgId") orgId: string) {
@@ -58,6 +61,7 @@ export class OrgLaborController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("fieldops.time")
   @Get("corrections")
   @RequirePermissions("org:labor:manage")
   async listCorrections(@Req() req: Req_, @Param("orgId") orgId: string, @Query() query: unknown) {
@@ -67,6 +71,7 @@ export class OrgLaborController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("fieldops.time")
   @Post("corrections/:correctionId/approve")
   @HttpCode(200)
   @RequirePermissions("org:labor:manage")
@@ -75,6 +80,7 @@ export class OrgLaborController {
     return this.review(req, orgId, id, body, "APPROVE");
   }
 
+  @TenantCapability("fieldops.time")
   @Post("corrections/:correctionId/reject")
   @HttpCode(200)
   @RequirePermissions("org:labor:manage")
@@ -104,6 +110,7 @@ export class OrgLaborController {
 export class MyLaborCorrectionsController {
   constructor(private readonly labor: LaborPolicyService) {}
 
+  @TenantCapability("fieldops.time")
   @Post()
   @AuthenticatedAccess("La persona solicita corregir únicamente sus propios registros de tiempo")
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
@@ -118,6 +125,7 @@ export class MyLaborCorrectionsController {
     return ok(requestId, data);
   }
 
+  @TenantCapability("fieldops.time")
   @Get("mine")
   @AuthenticatedAccess("La persona lee únicamente sus propias solicitudes de corrección")
   async mine(@Req() req: Req_) {

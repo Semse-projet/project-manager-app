@@ -46,7 +46,7 @@ import {
   resolveChatIntent,
 } from "./decision/agent-router.js";
 import { RateLimitTier } from "../../common/rate-limit-tiers.js";
-import { deviceTypeContextLine, presentPrometeoReply } from "@semse/shared";
+import { deviceTypeContextLine, presentPrometeoReply, prometeoReplyWasCutOff } from "@semse/shared";
 import { PrometeoFeedbackService } from "./feedback/prometeo-feedback.service.js";
 import { PrometeoMemoryService } from "./memory/prometeo-memory.service.js";
 import type { PrometeoMemoryKind } from "./memory/prometeo-memory.logic.js";
@@ -656,7 +656,8 @@ export class AiModelsController {
       ctx,
       runtimeRequest,
       executionResults,
-        chatActions,
+      chatActions,
+      truncated: prometeoReplyWasCutOff(response.output, response.finishReason),
       errorMessage: response.errorMessage,
     });
     // Additive routing hint (Agent Router pilot). Clients may offer the
@@ -865,6 +866,7 @@ export class AiModelsController {
     errorMessage?: string;
     executionResults?: PrometeoToolExecutionResult[];
     chatActions?: PrometeoProposedAction[];
+    truncated?: boolean;
   }): PrometeoChatEnvelope {
     const executionResults = input.executionResults ?? [];
     const proposedActions = this.buildProposedActions(input.runtimeRequest, input.route);
@@ -894,6 +896,7 @@ export class AiModelsController {
       mission,
       citations: this.buildCitations(input.ctx),
       refreshTargets: this.buildRefreshTargets(input.route, input.ctx, input.runtimeRequest),
+      truncated: input.truncated === true ? true : undefined,
     });
 
     return {

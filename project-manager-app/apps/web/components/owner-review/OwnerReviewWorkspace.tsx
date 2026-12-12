@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Building2, CalendarCheck, ChevronRight, Mail, PauseCircle, Plus, RefreshCw, Send, ShieldCheck, ShieldAlert, X } from "lucide-react";
+import { BadgeCheck, Building2, CalendarCheck, ChevronRight, Mail, Megaphone, PauseCircle, Plus, RefreshCw, Send, ShieldCheck, ShieldAlert, UserPlus, X } from "lucide-react";
 import {
   SurfaceApiError,
   createOwnerCycle,
@@ -10,11 +10,15 @@ import {
   fetchOwnerCycle,
   fetchOwnerCycles,
   pauseOwnerCycleReminders,
+  postOwnerCycleNotice,
+  prepareOwnerBusinessIdentity,
   sendOwnerCycleNow,
+  setOwnerCycleInvitation,
   type Crew,
   type OrgSummary,
   type OwnerCycleDetail,
   type OwnerCycleSummary,
+  type BusinessIdentityVerdict,
   type OwnerPlanDayState,
   type OwnerTimesheetDayState,
   type OwnerTimesheetSummary
@@ -158,7 +162,31 @@ const LEDGER_EVENT: Record<string, string> = {
   "crew_work_plan.changed": "El dueño cambió la hora de inicio",
   "crew_work_plan.expired": "Un día empezó sin confirmar",
   "owner_notice.published": "Aviso publicado para la cuadrilla",
-  "owner_notice.acknowledged": "Aviso leído"
+  "owner_notice.acknowledged": "Aviso leído",
+  "owner_referral.sent": "Invitación enviada al dueño"
+};
+const EIN_VERDICT: Record<BusinessIdentityVerdict, { tone: Tone; label: string }> = {
+  pass_ready: { tone: "ok", label: "Lista para firmar" },
+  needs_review: { tone: "warn", label: "Por revisar" },
+  blocked: { tone: "error", label: "Bloqueada" },
+};
+
+const EIN_CHECK_LABEL: Record<string, string> = {
+  format: "Formato",
+  duplicate: "Duplicados",
+  name_match: "Nombre legal",
+  document: "Documento del IRS",
+  agent_review: "Revisión del agente",
+};
+
+const CHECK_TONE: Record<"pass" | "warn" | "fail", Tone> = { pass: "ok", warn: "warn", fail: "error" };
+
+const REFERRAL_STATUS: Record<string, { tone: Tone; label: string }> = {
+  SENT: { tone: "brand", label: "Enviada, sin respuesta" },
+  ACCEPTED: { tone: "ok", label: "Aceptada" },
+  DECLINED: { tone: "muted", label: "No por ahora" },
+  EXPIRED: { tone: "muted", label: "Venció" },
+  OPTED_OUT: { tone: "warn", label: "Pidió no recibir más" }
 };
 const LEDGER_ACTOR: Record<string, string> = { system: "Sistema", owner_link: "Dueño (enlace)", manager: "Encargado" };
 
@@ -272,7 +300,8 @@ export function OwnerReviewWorkspace() {
     >
       {orgs.length > 1 ? (
         <Field label="Confirmaciones de">
-          <select value={orgId} onChange={(e) => setOrgId(e.target.value)} style={inputStyle}>
+          {/* Mientras se crea, envía o pausa, no se cambia de empresa: la recarga usaría la empresa anterior. */}
+          <select value={orgId} onChange={(e) => setOrgId(e.target.value)} disabled={busy !== null} style={inputStyle}>
             {orgs.map((o) => (
               <option key={o.id} value={o.id}>
                 {o.name ?? o.id}
@@ -592,18 +621,88 @@ function CycleDetail({
   const [cycle, setCycle] = useState<OwnerCycleDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ask, setAsk] = useState<"send" | "pause" | null>(null);
+  const [noticeDraft, setNoticeDraft] = useState("");
+  const [inviteWorker, setInviteWorker] = useState("");
+  const [localBusy, setLocalBusy] = useState<"notice" | "invite" | "ein" | null>(null);
+  const [einDraft, setEinDraft] = useState({ ein: "", declaredLegalName: "", documentLegalName: "", documentKind: "" });
+  const [note, setNote] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let alive = true;
-    setCycle(null);
     setError(null);
     fetchOwnerCycle(orgId, cycleId)
-      .then((data) => alive && setCycle(data))
+      .then((data) => {
+        if (!alive) return;
+        setCycle(data);
+        setInviteWorker(data.invitation?.workerUserId ?? "");
+      })
       .catch((e: unknown) => alive && setError(explain(e, "No se pudo abrir el ciclo")));
     return () => {
       alive = false;
     };
-  }, [orgId, cycleId]);
+  }, [orgId, cycleId, reloadKey]);
+
+  async function saveNotice() {
+    const body = noticeDraft.trim();
+    if (body.length < 3 || localBusy) return;
+    setLocalBusy("notice");
+    setNote(null);
+    try {
+      await postOwnerCycleNotice(orgId, cycleId, body);
+      setNoticeDraft("");
+      setNote("Aviso guardado. Sale en el siguiente correo al dueño, con un botón para marcarlo como leído.");
+      setReloadKey((key) => key + 1);
+    } catch (e) {
+      setError(explain(e, "No se pudo guardar el aviso"));
+    } finally {
+      setLocalBusy(null);
+    }
+  }
+
+  async function saveInvitation(workerUserId: string | null) {
+    if (localBusy) return;
+    setLocalBusy("invite");
+    setNote(null);
+    try {
+      const result = await setOwnerCycleInvitation(orgId, cycleId, workerUserId);
+      setNote(
+        workerUserId
+          ? result.keyConfigured
+            ? "La invitación irá al final del primer correo."
+            : "Guardado, pero la invitación no saldrá hasta que se configure la clave de invitaciones en el servidor."
+          : "Sin invitación en este ciclo."
+      );
+      setReloadKey((key) => key + 1);
+    } catch (e) {
+      setError(explain(e, "No se pudo guardar la invitación"));
+    } finally {
+      setLocalBusy(null);
+    }
+  }
+
+  async function runEinAgent() {
+    if (localBusy) return;
+    setLocalBusy("ein");
+    setNote(null);
+    try {
+      const kind = einDraft.documentKind;
+      await prepareOwnerBusinessIdentity(orgId, cycleId, {
+        ein: einDraft.ein,
+        declaredLegalName: einDraft.declaredLegalName,
+        documentLegalName: einDraft.documentLegalName.trim() || null,
+        documentKind: kind === "IRS_CP575" || kind === "IRS_147C" || kind === "OTHER" ? kind : null,
+      });
+      // El EIN no se queda en pantalla: solo vuelve enmascarado en el informe.
+      setEinDraft((draft) => ({ ...draft, ein: "" }));
+      setNote("Informe del EIN listo. El número completo no se guardó.");
+      setReloadKey((key) => key + 1);
+    } catch (e) {
+      setError(explain(e, "No se pudo preparar el informe del EIN"));
+    } finally {
+      setLocalBusy(null);
+    }
+  }
 
   const settled = cycle?.status === "SETTLED";
   const paused = cycle?.progress.paused === true;
@@ -658,6 +757,169 @@ function CycleDetail({
               />
             </section>
           </div>
+
+          {note ? <Banner tone="ok">{note}</Banner> : null}
+
+          <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))" }}>
+            <section>
+              <h3 style={{ ...sectionTitle, display: "flex", alignItems: "center", gap: 6 }}>
+                <Megaphone size={14} aria-hidden /> Avisos
+              </h3>
+              {(cycle.notices ?? []).length === 0 ? (
+                <p style={{ margin: "0 0 8px", fontSize: 13, color: "var(--muted)" }}>Todavía no hay avisos en este ciclo.</p>
+              ) : (
+                <ul style={{ listStyle: "none", margin: "0 0 10px", padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+                  {(cycle.notices ?? []).map((notice) => (
+                    <li key={notice.id} style={{ fontSize: 13, padding: "8px 10px", borderRadius: 10, border: "1px solid var(--line)" }}>
+                      <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
+                        <Pill tone={notice.author === "OWNER" ? "brand" : "muted"}>{notice.author === "OWNER" ? "Del dueño" : "Tuyo"}</Pill>
+                        <span style={{ color: "var(--faint)", fontSize: 12 }}>{formatDate(notice.createdAt, true)}</span>
+                        {notice.author === "MANAGER" ? (
+                          <span style={{ marginLeft: "auto", fontSize: 12, color: notice.acknowledgedAt ? "var(--ok, #15803d)" : "var(--muted)" }}>
+                            {notice.acknowledgedAt ? "Leído" : "Sin leer"}
+                          </span>
+                        ) : null}
+                      </div>
+                      <span style={{ color: "var(--ink)" }}>{notice.body}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {settled ? null : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <Field label="Aviso para el dueño (va en el siguiente correo)">
+                    <textarea
+                      value={noticeDraft}
+                      maxLength={500}
+                      rows={3}
+                      onChange={(event) => setNoticeDraft(event.target.value)}
+                      style={{ ...inputStyle, minHeight: 72, resize: "vertical" }}
+                    />
+                  </Field>
+                  <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                    <Button icon={Megaphone} onClick={() => void saveNotice()} disabled={noticeDraft.trim().length < 3} busy={localBusy === "notice"}>
+                      Guardar aviso
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </section>
+            <section>
+              <h3 style={{ ...sectionTitle, display: "flex", alignItems: "center", gap: 6 }}>
+                <UserPlus size={14} aria-hidden /> Invitación al dueño
+              </h3>
+              {cycle.invitation?.referral ? (
+                <p style={{ margin: "0 0 8px", fontSize: 13, display: "flex", gap: 8, alignItems: "center" }}>
+                  <Pill tone={REFERRAL_STATUS[cycle.invitation.referral.status]?.tone ?? "muted"}>
+                    {REFERRAL_STATUS[cycle.invitation.referral.status]?.label ?? cycle.invitation.referral.status}
+                  </Pill>
+                  <span style={{ color: "var(--muted)" }}>vence {formatDate(cycle.invitation.referral.expiresAt)}</span>
+                </p>
+              ) : null}
+              {cycle.sentCount > 0 ? (
+                <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>
+                  {cycle.invitation?.workerUserId ? "La invitación viajó en el primer correo." : "Este ciclo salió sin invitación."}
+                </p>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <Field label="En nombre de (opcional, va al final del primer correo)">
+                    <select value={inviteWorker} onChange={(event) => setInviteWorker(event.target.value)} style={inputStyle}>
+                      <option value="">Sin invitación</option>
+                      {(cycle.crewMembers ?? []).map((member) => (
+                        <option key={member.userId} value={member.userId}>
+                          {member.displayName ?? "Trabajador sin nombre"}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  {cycle.invitationKeyConfigured === false ? (
+                    <span style={{ fontSize: 12, color: "var(--muted)" }}>La clave de invitaciones no está configurada: el correo saldrá sin invitación.</span>
+                  ) : null}
+                  <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                    <Button
+                      icon={UserPlus}
+                      onClick={() => void saveInvitation(inviteWorker || null)}
+                      disabled={(inviteWorker || null) === (cycle.invitation?.workerUserId ?? null)}
+                      busy={localBusy === "invite"}
+                    >
+                      Guardar invitación
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+
+          <section>
+            <h3 style={{ ...sectionTitle, display: "flex", alignItems: "center", gap: 6 }}>
+              <BadgeCheck size={14} aria-hidden /> Empresa del dueño (EIN)
+            </h3>
+            {cycle.businessIdentity ? (
+              <div style={{ marginBottom: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+                <p style={{ margin: 0, fontSize: 13, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <Pill tone={EIN_VERDICT[cycle.businessIdentity.verdict].tone}>{EIN_VERDICT[cycle.businessIdentity.verdict].label}</Pill>
+                  <span style={{ color: "var(--ink)" }}>{cycle.businessIdentity.report.maskedEin}</span>
+                  <span style={{ color: "var(--muted)" }}>{formatDate(cycle.businessIdentity.createdAt, true)}</span>
+                </p>
+                <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+                  {cycle.businessIdentity.report.checks.map((check) => (
+                    <li key={check.id} style={{ display: "flex", gap: 8, fontSize: 12, alignItems: "baseline" }}>
+                      <Pill tone={CHECK_TONE[check.outcome]}>{EIN_CHECK_LABEL[check.id] ?? check.id}</Pill>
+                      <span style={{ color: "var(--muted)" }}>{check.detail}</span>
+                    </li>
+                  ))}
+                </ul>
+                <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                  La firma del encargado todavía no está disponible: falta el aviso al dueño con enlace para anular y la copia para el revisor externo.
+                </span>
+              </div>
+            ) : (
+              <p style={{ margin: "0 0 8px", fontSize: 13, color: "var(--muted)" }}>
+                Todavía no hay informe. El agente compara el nombre legal con el documento del IRS y busca el mismo EIN con otro nombre. No confirma nada con el IRS.
+              </p>
+            )}
+            {cycle.businessIdentityKeyConfigured === false ? (
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>La clave del EIN no está configurada en el servidor: el informe no se puede preparar.</span>
+            ) : (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 8 }}>
+                <Field label="EIN (no se guarda completo)">
+                  <input
+                    value={einDraft.ein}
+                    onChange={(event) => setEinDraft({ ...einDraft, ein: event.target.value })}
+                    placeholder="12-3456789"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    spellCheck={false}
+                    style={inputStyle}
+                  />
+                </Field>
+                <Field label="Nombre legal que declaró el dueño">
+                  <input value={einDraft.declaredLegalName} onChange={(event) => setEinDraft({ ...einDraft, declaredLegalName: event.target.value })} style={inputStyle} />
+                </Field>
+                <Field label="Nombre en el documento (opcional)">
+                  <input value={einDraft.documentLegalName} onChange={(event) => setEinDraft({ ...einDraft, documentLegalName: event.target.value })} style={inputStyle} />
+                </Field>
+                <Field label="Documento">
+                  <select value={einDraft.documentKind} onChange={(event) => setEinDraft({ ...einDraft, documentKind: event.target.value })} style={inputStyle}>
+                    <option value="">Sin documento</option>
+                    <option value="IRS_CP575">Carta CP 575 del IRS</option>
+                    <option value="IRS_147C">Carta 147C del IRS</option>
+                    <option value="OTHER">Otro documento</option>
+                  </select>
+                </Field>
+                <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "flex-end" }}>
+                  <Button
+                    icon={BadgeCheck}
+                    onClick={() => void runEinAgent()}
+                    disabled={einDraft.ein.replace(/\D/g, "").length !== 9 || einDraft.declaredLegalName.trim().length < 2}
+                    busy={localBusy === "ein"}
+                  >
+                    Preparar informe
+                  </Button>
+                </div>
+              </div>
+            )}
+          </section>
 
           <section>
             <h3 style={{ ...sectionTitle, display: "flex", alignItems: "center", gap: 8 }}>

@@ -21,8 +21,41 @@ import { AuthService } from "../auth/auth.service.js";
  * Spec: docs/specs/core/org-invitations.spec.md
  */
 
-export const INVITABLE_ROLES = ["WORKER"] as const;
+/** Escapa texto que proviene de datos (p. ej. el nombre de la empresa) antes de meterlo en HTML. */
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/** Una sola línea: evita saltos de línea de datos en el asunto o el texto del correo. */
+function singleLine(value: string): string {
+  return value.replace(/[\r\n\t]+/g, " ").trim();
+}
+
+/** T-08 (core.org-invitations-roles, APPROVED): WORKER y CLIENT; PRO/OPS_ADMIN no son invitables. */
+export const INVITABLE_ROLES = ["WORKER", "CLIENT"] as const;
 const DEFAULT_EXPIRY_DAYS = 7;
+/** R-02: una invitación de dueño (CLIENT) caduca como máximo a las 72 h y solo viaja por correo. */
+export const CLIENT_INVITATION_MAX_HOURS = 72;
+
+/** R-01: solo un CLIENT con Membership ACTIVE en esa org puede invitar a otro CLIENT. */
+export function canInviteRole(actorRolesInOrg: readonly string[], role: string): boolean {
+  if (!(INVITABLE_ROLES as readonly string[]).includes(role)) return false;
+  return role === "CLIENT" ? actorRolesInOrg.includes("CLIENT") : true;
+}
+
+/** Caducidad efectiva: 72 h para CLIENT (recorte, AC-05); días pedidos o 7 para WORKER. */
+export function invitationExpiry(role: string, expiresInDays: number | undefined, now = Date.now()): Date {
+  const requested = now + (expiresInDays ?? DEFAULT_EXPIRY_DAYS) * 24 * 60 * 60 * 1000;
+  if (role !== "CLIENT") return new Date(requested);
+  return new Date(Math.min(requested, now + CLIENT_INVITATION_MAX_HOURS * 60 * 60 * 1000));
+}
+
+const ROLE_LABEL_ES: Record<string, string> = { WORKER: "trabajador", CLIENT: "dueño o administrador" };
 
 export type InvitationActor = {
   tenantId: string;
@@ -35,6 +68,8 @@ export type InvitationSummary = {
   invitationId: string;
   status: string;
   roleKey: string;
+  jobTitle: string | null;
+  responsibilities: string | null;
   recipientMasked: string;
   expiresAt: Date;
   lastSentAt: Date | null;
@@ -108,9 +143,17 @@ function newToken(): string {
   return newOpaqueToken();
 }
 
-function expiryFromNow(days: number): Date {
-  return new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-}
+type SummaryRow = {
+  id: string;
+  status: string;
+  roleKey: string;
+  jobTitle?: string | null;
+  responsibilities?: string | null;
+  contactEmail: string;
+  expiresAt: Date;
+  lastSentAt: Date | null;
+  createdAt: Date;
+};
 
 @Injectable()
 export class InvitationsService {
@@ -130,7 +173,7 @@ export class InvitationsService {
   }
 
   /** Roles efectivos del actor en la Org objetivo (ACTIVE, mismo tenant) o 404/403. */
-  private async requireOrgPermission(actor: InvitationActor, orgId: string, permission: string): Promise<void> {
+  private async requireOrgPermission(actor: InvitationActor, orgId: string, permission: string): Promise<string[]> {
     const memberships = await this.prisma.membership.findMany({
       where: { userId: actor.userId, orgId, status: "ACTIVE", org: { tenantId: actor.tenantId } },
       include: { role: true }
@@ -142,18 +185,27 @@ export class InvitationsService {
     if (!hasPermission(roles, permission)) {
       throw new ForbiddenException();
     }
+    return roles;
   }
 
   async create(
     actor: InvitationActor,
     orgId: string,
-    input: { email: string; role: string; expiresInDays?: number }
+    input: { email: string; role: string; expiresInDays?: number; jobTitle?: string; responsibilities?: string }
   ): Promise<InvitationSummary & { token: string | null; emailSent?: boolean }> {
     this.assertEnabled();
-    await this.requireOrgPermission(actor, orgId, "org:members:invite");
+    const actorRoles = await this.requireOrgPermission(actor, orgId, "org:members:invite");
 
     if (!(INVITABLE_ROLES as readonly string[]).includes(input.role)) {
       throw new UnprocessableEntityException("Rol no invitable");
+    }
+    if (!canInviteRole(actorRoles, input.role)) {
+      // R-01 (AC-02): PRO o quien no sea CLIENT de esta org no invita a un dueño.
+      throw new ForbiddenException("Solo un dueño de la empresa puede invitar a otro dueño");
+    }
+    if (input.role === "CLIENT" && !isInvitationEmailDeliveryEnabled()) {
+      // R-02 (AC-04): el enlace de un dueño nunca se muestra a quien invita.
+      throw new ConflictException("Invitar a un dueño requiere la entrega por correo");
     }
 
     const email = normalizeEmail(input.email);
@@ -177,8 +229,10 @@ export class InvitationsService {
         contactEmail: email,
         contactHash,
         roleKey: input.role,
+        jobTitle: input.jobTitle || null,
+        responsibilities: input.responsibilities || null,
         tokenHash: hashToken(token),
-        expiresAt: expiryFromNow(input.expiresInDays ?? DEFAULT_EXPIRY_DAYS),
+        expiresAt: invitationExpiry(input.role, input.expiresInDays, now.getTime()),
         lastSentAt: now
       }
     });
@@ -211,12 +265,23 @@ export class InvitationsService {
 
   async resend(actor: InvitationActor, orgId: string, invitationId: string): Promise<InvitationSummary & { token: string | null; emailSent?: boolean }> {
     this.assertEnabled();
-    await this.requireOrgPermission(actor, orgId, "org:members:invite");
+    const actorRoles = await this.requireOrgPermission(actor, orgId, "org:members:invite");
+    const pending = await this.prisma.orgInvitation.findFirst({ where: { id: invitationId, tenantId: actor.tenantId, orgId } });
+    if (pending && !canInviteRole(actorRoles, pending.roleKey)) {
+      throw new ForbiddenException("Solo un dueño de la empresa puede invitar a otro dueño");
+    }
+    if (pending?.roleKey === "CLIENT" && !isInvitationEmailDeliveryEnabled()) {
+      throw new ConflictException("Invitar a un dueño requiere la entrega por correo");
+    }
     const token = newToken();
     const now = new Date();
     const result = await this.prisma.orgInvitation.updateMany({
       where: { id: invitationId, tenantId: actor.tenantId, orgId, status: "PENDING" },
-      data: { tokenHash: hashToken(token), expiresAt: expiryFromNow(DEFAULT_EXPIRY_DAYS), lastSentAt: now }
+      data: {
+        tokenHash: hashToken(token),
+        expiresAt: invitationExpiry(pending?.roleKey ?? "WORKER", undefined, now.getTime()),
+        lastSentAt: now
+      }
     });
     if (result.count === 0) {
       await this.throwNotPendingOrMissing(actor.tenantId, orgId, invitationId);
@@ -279,8 +344,32 @@ export class InvitationsService {
         throw new ConflictException("La membresía requiere reinstalación autorizada");
       }
       if (!existing.some((m) => m.roleId === role.id)) {
-        await tx.membership.create({ data: { userId: user.id, orgId: invitation.orgId, roleId: role.id, status: "ACTIVE" } });
+        await tx.membership.create({
+          data: {
+            userId: user.id,
+            orgId: invitation.orgId,
+            roleId: role.id,
+            status: "ACTIVE",
+            jobTitle: invitation.jobTitle ?? null,
+            responsibilities: invitation.responsibilities ?? null
+          }
+        });
       }
+      // La auditoría va en la misma transacción: si falla, no queda un alta sin rastro.
+      await this.audit.appendInTransaction(
+        {
+          tenantId: invitation.tenantId,
+          orgId: invitation.orgId,
+          actorUserId: user.id,
+          action: "membership.created",
+          entityType: "Membership",
+          entityId: `${user.id}:${invitation.orgId}`,
+          requestId: input.requestId,
+          timestamp: new Date().toISOString(),
+          afterJson: { invitationId: invitation.id, role: invitation.roleKey, jobTitle: invitation.jobTitle ?? null }
+        },
+        tx
+      );
       return "ACCEPTED" as const;
     });
 
@@ -289,48 +378,34 @@ export class InvitationsService {
       if (current?.status === "ACCEPTED" && current.acceptedByUserId === user.id) return done;
       throw new GoneException();
     }
-
-    await this.audit.append({
-      tenantId: invitation.tenantId,
-      orgId: invitation.orgId,
-      actorUserId: user.id,
-      action: "membership.created",
-      entityType: "Membership",
-      entityId: `${user.id}:${invitation.orgId}`,
-      requestId: input.requestId,
-      timestamp: new Date().toISOString(),
-      afterJson: { invitationId: invitation.id, role: invitation.roleKey }
-    });
     return done;
   }
 
 
   /** Con entrega por correo activa el token solo llega al destinatario; si no, se devuelve a quien invita (BO-01). */
   private async deliver(
-    row: {
-      id: string;
-      status: string;
-      roleKey: string;
-      contactEmail: string;
-      expiresAt: Date;
-      lastSentAt: Date | null;
-      createdAt: Date;
-    },
+    row: SummaryRow,
     fullToken: string,
     orgId: string
   ): Promise<InvitationSummary & { token: string | null; emailSent?: boolean }> {
     if (!isInvitationEmailDeliveryEnabled()) {
-      return { ...this.toSummary(row), token: fullToken };
+      // Defensa adicional de AC-04: una invitación CLIENT nunca devuelve el token.
+      return { ...this.toSummary(row), token: row.roleKey === "CLIENT" ? null : fullToken };
     }
     const org = await this.prisma.org.findFirst({ where: { id: orgId } });
     const base = (process.env.SEMSE_WEB_BASE_URL?.trim() || "https://semseproject.com").replace(/\/+$/, "");
-    const link = `${base}/invitations/accept?token=${encodeURIComponent(fullToken)}`;
-    const company = org?.name ?? "una empresa en SEMSE";
+    // AC-12: el token viaja en el fragmento (#token=), que el navegador no envía al servidor.
+    const link = `${base}/invitations/accept#token=${encodeURIComponent(fullToken)}`;
+    const company = singleLine(org?.name ?? "una empresa en SEMSE");
+    // AC-07: rol en palabras y puesto, escapados.
+    const roleLabel = ROLE_LABEL_ES[row.roleKey] ?? "miembro";
+    const jobTitle = row.jobTitle ? singleLine(row.jobTitle) : "";
+    const asWhat = jobTitle ? `${roleLabel} (${jobTitle})` : roleLabel;
     const result = await this.email.send({
       to: row.contactEmail,
       subject: `${company} te invitó a unirte en SEMSE`,
-      html: `<p>${company} te invitó a unirte como trabajador en SEMSE.</p><p><a href="${link}">Aceptar invitación</a></p><p>El enlace vence pronto y solo funciona para este correo. Si no lo esperabas, ignora este mensaje.</p>`,
-      text: `${company} te invitó a unirte en SEMSE: ${link} (solo funciona para este correo; ignóralo si no lo esperabas)`
+      html: `<p>${escapeHtml(company)} te invitó a unirte como ${escapeHtml(asWhat)} en SEMSE.</p><p><a href="${escapeHtml(link)}">Aceptar invitación</a></p><p>El enlace vence pronto y solo funciona para este correo. Si no lo esperabas, ignora este mensaje.</p>`,
+      text: `${company} te invitó a unirte como ${asWhat} en SEMSE: ${link} (solo funciona para este correo; ignóralo si no lo esperabas)`
     });
     if (!result.sent) {
       this.logger.error("org.invitation email failed to send", { invitationId: row.id, error: result.error ?? "unknown" });
@@ -369,21 +444,32 @@ export class InvitationsService {
         data: { email: invitation.contactEmail, passwordHash: hashPassword(input.password), status: "active", verificationStatus: "unverified" }
       });
       await tx.userProfile.create({ data: { userId: user.id, displayName: input.name } });
-      await tx.membership.create({ data: { userId: user.id, orgId: invitation.orgId, roleId: role.id, status: "ACTIVE" } });
+      await tx.membership.create({
+        data: {
+          userId: user.id,
+          orgId: invitation.orgId,
+          roleId: role.id,
+          status: "ACTIVE",
+          jobTitle: invitation.jobTitle ?? null,
+          responsibilities: invitation.responsibilities ?? null
+        }
+      });
       await tx.orgInvitation.update({ where: { id: invitation.id }, data: { acceptedByUserId: user.id } });
+      await this.audit.appendInTransaction(
+        {
+          tenantId: invitation.tenantId,
+          orgId: invitation.orgId,
+          actorUserId: user.id,
+          action: "membership.created",
+          entityType: "Membership",
+          entityId: `${user.id}:${invitation.orgId}`,
+          requestId: input.requestId,
+          timestamp: new Date().toISOString(),
+          afterJson: { invitationId: invitation.id, role: invitation.roleKey, jobTitle: invitation.jobTitle ?? null, source: "register-invited" }
+        },
+        tx
+      );
       return user.id;
-    });
-
-    await this.audit.append({
-      tenantId: invitation.tenantId,
-      orgId: invitation.orgId,
-      actorUserId: userId,
-      action: "membership.created",
-      entityType: "Membership",
-      entityId: `${userId}:${invitation.orgId}`,
-      requestId: input.requestId,
-      timestamp: new Date().toISOString(),
-      afterJson: { invitationId: invitation.id, role: invitation.roleKey, source: "register-invited" }
     });
     return this.auth.issueSession({
       userId,
@@ -411,19 +497,13 @@ export class InvitationsService {
     throw new ConflictException("La invitación ya no está pendiente");
   }
 
-  private toSummary(row: {
-    id: string;
-    status: string;
-    roleKey: string;
-    contactEmail: string;
-    expiresAt: Date;
-    lastSentAt: Date | null;
-    createdAt: Date;
-  }): InvitationSummary {
+  private toSummary(row: SummaryRow): InvitationSummary {
     return {
       invitationId: row.id,
       status: row.status,
       roleKey: row.roleKey,
+      jobTitle: row.jobTitle ?? null,
+      responsibilities: row.responsibilities ?? null,
       recipientMasked: maskEmail(row.contactEmail),
       expiresAt: row.expiresAt,
       lastSentAt: row.lastSentAt,

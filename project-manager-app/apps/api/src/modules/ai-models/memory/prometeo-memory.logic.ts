@@ -12,6 +12,7 @@ export type PrometeoMemoryRow = {
   projectId: string | null;
   kind: string;
   text: string;
+  updatedAt?: string;
 };
 
 const MAX_TEXT = 180;

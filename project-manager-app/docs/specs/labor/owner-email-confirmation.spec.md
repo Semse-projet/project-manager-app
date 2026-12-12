@@ -3,7 +3,7 @@ id: "labor.owner-email-confirmation"
 title: "Confirmación semanal del dueño por correo (planilla, plan, avisos, invitación y EIN)"
 domain: "labor"
 sdd_version: "2.0"
-version: "0.3"
+version: "0.5"
 status: "APPROVED"
 owner: "semse-core"
 risk: "critical"
@@ -33,6 +33,8 @@ related_files:
   - apps/api/src/modules/labor-engine/owner-review/owner-review-email.ts
   - apps/api/src/modules/labor-engine/owner-review/owner-referral.ts
   - apps/api/src/modules/labor-engine/owner-review/ein-verification.ts
+  - apps/api/src/modules/labor-engine/owner-review/business-identity.ts
+  - packages/agents/src/business-identity.ts
   - apps/api/src/modules/labor-engine/owner-review/owner-review.events.ts
   - apps/api/src/modules/labor-engine/owner-review/owner-review-flow.ts
   - apps/api/src/modules/labor-engine/owner-review/owner-review.repository.ts
@@ -41,6 +43,7 @@ related_files:
   - apps/api/src/modules/labor-engine/labor-engine.module.ts
   - packages/db/prisma/schema.prisma
   - packages/db/prisma/migrations/20261211060000_owner_email_confirmation/migration.sql
+  - packages/db/prisma/migrations/20261211170000_business_identity_check/migration.sql
   - apps/web/app/owner-review/page.tsx
   - apps/worker/src/main.mjs
   - apps/web/app/(app)/client/owner-review/page.tsx
@@ -61,6 +64,7 @@ related_tests:
   - apps/api/test/owner-review-email-referral-ein.test.ts
   - apps/api/test/owner-review-flow.test.ts
   - apps/api/test/owner-review-routes.test.ts
+  - apps/api/test/owner-review-business-identity.test.ts
   - tests/unit/web-bff-auth-policy.test.ts
 related_endpoints:
   - POST /v1/organizations/:orgId/owner-review/cycles
@@ -68,11 +72,13 @@ related_endpoints:
   - GET /v1/organizations/:orgId/owner-review/cycles/:cycleId
   - POST /v1/organizations/:orgId/owner-review/cycles/:cycleId/send
   - POST /v1/organizations/:orgId/owner-review/cycles/:cycleId/pause-reminders
+  - POST /v1/organizations/:orgId/owner-review/cycles/:cycleId/business-identity
   - POST /v1/owner-review/preview
   - POST /v1/owner-review/act
   - POST /v1/admin/owner-review/run-due
 related_events: []
-related_agents: []
+related_agents:
+  - business-identity
 last_verified: "2026-12-11"
 ---
 
@@ -143,7 +149,7 @@ Un agente prepara el informe con el EIN enmascarado. El encargado firma solo si:
 - **Envío programado (v0.3)**: el worker llama `POST /v1/admin/owner-review/run-due` cada 5 minutos cuando `OWNER_REVIEW_SENDS_ENABLED=true`. La ruta solo acepta la identidad interna del worker (`OPS_ADMIN` + `EVENT_CONSUMER`, además de `org:labor:manage`); cualquier otra cuenta recibe 403. Revisa ciclos pendientes en lotes de 25 y no hace nada con el flag de la API apagado. Varias instancias no duplican correos porque cada envío exige la versión leída del ciclo. Reemplaza el barrido por intervalo dentro de la API (`SEMSE_OWNER_REVIEW_SWEEP_INTERVAL_MS`, eliminado). Antes de encenderlo hay que confirmar que el login del worker emite esos dos roles. `SEMSE_WEB_BASE_URL` arma los enlaces.
 - **Pantallas del encargado (v0.3)**: `/client/owner-review` (enlazada desde «Obras y cuadrillas»). Lista los ciclos recientes (`GET .../cycles`, hasta 30, con el resumen de horas, el plan, atraso y pausa), crea un ciclo (cuadrilla, jueves, zona horaria, nombre y correo del dueño, días del plan con hora de 6:00 a 9:00) y abre el detalle con los días, el motivo de una devolución, el registro y su integridad. «Enviar ahora» y «Pausar recordatorios» piden confirmación; enviar ahora avisa que es un correo real. La página del dueño avisa cuando la respuesta va atrasada y que abrirla no cambia nada.
 - **Auditoría** (AuditService, sin correo del dueño): `owner_review.cycle_created`, `owner_review.sent`, `owner_review.reminders_paused`.
-- **Límites conocidos**: no hay `OrgAuthorityGrant` todavía (siempre `attested`); los avisos y la invitación salen vacíos en el correo; el ciclo anterior puede seguir con sus propios recordatorios después de una decisión.
+- **Límites conocidos**: no hay `OrgAuthorityGrant` todavía (siempre `attested`); el ciclo anterior puede seguir con sus propios recordatorios después de una decisión.
 
 ## 6. Eventos
 
@@ -151,12 +157,13 @@ Propuestos, **no emitidos** (sección nueva en `EVENT_CATALOG.md`): ver `owner-r
 
 ## 7. Falta (no está en este PR)
 
-- Modelos Prisma y migración: `OwnerReferral`, `ContractorOrgProfile`, `OrgAuthorityGrant`, `BusinessIdentityCheck` (el plan de la semana vive dentro de `OwnerReviewCycle`).
-- Avisos del dueño e invitación dentro del correo.
-- Agente del EIN en `packages/agents` y registro invitado con nombre de empresa.
+- Modelos Prisma y migración: `ContractorOrgProfile`, `OrgAuthorityGrant` (el plan de la semana vive dentro de `OwnerReviewCycle`).
+- Endpoint del encargado para reenviar la invitación (hoy solo va en el primer correo del ciclo).
+- Firma del encargado sobre el informe del EIN (aviso al dueño con enlace para anular y copia para el revisor externo) y registro invitado con nombre de empresa.
+- Registrar el agente del EIN como `RuntimeAgentRole` en el registro de capacidades (ADR-037), si se decide que pase por AgentRun.
 - Lector canónico G01 de `TimeEntry` (revisión inmutable) y sello HMAC D-08 (bloqueado por R-C317-31).
 - Entradas en `STATE_MACHINES` para planilla y días del plan.
-- Claves dedicadas (mínimo 32 caracteres, sin respaldo) para el HMAC del contacto invitado y del EIN; nombres propuestos `SEMSE_OWNER_REFERRAL_HASH_KEY` y `SEMSE_BUSINESS_IDENTITY_HASH_KEY`, validados en `validateApiEnv`.
+- Claves dedicadas (mínimo 32 caracteres, sin respaldo) para el EIN (`SEMSE_BUSINESS_IDENTITY_HASH_KEY`): hoy se lee al preparar el informe; falta validarla en `validateApiEnv`.
 
 ## 8. Decisiones del encargado (2026-12-11)
 
@@ -169,3 +176,26 @@ Propuestos, **no emitidos** (sección nueva en `EVENT_CATALOG.md`): ver `owner-r
 - `sendSeq` numera envíos dentro del ciclo (0 = correo del jueves).
 - Tope de vida de un enlace: 7 días, aunque lo normal es que lo reemplace el siguiente recordatorio.
 - Reenvíos de invitación: máximo 3, con 24 h entre uno y otro.
+
+## 9. v0.4: avisos e invitación dentro del correo (OEC-107)
+
+**Avisos**
+- Modelo `OwnerReviewNotice` (ciclo, autor `MANAGER` u `OWNER`, texto de 3 a 500 caracteres, `acknowledgedAt`). Migración `20261211140000_owner_review_notices_referrals`.
+- El encargado publica avisos con `POST v1/organizations/:orgId/owner-review/cycles/:cycleId/notices`. Cada correo lleva hasta 5 avisos abiertos del encargado, cada uno con su enlace "Enterado" (acción `notice.acknowledge`).
+- Todo correo lleva el enlace "Dejar un aviso a la cuadrilla" (acción `notice.post`). El aviso del dueño notifica al encargado y a los miembros activos de la cuadrilla (`owner_notice.published` por `NotificationsService.notifyUsers`).
+- El texto de un aviso nunca entra al registro encadenado ni a eventos. Las acciones de aviso no cambian la versión del ciclo ni su calendario.
+
+**Invitación**
+- Modelo `OwnerReferral` (hash del token único, hash del contacto, estado `SENT`, `ACCEPTED`, `DECLINED` u `OPTED_OUT`).
+- El encargado elige al trabajador que invita con `POST .../cycles/:cycleId/invitation`, solo mientras el ciclo no ha enviado ningún correo.
+- La invitación va solo en el primer correo semanal del ciclo, si hay trabajador elegido y `SEMSE_OWNER_REFERRAL_HASH_KEY` tiene al menos 32 caracteres. Si el contacto pidió no recibir más (`OPTED_OUT`), ya aceptó o tiene una invitación activa, no se crea otra.
+- Enlace `/owner-invitation#t=…` (token en el fragmento). Rutas públicas `v1/owner-referral/preview` y `respond` con respuestas `accept` (lleva a `/register`), `decline` y `opt_out`.
+- El payload de `owner_review.requested` suma `noticeIds` e `invitation` (estado, sin datos del contacto).
+
+## 10. v0.5: agente del EIN (OEC-104)
+
+- **Agente** `business-identity` en `packages/agents/src/business-identity.ts` (export `@semse/agents/business-identity`). Corre en proceso, es determinista y no llama a ningún modelo ni a la red. No es un `RuntimeAgentRole` todavía. Si un texto de entrada tiene forma de EIN o SSN sin enmascarar, el informe sale `blocked` sin repetirlo.
+- **Comprobaciones**: formato y prefijo (API), duplicados (mismo EIN por huella con otro nombre legal = falla), nombre legal declarado contra el del documento (igual tras quitar sufijos como LLC o Inc = pasa; parecido = revisar; distinto = falla), documento del IRS (CP 575 o 147C; sin documento = revisar) y nota del agente de que no hay proveedor KYB. Veredicto con `aggregateBusinessIdentityChecks`: `pass_ready`, `needs_review` o `blocked`.
+- **API**: `POST v1/organizations/:orgId/owner-review/cycles/:cycleId/business-identity` (encargado, flag del dueño). Exige `SEMSE_BUSINESS_IDENTITY_HASH_KEY` de 32 caracteres o más; sin ella responde `KEY_MISSING` y no guarda nada. Guarda en `BusinessIdentityCheck` la huella HMAC, los últimos 4 dígitos, los nombres y el informe. El EIN completo no se guarda, no va a auditoría ni a eventos. El detalle del ciclo devuelve el último informe.
+- **Pantalla**: sección «Empresa del dueño (EIN)» en el detalle del ciclo, con el formulario, el veredicto y cada comprobación. El campo del EIN se vacía al terminar.
+- **No incluye la firma**: el botón de firmar no existe aún porque faltan el aviso al dueño con enlace para anular y la copia para el revisor externo (controles 2 y 3).

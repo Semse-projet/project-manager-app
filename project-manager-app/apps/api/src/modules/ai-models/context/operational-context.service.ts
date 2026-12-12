@@ -16,6 +16,7 @@ import {
   isJobsBidsProjectionReadthroughEnabled,
 } from "../../jobs/jobs-bids-projection.js";
 import { buildJobVisibilityWhere, jobVisibilityKind } from "../../jobs/jobs-visibility.js";
+import { formatCapabilityManifest } from "@semse/shared";
 import { formatPortfolioBlock, toPortfolioJobs, type PortfolioJob } from "./portfolio-summary.js";
 
 export type SemseOperationalContext = {
@@ -503,6 +504,7 @@ export class OperationalContextService {
         : "",
       `Notificaciones: ${ctx.notifications.length} sin leer`,
       `Preferencias: tono=${ctx.assistantSettings.assistantTone ?? "default"} | idioma=${ctx.assistantSettings.assistantLanguage ?? "default"} | verbosidad=${ctx.assistantSettings.assistantVerbosity ?? "default"} | expertMode=${ctx.assistantSettings.expertMode ? "on" : "off"}`,
+      formatCapabilityManifest(),
       `Sistema: API=${ctx.systemHealth.api} | Worker=${ctx.systemHealth.worker} | Redis=${ctx.systemHealth.redis}`,
     ];
 

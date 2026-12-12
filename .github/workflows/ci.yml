@@ -411,6 +411,10 @@ jobs:
           echo "::add-mask::$SIGNING_KEY"
           echo "::add-mask::$BOOTSTRAP_KEY"
           echo "::add-mask::$UPLOADS_KEY"
+          # Audit M6: las invitaciones exigen su propia clave HMAC (≥32) en producción.
+          INVITATION_HASH_KEY="$(openssl rand -hex 32)"
+          echo "::add-mask::$INVITATION_HASH_KEY"
+          echo "SEMSE_INVITATION_HASH_KEY=$INVITATION_HASH_KEY" >> "$GITHUB_ENV"
           echo "AUTH_SECRET=$SIGNING_KEY" >> "$GITHUB_ENV"
           echo "SEMSE_WEB_SESSION_SECRET=$SIGNING_KEY" >> "$GITHUB_ENV"
           echo "SEMSE_BOOTSTRAP_TOKEN=$BOOTSTRAP_KEY" >> "$GITHUB_ENV"
@@ -467,3 +471,19 @@ jobs:
           if [ "$WEB_READY" != 1 ]; then echo "Pilot Web failed readiness"; exit 1; fi
           # Sin reintentos: el login admite 5 intentos por minuto y la prueba usa los 5.
           pnpm exec playwright test -c playwright.semse.config.ts tests/e2e-semse/pilot-fieldops-journey.spec.ts --retries=0
+
+          # T-10 / T-02 fase C: misma base, API reiniciada con el tenant del piloto restringido.
+          kill "$API_PID" 2>/dev/null || true
+          wait "$API_PID" 2>/dev/null || true
+          export SEMSE_CAPABILITY_RESTRICTED_TENANT_IDS="$SEMSE_PILOT_TENANT_ID"
+          PORT=4001 HOST=127.0.0.1 node apps/api/dist/main.js > "$RUNNER_TEMP/pilot-api-restricted.log" 2>&1 &
+          API_PID=$!
+          API_READY=0
+          for n in $(seq 1 90); do
+            if curl -fsS -o /dev/null http://127.0.0.1:4001/v1/health; then API_READY=1; break; fi
+            sleep 2
+          done
+          if [ "$API_READY" != 1 ]; then echo "Restricted pilot API failed readiness"; tail -50 "$RUNNER_TEMP/pilot-api-restricted.log"; exit 1; fi
+          # El limitador de login (5/min por IP) se vacía antes de los 2 inicios de sesión nuevos.
+          sleep 61
+          pnpm exec playwright test -c playwright.semse.config.ts tests/e2e-semse/pilot-restricted-tenant.spec.ts --retries=0

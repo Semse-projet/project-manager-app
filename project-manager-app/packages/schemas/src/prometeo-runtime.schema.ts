@@ -223,6 +223,7 @@ export const prometeoResponseSchema = z.object({
   mission: prometeoMissionStateSchema.optional(),
   citations: z.array(prometeoCitationSchema).default([]),
   refreshTargets: z.array(z.string().trim().min(1)).default([]),
+  truncated: z.boolean().optional(),
 });
 
 export const prometeoToolInvokeSchema = z.object({

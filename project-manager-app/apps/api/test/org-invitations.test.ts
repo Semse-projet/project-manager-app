@@ -62,7 +62,10 @@ function makeWorld() {
     org: { async findFirst({ where }: any) { return where.id === "orgA" ? { id: "orgA", name: "Acme Remodel", tenantId: "t1" } : null; } },
     async $transaction(fn: any) { return fn({ orgInvitation: invitationApi, membership: membershipApi }); }
   };
-  const audit: any = { async append(entry: Inv) { audits.push(entry); } };
+  const audit: any = {
+    async append(entry: Inv) { audits.push(entry); },
+    async appendInTransaction(entry: Inv, tx: any) { if (!tx) throw new Error("audit outside tx"); audits.push({ ...entry, inTransaction: true }); }
+  };
   return { service: new InvitationsService(prisma, audit), invitations, memberships, audits };
 }
 
@@ -86,11 +89,14 @@ test("AC-01: otra Org o tenant -> 404; membresía sin permiso -> 403", async () 
   assert.equal(w.invitations.length, 0);
 });
 
-test("AC-02: solo WORKER es invitable", async () => {
+test("AC-02 (sustituida por core.org-invitations-roles AC-02/AC-03): PRO/OPS_ADMIN no invitables; un PRO no invita CLIENT", async () => {
   const w = makeWorld();
-  for (const role of ["OPS_ADMIN", "PRO", "CLIENT"]) {
+  for (const role of ["OPS_ADMIN", "PRO"]) {
     await assert.rejects(w.service.create(owner, "orgA", { email: "ana@example.com", role }), { status: 422 });
   }
+  // owner es PRO en orgA: invitar a un dueño es escalada (T-08 R-01).
+  await assert.rejects(w.service.create(owner, "orgA", { email: "ana@example.com", role: "CLIENT" }), { status: 403 });
+  assert.equal(w.invitations.length, 0);
 });
 
 test("AC-03: se guarda solo el hash; el token se devuelve una vez; listar no lo expone", async () => {
@@ -121,6 +127,7 @@ test("accept: destinatario correcto crea Membership ACTIVE y audita; repetir es 
   assert.deepEqual(first.membership, { orgId: "orgA", role: "WORKER", status: "ACTIVE" });
   assert.equal(w.memberships.filter((m) => m.userId === "ana" && m.orgId === "orgA").length, 1);
   assert.equal(w.audits.length, 1);
+  assert.equal(w.audits[0].inTransaction, true, "la auditoría del alta va en la misma transacción");
   const second = await w.service.accept({ userId: "ana" }, { token: token!, requestId: "req2" });
   assert.deepEqual(second, first);
   assert.equal(w.memberships.filter((m) => m.userId === "ana" && m.orgId === "orgA").length, 1);

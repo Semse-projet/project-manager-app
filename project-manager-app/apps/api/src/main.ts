@@ -17,6 +17,8 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { SEMSE_BOOTSTRAP_HEADER_NAME, SEMSE_IDENTITY_HEADER_NAMES, SEMSE_REQUEST_HEADER_NAMES } from "@semse/shared";
 import { AppModule } from "./app.module.js";
 import { HttpExceptionFilter } from "./common/http-exception.filter.js";
+import { AccessDenyAuditor } from "./common/access-deny-audit.js";
+import { PrismaService } from "./infrastructure/prisma/prisma.service.js";
 import { MetricsService } from "./infrastructure/observability/metrics.service.js";
 import { runWithObservabilityContext } from "./infrastructure/observability/request-context.store.js";
 import { SemseLoggerService } from "./infrastructure/observability/semse-logger.service.js";
@@ -65,7 +67,8 @@ async function bootstrap(): Promise<void> {
     .map((entry) => entry.trim())
     .filter(Boolean);
 
-  app.useGlobalFilters(new HttpExceptionFilter(logger));
+  // T-04 (platform.access-deny-audit): cada 403 autenticado queda en AuditLog.
+  app.useGlobalFilters(new HttpExceptionFilter(logger, new AccessDenyAuditor(app.get(PrismaService))));
   app.useLogger(false);
   await app.register(helmet, {
     global: true,

@@ -1049,18 +1049,31 @@ export type OrgInvitationView = {
   invitationId: string;
   status: string;
   roleKey: string;
+  jobTitle?: string | null;
+  responsibilities?: string | null;
   recipientMasked: string;
   expiresAt: string;
   lastSentAt: string | null;
   createdAt: string;
 };
 
+export type OrgInvitationInput = {
+  email: string;
+  role?: "WORKER" | "CLIENT";
+  jobTitle?: string;
+  responsibilities?: string;
+};
+
 export async function fetchOrgInvitations(orgId: string): Promise<OrgInvitationView[]> {
   return fetchSemse<OrgInvitationView[]>(`/api/semse/organizations/${orgId}/invitations`);
 }
 
-export async function createOrgInvitation(orgId: string, email: string): Promise<OrgInvitationView & { token: string | null }> {
-  return mutateSemse(`/api/semse/organizations/${orgId}/invitations`, { email });
+export async function createOrgInvitation(
+  orgId: string,
+  input: string | OrgInvitationInput
+): Promise<OrgInvitationView & { token: string | null }> {
+  const body = typeof input === "string" ? { email: input } : input;
+  return mutateSemse(`/api/semse/organizations/${orgId}/invitations`, body);
 }
 
 export async function cancelOrgInvitation(orgId: string, invitationId: string, reason?: string): Promise<{ status: string }> {
@@ -2371,7 +2384,13 @@ export type PrometeoOperationalContext = {
     completedProjects: number | null;
     specialties: string[];
   } | null;
-  jobs: { active: number; waitingProposals: number; completed: number; recent: Array<{ id: string; title: string; status: string }> };
+  jobs: {
+    active: number;
+    waitingProposals: number;
+    completed: number;
+    recent: Array<{ id: string; title: string; status: string }>;
+    portfolio?: Array<{ id: string; title: string; status: string }>;
+  };
   milestones: { active: number; pendingApproval: number; submitted: number };
   payments: { escrowFunded: number; escrowReleased: number; pendingRelease: number };
   evidences: { total: number; pendingReview: number; approved: number };
@@ -2440,6 +2459,7 @@ export type PrometeoChatResponse = {
   model?: string;
   modelSlug?: string;
   errorMessage?: string;
+  truncated?: boolean;
 };
 
 export type AiModelInteractionLog = {
@@ -2646,6 +2666,7 @@ export type PrometeoMemoryView = {
   projectId: string | null;
   kind: string;
   text: string;
+  updatedAt?: string;
 };
 
 export async function fetchPrometeoMemories(projectId?: string | null): Promise<{ memories: PrometeoMemoryView[] }> {

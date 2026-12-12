@@ -76,7 +76,9 @@ function toRow(row: {
   projectId: string | null;
   kind: string;
   text: string;
+  updatedAt?: Date | string;
 }): PrometeoMemoryRow {
+  const updatedAt = row.updatedAt instanceof Date ? row.updatedAt.toISOString() : row.updatedAt;
   return {
     id: row.id,
     tenantId: row.tenantId,
@@ -84,5 +86,6 @@ function toRow(row: {
     projectId: row.projectId,
     kind: row.kind,
     text: row.text,
+    updatedAt,
   };
 }

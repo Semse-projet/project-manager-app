@@ -98,6 +98,27 @@ activación sigue limitada por flags y allowlists; no es rollout global.
 - `organization.created`
 - `membership.created`
 - `membership.updated`
+- `org.audit.exported` — alguien con `org:audit:read` descargó la auditoría de su
+  organización. `AuditLog` con `entityType: "org"`, `entityId` = orgId y
+  `afterJson`: `format`, `from`, `to`, `rows`, `sha256` (sin el contenido).
+  Spec: `docs/specs/core/org-audit-export.spec.md`.
+
+### Política de capacidades por tenant (T-02)
+
+- `platform.capability.denied` — una petición o trabajo de un tenant listado en
+  `SEMSE_CAPABILITY_RESTRICTED_TENANT_IDS` pidió una capacidad fuera de la lista
+  del piloto. Se escribe como `AuditLog` (`entityType: "route"`, `entityId` =
+  método y ruta; `afterJson`: `surface`, `capability`, `roles`, `requestId`). Sin
+  cuerpo de la petición. Spec: `docs/specs/platform/tenant-capability-policy.spec.md`.
+
+### Accesos denegados (T-04)
+
+- `platform.access.denied` — un usuario autenticado recibió 403, del `RbacGuard`
+  (`layer: "rbac"`) o de un servicio (`layer: "service"`). `AuditLog` con
+  `entityType: "route"`, `entityId` = `"METHOD /plantilla/de/ruta"`, `orgId` solo si
+  la ruta trae un `:orgId` donde el actor tiene membresía ACTIVE; `afterJson` =
+  `layer`, `roles`, `required?`, `policy?`. Nunca cuerpo, cabeceras, token ni query.
+  Antirrebote de 60 s por actor + ruta + capa. Spec `platform.access-deny-audit`.
 
 ## Jobs & Bids Event Projection
 
@@ -624,4 +645,5 @@ Spec: `docs/specs/core/worksite-location-binding.spec.md`. Ningún evento lleva 
 - `daily_report.reviewed`
 - `daily_report.returned`
 - `daily_report.published`
+- `daily_report.exported` (T-05, spec `core.daily-reports-export`: auditoría de cada descarga CSV de un parte publicado; afterJson = format, contentHash, fileSha256, rows; sin datos personales)
 - `daily_report.external_review_declared` — el encargado declara que el dueño revisó un parte PUBLISHED fuera de SEMSE (no es firma digital del dueño; spec core.daily-reports-external-review)

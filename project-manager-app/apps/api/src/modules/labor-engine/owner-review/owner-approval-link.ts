@@ -18,7 +18,8 @@ export type OwnerLinkAction =
   | "plan.decline_day"
   | "plan.change_start"
   | "plan.confirm_all"
-  | "notice.acknowledge";
+  | "notice.acknowledge"
+  | "notice.post";
 
 export const OWNER_LINK_ACTIONS: readonly OwnerLinkAction[] = Object.freeze([
   "timesheet.approve",
@@ -28,6 +29,7 @@ export const OWNER_LINK_ACTIONS: readonly OwnerLinkAction[] = Object.freeze([
   "plan.change_start",
   "plan.confirm_all",
   "notice.acknowledge",
+  "notice.post",
 ]);
 // Pausar recordatorios no es una acción del dueño: la hace el encargado con su sesión.
 

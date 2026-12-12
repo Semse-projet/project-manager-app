@@ -1,8 +1,9 @@
 import { apiFetch } from "./client";
+import type { ChatJobOption } from "@semse/shared/prometeo-project-picker";
 
 export type PrometeoChatRequest = { message?: string; threadId?: string; projectId?: string; agentId?: string; requestedAction?: string };
 export type PrometeoChatAction = { id: string; label: string; tool?: string; requiresApproval?: boolean; input?: Record<string, unknown> };
-export type PrometeoChatResponse = { threadId: string; agentId: string; response: string; mode: string; timestamp: string; proposedActions?: PrometeoChatAction[] };
+export type PrometeoChatResponse = { threadId: string; agentId: string; response: string; mode: string; timestamp: string; proposedActions?: PrometeoChatAction[]; truncated?: boolean };
 
 export function invokePrometeoTool(input: { namespace: string; name: string; input: Record<string, unknown> }): Promise<{ status: string }> {
   return apiFetch<{ status: string }>("/v1/prometeo/tools/invoke", { method: "POST", body: JSON.stringify(input) });
@@ -16,7 +17,7 @@ export function chatWithPrometeo(input: PrometeoChatRequest): Promise<PrometeoCh
   return apiFetch<PrometeoChatResponse>("/v1/ai-models/prometeo/chat", { method: "POST", body: JSON.stringify({ ...input, deviceType: "mobile", attachments: [], selectedEntities: [] }) });
 }
 
-export type PrometeoMemory = { id: string; projectId: string | null; kind: string; text: string };
+export type PrometeoMemory = { id: string; projectId: string | null; kind: string; text: string; updatedAt?: string };
 
 export function listPrometeoMemories(): Promise<{ memories: PrometeoMemory[] }> {
   return apiFetch<{ memories: PrometeoMemory[] }>("/v1/ai-models/prometeo/memories");
@@ -27,7 +28,11 @@ export function deletePrometeoMemory(id: string): Promise<{ deleted: boolean }> 
 }
 
 export type PrometeoContextCounts = {
-  jobs?: { waitingProposals?: number };
+  jobs?: {
+    waitingProposals?: number;
+    recent?: ChatJobOption[];
+    portfolio?: ChatJobOption[];
+  };
   evidences?: { pendingReview?: number };
   disputes?: { open?: number };
   milestones?: { pendingApproval?: number };

@@ -61,6 +61,8 @@ export type OwnerReviewEmailInput = {
   planDays: PlanDaySection[];
   notices: NoticeSection[];
   invitation: InvitationSection | null;
+  /** Enlace para que el dueño deje un aviso a la cuadrilla; null = sin enlace. */
+  postNotice?: EmailLink | null;
   /** Adjunto CA-03: manifiesto JSONL para quien quiera verificar la huella. */
   manifestJsonl: string | null;
 };
@@ -152,6 +154,10 @@ export function buildOwnerReviewEmail(input: OwnerReviewEmailInput): OwnerReview
       html.push(`<p><strong>${escapeHtml(notice.title)}</strong>: ${escapeHtml(notice.body)}${notice.acknowledge ? `<br>${button(notice.acknowledge)}` : ""}</p>`);
     }
     text.push("");
+  }
+  if (input.postNotice) {
+    text.push(`¿Quieres decirle algo a la cuadrilla? ${input.postNotice.label}: ${input.postNotice.url}`, "");
+    html.push(`<p>¿Quieres decirle algo a la cuadrilla? ${button(input.postNotice)}</p>`);
   }
   if (input.invitation) {
     text.push(`${input.invitation.invitedByName} te invita a usar SEMSEproject para revisar esto desde tu cuenta:`);
