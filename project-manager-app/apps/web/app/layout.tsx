@@ -3,6 +3,7 @@ import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
 import { cookies } from "next/headers";
 import { ServiceWorkerRegistrar } from "@/components/pwa/ServiceWorkerRegistrar";
+import { SmoothAnchorScroll } from "@/components/smooth-anchor-scroll";
 import { InitialLanguageProvider } from "@/lib/language-context";
 import { DEFAULT_LANGUAGE, LANGUAGE_STORAGE_KEY, parseLanguagePreference } from "@/lib/language-preference";
 import "./globals.css";
@@ -65,13 +66,14 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   // Already force-dynamic, so reading the cookie costs no static rendering.
   const language = parseLanguagePreference((await cookies()).get(LANGUAGE_STORAGE_KEY)?.value) ?? DEFAULT_LANGUAGE;
   return (
-    <html lang={language} className={`scroll-smooth ${GeistSans.variable} ${GeistMono.variable}`}>
+    <html lang={language} className={`${GeistSans.variable} ${GeistMono.variable}`}>
       <body
         className="min-h-screen antialiased"
         style={{ fontFamily: "var(--font-sans, system-ui)" }}
       >
         <InitialLanguageProvider value={language}>{children}</InitialLanguageProvider>
         <ServiceWorkerRegistrar />
+        <SmoothAnchorScroll />
       </body>
     </html>
   );
