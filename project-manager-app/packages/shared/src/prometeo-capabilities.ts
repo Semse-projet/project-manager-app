@@ -17,6 +17,7 @@ export const PROMETEO_CAPABILITIES: readonly PrometeoCapability[] = [
   { id: "voice-dictation", summary: "dictado en el campo; el mensaje no se envía solo" },
   { id: "project-picker", summary: "selector de trabajos dentro del chat" },
   { id: "reply-continuation", summary: "continuar o regenerar una respuesta cortada, también en el historial" },
+  { id: "session-recap", summary: "al abrir, una tarjeta con la última memoria guardada" },
 ];
 
 const MANIFEST_CHAR_BUDGET = 900;

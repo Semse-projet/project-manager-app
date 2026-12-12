@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
 import { shouldRenderPrometeoHtml, continuePrompt, prometeoReplyWasCutOff } from "@semse/shared/prometeo-html";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
+import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { messageNeedsProjectPicker, pickerJobs, replyAsksForProject, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { usePrometeoDictation } from "../../lib/use-prometeo-dictation";
 import { AssistantReply } from "../../app/components/prometeo/AssistantReply";
@@ -12,6 +13,7 @@ import {
   chatWithPrometeo,
   invokePrometeoTool,
   fetchPrometeoOperationalContext,
+  fetchPrometeoMemories,
   assistantPublishJob,
   uploadPrometeoAttachment,
   type AssistantPublishJobResponse,
@@ -789,6 +791,7 @@ export function AgentChatPanel() {
   const [projectChoices, setProjectChoices] = useState<ChatJobOption[]>([]);
   const [pendingProjectPrompt, setPendingProjectPrompt] = useState<string | null>(null);
   const [chosenProject, setChosenProject] = useState<{ id: string; title: string } | null>(null);
+  const [sessionRecap, setSessionRecap] = useState<string | null>(null);
   const [attachmentDrafts, setAttachmentDrafts] = useState<AttachmentDraft[]>([]);
   const [composerError, setComposerError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
@@ -904,6 +907,13 @@ export function AgentChatPanel() {
     setSelectedProjectId(routeProjectId);
     setActiveConversationId(null);
   }, [routeProjectId, selectedProjectId, setActiveConversationId, setSelectedProjectId]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    fetchPrometeoMemories(effectiveProjectId)
+      .then((data) => setSessionRecap(formatSessionRecap(data.memories ?? [], language === "en" ? "en" : "es")))
+      .catch(() => setSessionRecap(null));
+  }, [isOpen, effectiveProjectId, language]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -1156,6 +1166,14 @@ export function AgentChatPanel() {
             display: "flex", flexDirection: "column", gap: 16,
             maxWidth: 860, width: "100%", margin: "0 auto",
           }}>
+            {sessionRecap ? (
+              <div style={{ padding: "12px 16px", borderRadius: 16, border: "1px solid rgba(251,191,36,0.35)", background: "rgba(251,191,36,0.08)" }}>
+                <div style={{ fontSize: 14, lineHeight: 1.5 }}>{sessionRecap}</div>
+                <button type="button" onClick={() => { void sendMessage(sessionRecap); setSessionRecap(null); }} style={{ marginTop: 8, border: "none", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>
+                  {t("prometeo.recap.continue")}
+                </button>
+              </div>
+            ) : null}
             {messages.map((message, index) => (
               <div
                 key={message.id}

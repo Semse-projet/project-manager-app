@@ -13,5 +13,6 @@ module.exports = {
     "^@semse/shared/prometeo-suggestions$": "<rootDir>/../../packages/shared/dist/prometeo-suggestions.js",
     "^@semse/shared/prometeo-dictation$": "<rootDir>/../../packages/shared/dist/prometeo-dictation.js",
     "^@semse/shared/prometeo-project-picker$": "<rootDir>/../../packages/shared/dist/prometeo-project-picker.js",
+    "^@semse/shared/prometeo-session-recap$": "<rootDir>/../../packages/shared/dist/prometeo-session-recap.js",
   },
 };

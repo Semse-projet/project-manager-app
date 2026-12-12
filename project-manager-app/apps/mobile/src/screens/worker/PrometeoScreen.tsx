@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, Text
 import { WebView } from "react-native-webview";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import { applyDictationTranscript, dictationCopy, dictationLocale } from "@semse/shared/prometeo-dictation";
+import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { messageNeedsProjectPicker, pickerJobs, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { continuePrompt, presentPrometeoReply, prometeoHtmlToPlain, prometeoReplyDocument, prometeoReplyWasCutOff, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
@@ -23,6 +24,7 @@ export default function PrometeoScreen({ navigation }: Props) {
   const [projectChoices, setProjectChoices] = useState<ChatJobOption[]>([]);
   const [jobOptions, setJobOptions] = useState<ChatJobOption[]>([]);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [sessionRecap, setSessionRecap] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const [dictationNotice, setDictationNotice] = useState<string | null>(null);
   const dictationBase = useRef("");
@@ -62,6 +64,11 @@ export default function PrometeoScreen({ navigation }: Props) {
       })
       .catch(() => setChips(suggestionsFromContext({}, lang)));
   }, [lang]);
+  useEffect(() => {
+    listPrometeoMemories()
+      .then((data) => setSessionRecap(formatSessionRecap(data.memories ?? [], lang)))
+      .catch(() => setSessionRecap(null));
+  }, [lang]);
   const reloadMemories = async () => { try { const data = await listPrometeoMemories(); setMemories(data.memories ?? []); } catch { setMemories([]); } };
   const sendText = async (trimmed: string, projectId = activeProjectId) => {
     if (!trimmed || loading) return;
@@ -89,6 +96,10 @@ export default function PrometeoScreen({ navigation }: Props) {
   return <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
     <View style={styles.hero}><Text style={styles.title}>Prometeo</Text><Text style={styles.subtitle}>Asistente de obra: cronograma de hitos, riesgos y mensajes al cliente. Las acciones sensibles siguen requiriendo tu aprobación.</Text></View>
     {!result && !loading ? <View style={styles.chips}>{chips.map((chip) => <Pressable key={chip} accessibilityRole="button" onPress={() => void sendText(chip)} style={styles.chip}><Text style={styles.chipText}>{chip}</Text></Pressable>)}</View> : null}
+    {sessionRecap ? <View style={styles.hero}>
+      <Text style={styles.responseText}>{sessionRecap}</Text>
+      <Pressable accessibilityRole="button" onPress={() => { void sendText(sessionRecap); setSessionRecap(null); }}><Text style={styles.link}>{lang === "en" ? "Yes, let's continue" : "Sí, continuemos"}</Text></Pressable>
+    </View> : null}
     {activeProjectId ? <Text style={styles.notice}>{jobOptions.find((job) => job.id === activeProjectId)?.title ?? activeProjectId}</Text> : null}
     {projectChoices.length > 0 ? <View style={styles.hero}>
       <Text style={styles.responseLabel}>{lang === "en" ? "Choose the job" : "Elige el trabajo"}</Text>
