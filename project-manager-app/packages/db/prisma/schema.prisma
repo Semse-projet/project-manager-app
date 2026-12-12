@@ -399,6 +399,28 @@ model OwnerReferral {
   @@index([tenantId, orgId, crewId])
 }
 
+// Informe del agente del EIN sobre la empresa del dueño (OEC-104). Nunca guarda el EIN en claro:
+// solo su HMAC (clave dedicada) y los últimos 4 dígitos. La firma del encargado va aparte.
+model BusinessIdentityCheck {
+  id                  String   @id @default(cuid())
+  tenantId            String
+  orgId               String
+  cycleId             String
+  einHash             String
+  einLast4            String
+  declaredLegalName   String
+  legalNameNormalized String
+  documentLegalName   String?
+  documentKind        String? // IRS_CP575 | IRS_147C | OTHER
+  verdict             String // blocked | needs_review | pass_ready
+  reportJson          Json
+  createdByUserId     String
+  createdAt           DateTime @default(now())
+
+  @@index([tenantId, einHash])
+  @@index([tenantId, orgId, cycleId, createdAt])
+}
+
 // Registro encadenado por hash de lo que pasó en el ciclo. Sin tarifas, ubicación, notas ni motivos.
 model OwnerReviewLedgerEntry {
   id          String           @id @default(cuid())

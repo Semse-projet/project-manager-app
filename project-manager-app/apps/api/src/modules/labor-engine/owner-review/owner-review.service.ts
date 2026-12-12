@@ -32,6 +32,8 @@ import { normalizeOwnerEmail } from "./owner-referral.js";
 import { verifyLedgerChain } from "./owner-review-ledger.js";
 import { pendingAt, type CycleProgress } from "./thursday-cycle.js";
 import { cycleDefinition } from "./owner-review-flow.js";
+import { prepareBusinessIdentity, resolveBusinessIdentityHashKey } from "./business-identity.js";
+import type { EinDocumentKind } from "@semse/agents/business-identity";
 
 export type OwnerReviewActor = { tenantId: string; userId: string };
 
@@ -187,7 +189,11 @@ export class OwnerReviewService {
   async getCycle(actor: OwnerReviewActor, orgId: string, cycleId: string) {
     this.assertEnabled();
     await this.requireCycle(actor, orgId, cycleId);
-    const [view, extras] = await Promise.all([this.repository.managerView(cycleId), this.repository.noticesAndInvitation(cycleId)]);
+    const [view, extras, businessIdentity] = await Promise.all([
+      this.repository.managerView(cycleId),
+      this.repository.noticesAndInvitation(cycleId),
+      this.repository.latestBusinessIdentityCheck(actor.tenantId, cycleId),
+    ]);
     if (!view) throw new NotFoundException();
     const progress = view.row.progressJson as unknown as CycleProgress;
     const pending = pendingAt(cycleDefinition(view.row.cycleDate, view.row.timeZone), progress, new Date());
@@ -210,6 +216,8 @@ export class OwnerReviewService {
       invitation: extras?.invitation ?? { workerUserId: null, referral: null },
       crewMembers: extras?.crewMembers ?? [],
       invitationKeyConfigured: resolveOwnerReferralHashKey() !== null,
+      businessIdentity,
+      businessIdentityKeyConfigured: resolveBusinessIdentityHashKey() !== null,
       ledger: {
         entries: view.ledger.map((entry) => ({ seq: entry.seq, eventName: entry.eventName, actor: entry.actor, occurredAt: entry.occurredAt })),
         integrity: verifyLedgerChain(view.ledger),
@@ -275,6 +283,34 @@ export class OwnerReviewService {
     if (result === "ALREADY_SENT") throw new UnprocessableEntityException("ALREADY_SENT");
     await this.record(actor, orgId, "owner_review.invitation_set", cycleId, requestId, { workerUserId, keyConfigured: resolveOwnerReferralHashKey() !== null });
     return { cycleId, workerUserId, keyConfigured: resolveOwnerReferralHashKey() !== null };
+  }
+
+  /**
+   * Agente del EIN: prepara el informe de la empresa del dueño. El EIN en claro solo vive en
+   * esta llamada; se guarda la huella y los últimos 4 dígitos. No firma nada.
+   */
+  async prepareBusinessIdentity(
+    actor: OwnerReviewActor,
+    orgId: string,
+    cycleId: string,
+    input: { ein: string; declaredLegalName: string; documentLegalName?: string | null; documentKind?: EinDocumentKind | null },
+    requestId: string,
+  ) {
+    this.assertEnabled();
+    await this.requireCycle(actor, orgId, cycleId);
+    const outcome = await prepareBusinessIdentity(this.repository, resolveBusinessIdentityHashKey(), {
+      tenantId: actor.tenantId,
+      orgId,
+      cycleId,
+      actorUserId: actor.userId,
+      ...input,
+    });
+    if (!outcome.ok) throw new UnprocessableEntityException(outcome.reason);
+    await this.record(actor, orgId, "owner_review.business_identity_prepared", cycleId, requestId, {
+      checkId: outcome.check.id,
+      verdict: outcome.check.verdict,
+    });
+    return { checkId: outcome.check.id, einLast4: outcome.check.einLast4, verdict: outcome.check.verdict, report: outcome.check.report, createdAt: outcome.check.createdAt };
   }
 
   // ── Dueño (enlace del correo, sin sesión) ─────────────────────────────────

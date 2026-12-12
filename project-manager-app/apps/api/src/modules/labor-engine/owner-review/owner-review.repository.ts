@@ -18,6 +18,8 @@ import {
   type StoredNotice,
 } from "./owner-review-flow.js";
 import type { OwnerReferral, ReferralStatus } from "./owner-referral.js";
+import type { BusinessIdentityReport } from "@semse/agents/business-identity";
+import type { BusinessIdentityStore, StoredBusinessIdentityCheck } from "./business-identity.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -529,6 +531,49 @@ export class OwnerReviewRepository implements OwnerReviewStore {
   async setInvitationWorker(cycleId: string, workerUserId: string | null): Promise<"OK" | "ALREADY_SENT"> {
     const updated = await this.prisma.ownerReviewCycle.updateMany({ where: { id: cycleId, sentCount: 0 }, data: { invitationWorkerUserId: workerUserId } });
     return updated.count === 1 ? "OK" : "ALREADY_SENT";
+  }
+
+  // ── Agente del EIN (OEC-104) ─────────────────────────────────────────────
+
+  async namesForEinHash(tenantId: string, einHash: string): Promise<string[]> {
+    const rows = await this.prisma.businessIdentityCheck.findMany({
+      where: { tenantId, einHash },
+      select: { legalNameNormalized: true },
+      take: 200,
+    });
+    return rows.map((row) => row.legalNameNormalized);
+  }
+
+  async saveBusinessIdentityCheck(row: Parameters<BusinessIdentityStore["saveBusinessIdentityCheck"]>[0]): Promise<StoredBusinessIdentityCheck> {
+    const created = await this.prisma.businessIdentityCheck.create({
+      data: {
+        tenantId: row.tenantId,
+        orgId: row.orgId,
+        cycleId: row.cycleId,
+        einHash: row.einHash,
+        einLast4: row.einLast4,
+        declaredLegalName: row.declaredLegalName,
+        legalNameNormalized: row.legalNameNormalized,
+        documentLegalName: row.documentLegalName,
+        documentKind: row.documentKind,
+        verdict: row.report.verdict,
+        reportJson: row.report as unknown as Prisma.InputJsonValue,
+        createdByUserId: row.createdByUserId,
+      },
+    });
+    return { id: created.id, einLast4: created.einLast4, verdict: row.report.verdict, report: row.report, createdAt: created.createdAt };
+  }
+
+  /** Último informe del EIN del ciclo, para la pantalla del encargado. */
+  async latestBusinessIdentityCheck(tenantId: string, cycleId: string) {
+    const row = await this.prisma.businessIdentityCheck.findFirst({
+      where: { tenantId, cycleId },
+      orderBy: { createdAt: "desc" },
+      select: { id: true, einLast4: true, declaredLegalName: true, documentLegalName: true, documentKind: true, verdict: true, reportJson: true, createdAt: true },
+    });
+    if (!row) return null;
+    const { reportJson, ...rest } = row;
+    return { ...rest, report: reportJson as unknown as BusinessIdentityReport };
   }
 
   /** Avisos del ciclo y estado de la invitación, para la pantalla del encargado. Sin el correo del dueño. */

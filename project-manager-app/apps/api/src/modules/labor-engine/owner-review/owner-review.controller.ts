@@ -34,6 +34,12 @@ const actSchema = z.object({
 });
 const noticeSchema = z.object({ body: z.string().trim().min(3).max(500) });
 const invitationSchema = z.object({ workerUserId: idSchema.nullable() });
+const businessIdentitySchema = z.object({
+  ein: z.string().trim().min(9).max(12),
+  declaredLegalName: z.string().trim().min(2).max(200),
+  documentLegalName: z.string().trim().max(200).nullable().optional(),
+  documentKind: z.enum(["IRS_CP575", "IRS_147C", "OTHER"]).nullable().optional(),
+});
 const referralRespondSchema = z.object({ token: z.string().trim().min(20).max(200), response: z.enum(["accept", "decline", "opt_out"]) });
 
 /**
@@ -102,6 +108,17 @@ export class OrgOwnerReviewController {
     const input = parseWithSchema(invitationSchema, body);
     const requestId = resolveRequestId(req.headers ?? {});
     const data = await this.ownerReview.setInvitation(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input.workerUserId, requestId);
+    return ok(requestId, data);
+  }
+
+  @Post("cycles/:cycleId/business-identity")
+  @HttpCode(201)
+  @RequirePermissions("org:labor:manage")
+  async businessIdentity(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(businessIdentitySchema, body);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.prepareBusinessIdentity(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input, requestId);
     return ok(requestId, data);
   }
 

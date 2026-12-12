@@ -115,6 +115,8 @@ export type OwnerCycleDetail = Omit<OwnerCycleSummary, "paused" | "timesheet" | 
   };
   crewMembers?: Array<{ userId: string; displayName: string | null }>;
   invitationKeyConfigured?: boolean;
+  businessIdentity?: OwnerBusinessIdentity | null;
+  businessIdentityKeyConfigured?: boolean;
 };
 export type OwnerNotice = { id: string; author: "MANAGER" | "OWNER"; body: string; createdAt: string; acknowledgedAt: string | null };
 export type CreateOwnerCycleInput = {
@@ -147,6 +149,28 @@ export const pauseOwnerCycleReminders = (orgId: string, cycleId: string) =>
   post<{ cycleId: string; paused: true }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/pause-reminders`);
 export const postOwnerCycleNotice = (orgId: string, cycleId: string, body: string) =>
   post<{ cycleId: string; noticeId: string }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/notices`, { body });
+export type BusinessIdentityVerdict = "blocked" | "needs_review" | "pass_ready";
+export type OwnerBusinessIdentity = {
+  id?: string;
+  checkId?: string;
+  einLast4: string;
+  declaredLegalName?: string;
+  documentLegalName?: string | null;
+  documentKind?: string | null;
+  verdict: BusinessIdentityVerdict;
+  createdAt: string;
+  report: {
+    maskedEin: string;
+    verdict: BusinessIdentityVerdict;
+    checks: { id: string; outcome: "pass" | "warn" | "fail"; detail: string }[];
+    summary: string[];
+  };
+};
+export const prepareOwnerBusinessIdentity = (
+  orgId: string,
+  cycleId: string,
+  input: { ein: string; declaredLegalName: string; documentLegalName: string | null; documentKind: "IRS_CP575" | "IRS_147C" | "OTHER" | null }
+) => post<OwnerBusinessIdentity>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/business-identity`, input);
 export const setOwnerCycleInvitation = (orgId: string, cycleId: string, workerUserId: string | null) =>
   post<{ cycleId: string; workerUserId: string | null; keyConfigured: boolean }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/invitation`, { workerUserId });
 
