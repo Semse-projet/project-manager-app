@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
-import { shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
+import { shouldRenderPrometeoHtml, continuePrompt, prometeoReplyWasCutOff } from "@semse/shared/prometeo-html";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import { messageNeedsProjectPicker, pickerJobs, replyAsksForProject, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { usePrometeoDictation } from "../../lib/use-prometeo-dictation";
@@ -58,6 +58,7 @@ interface ChatMessage {
   citations?: PrometeoChatResponse["citations"];
   attachments?: PrometeoAttachment[];
   feedback?: { prompt: string; model?: string; context?: PrometeoOperationalContext };
+  truncated?: boolean;
 }
 
 type AttachmentDraftStatus = "ready" | "uploading" | "uploaded" | "error";
@@ -744,6 +745,7 @@ function useAgentChat(
               proposedActions: data.proposedActions,
               executionResults: data.executionResults,
               citations: data.citations,
+              truncated: data.truncated === true || prometeoReplyWasCutOff(response),
             },
           ]);
         }
@@ -1192,6 +1194,18 @@ export function AgentChatPanel() {
                   >
                     {message.role === "assistant" ? <AssistantReply text={displayText(message.content)} /> : displayText(message.content)}
                     {message.role === "assistant" && message.feedback ? <PrometeoFeedbackBar feedback={message.feedback} response={message.content} /> : null}
+                    {message.role === "assistant" && (message.truncated || prometeoReplyWasCutOff(message.content)) ? (
+                      <div style={{ marginTop: 8 }}>
+                        <div style={{ fontSize: 12, fontWeight: 800, color: "#fbbf24" }}>{t("prometeo.continuation.incomplete")}</div>
+                        <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+                          <button type="button" onClick={() => void sendMessage(continuePrompt(language === "en" ? "en" : "es"))} style={{ border: "none", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.continuation.continue")}</button>
+                          <button type="button" onClick={() => {
+                            const prior = messages.slice(0, index).reverse().find((item) => item.role === "user");
+                            if (prior) void sendMessage(prior.content);
+                          }} style={{ border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.continuation.regenerate")}</button>
+                        </div>
+                      </div>
+                    ) : null}
                     {message.attachments ? <SentAttachmentPills attachments={message.attachments} /> : null}
                     {message.role === "assistant" && (
                       <ChatActionButtons

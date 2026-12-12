@@ -8,14 +8,15 @@ export type PrometeoCapability = {
  * Cada función nueva se agrega aquí, en el mismo cambio que la implementa.
  */
 export const PROMETEO_CAPABILITIES: readonly PrometeoCapability[] = [
-  { id: "inline-actions", summary: "botones dentro de la respuesta para abrir evidencia, aprobar un hito, subir evidencia y enviar un mensaje; lo que cambia datos pide confirmación y no mueve dinero solo" },
-  { id: "reply-feedback", summary: "pulgar arriba o abajo en cada respuesta, con comentario opcional" },
-  { id: "user-memory", summary: "memoria persistente por usuario y por proyecto, visible y borrable" },
-  { id: "proactive-suggestions", summary: "chips al abrir el chat, armados con conteos reales de la cuenta" },
-  { id: "portfolio-summary", summary: "resumen compacto de la cartera cuando no hay un proyecto activo" },
-  { id: "responsive-tables", summary: "tablas que se apilan en pantallas angostas; el contexto incluye deviceType" },
-  { id: "voice-dictation", summary: "dictado de voz en el campo de texto; el mensaje no se envía solo" },
-  { id: "project-picker", summary: "selector de trabajos dentro del chat cuando no hay un proyecto activo" },
+  { id: "inline-actions", summary: "botones en la respuesta; lo que cambia datos pide confirmación y no mueve dinero solo" },
+  { id: "reply-feedback", summary: "pulgar arriba o abajo en cada respuesta" },
+  { id: "user-memory", summary: "memoria por usuario y proyecto, visible y borrable" },
+  { id: "proactive-suggestions", summary: "chips al abrir el chat con conteos reales" },
+  { id: "portfolio-summary", summary: "resumen de cartera sin proyecto activo" },
+  { id: "responsive-tables", summary: "tablas apiladas en pantallas angostas y deviceType" },
+  { id: "voice-dictation", summary: "dictado en el campo; el mensaje no se envía solo" },
+  { id: "project-picker", summary: "selector de trabajos dentro del chat" },
+  { id: "reply-continuation", summary: "continuar o regenerar una respuesta cortada, también en el historial" },
 ];
 
 const MANIFEST_CHAR_BUDGET = 900;

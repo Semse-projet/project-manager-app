@@ -170,6 +170,20 @@ function incompleteReply(source: string): string {
     : "La respuesta quedó incompleta. Vuelve a preguntar y la preparo de nuevo.";
 }
 
+/** La respuesta se cortó: finish_reason length, HTML reparado o el texto de respaldo. */
+export function prometeoReplyWasCutOff(raw: string, finishReason?: string | null): boolean {
+  if (finishReason === "length") return true;
+  const presented = presentPrometeoReply(raw);
+  if (presented.startsWith("La respuesta quedó incompleta") || presented.startsWith("The reply was cut off")) return true;
+  return trailingTagFragment(raw) !== null;
+}
+
+export function continuePrompt(language: "es" | "en"): string {
+  return language === "en"
+    ? "Continue the previous reply from where it was cut off. Do not repeat what was already said."
+    : "Continúa la respuesta anterior desde donde se cortó. No repitas lo que ya dijiste.";
+}
+
 /** HTML listo para pintar, o texto limpio si el HTML o el JSON no se pueden recuperar. */
 export function presentPrometeoReply(input: string): string {
   const trimmed = input.trim();

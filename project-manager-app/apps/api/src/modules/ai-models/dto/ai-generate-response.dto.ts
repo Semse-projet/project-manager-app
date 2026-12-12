@@ -13,4 +13,5 @@ export interface AiGenerateResponse {
   raw?: unknown;
   success: boolean;
   errorMessage?: string;
+  finishReason?: string;
 }

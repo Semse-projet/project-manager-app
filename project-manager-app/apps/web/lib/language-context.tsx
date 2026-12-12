@@ -41,6 +41,9 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "prometeo.dictation.unavailable": "El dictado no está disponible aquí. Escribe el mensaje.",
     "prometeo.picker.title": "Elige el trabajo",
     "prometeo.picker.hint": "Hace falta un trabajo para seguir. La conversación se queda aquí.",
+    "prometeo.continuation.incomplete": "Respuesta incompleta",
+    "prometeo.continuation.continue": "Continuar",
+    "prometeo.continuation.regenerate": "Regenerar",
 
     // ── Capacidad activa (F10, selector de capacidad) ────────────────────────
     "capability.CLIENT": "Cliente",
@@ -1766,6 +1769,9 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "prometeo.dictation.unavailable": "Dictation is not available here. Type the message.",
     "prometeo.picker.title": "Choose the job",
     "prometeo.picker.hint": "A job is needed to continue. The conversation stays here.",
+    "prometeo.continuation.incomplete": "Incomplete reply",
+    "prometeo.continuation.continue": "Continue",
+    "prometeo.continuation.regenerate": "Regenerate",
 
     // ── Active capability (F10, capability selector) ─────────────────────────
     "capability.CLIENT": "Client",

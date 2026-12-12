@@ -4,13 +4,14 @@ import { WebView } from "react-native-webview";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import { applyDictationTranscript, dictationCopy, dictationLocale } from "@semse/shared/prometeo-dictation";
 import { messageNeedsProjectPicker, pickerJobs, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
-import { presentPrometeoReply, prometeoHtmlToPlain, prometeoReplyDocument, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
+import { continuePrompt, presentPrometeoReply, prometeoHtmlToPlain, prometeoReplyDocument, prometeoReplyWasCutOff, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { chatWithPrometeo, deletePrometeoMemory, fetchPrometeoOperationalContext, invokePrometeoTool, listPrometeoMemories, submitPrometeoFeedback, type PrometeoChatAction, type PrometeoChatResponse, type PrometeoMemory } from "../../api/prometeo";
 import { useTheme } from "../../theme/theme";
 import type { WorkerMoreStackParamList } from "../../navigation/types";
 
+type ChatTurn = { id: string; role: "user" | "assistant"; text: string; truncated?: boolean; prompt?: string };
 type Props = NativeStackScreenProps<WorkerMoreStackParamList, "Prometeo">;
 export default function PrometeoScreen({ navigation }: Props) {
   const theme = useTheme(); const styles = buildStyles(theme);
@@ -21,6 +22,7 @@ export default function PrometeoScreen({ navigation }: Props) {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [projectChoices, setProjectChoices] = useState<ChatJobOption[]>([]);
   const [jobOptions, setJobOptions] = useState<ChatJobOption[]>([]);
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [listening, setListening] = useState(false);
   const [dictationNotice, setDictationNotice] = useState<string | null>(null);
   const dictationBase = useRef("");
@@ -67,7 +69,13 @@ export default function PrometeoScreen({ navigation }: Props) {
       if (jobOptions.length > 0) { setProjectChoices(jobOptions); return; }
     }
     setLoading(true); setError(null); setThanks(false);
-    try { setResult(await chatWithPrometeo({ message: trimmed, agentId: "prometeo", projectId: projectId ?? undefined })); setPrompt(trimmed); setMessage(""); setProjectChoices([]); }
+    try {
+      const data = await chatWithPrometeo({ message: trimmed, agentId: "prometeo", projectId: projectId ?? undefined });
+      const truncated = data.truncated === true || prometeoReplyWasCutOff(data.response);
+      setResult(data);
+      setTurns((current) => [...current, { id: `u-${Date.now()}`, role: "user", text: trimmed }, { id: `a-${Date.now()}`, role: "assistant", text: data.response, truncated, prompt: trimmed }]);
+      setPrompt(trimmed); setMessage(""); setProjectChoices([]);
+    }
     catch (cause) { setError(cause instanceof Error ? cause.message : "No se pudo contactar a Prometeo."); }
     finally { setLoading(false); }
   };
@@ -92,7 +100,16 @@ export default function PrometeoScreen({ navigation }: Props) {
     {dictationNotice ? <Text style={styles.notice}>{dictationNotice}</Text> : null}
     <Pressable accessibilityRole="button" accessibilityLabel="Enviar mensaje" onPress={() => void sendText(message.trim())} disabled={!message.trim() || loading} style={[styles.button, (!message.trim() || loading) && styles.disabled]}>{loading ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.buttonText}>Consultar a Prometeo</Text>}</Pressable>
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-    {result ? <PrometeoReply response={result.response} styles={styles} /> : null}
+    {turns.map((turn) => turn.role === "user" ? <Text key={turn.id} style={styles.responseText}>{turn.text}</Text> : (
+      <View key={turn.id}>
+        <PrometeoReply response={turn.text} styles={styles} />
+        {turn.truncated || prometeoReplyWasCutOff(turn.text) ? <View style={styles.hero}>
+          <Text style={styles.notice}>{lang === "en" ? "Incomplete reply" : "Respuesta incompleta"}</Text>
+          <Pressable accessibilityRole="button" onPress={() => void sendText(continuePrompt(lang))}><Text style={styles.link}>{lang === "en" ? "Continue" : "Continuar"}</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => turn.prompt ? void sendText(turn.prompt) : undefined}><Text style={styles.link}>{lang === "en" ? "Regenerate" : "Regenerar"}</Text></Pressable>
+        </View> : null}
+      </View>
+    ))}
     {result?.proposedActions?.length ? <InlineActions actions={result.proposedActions} navigation={navigation} styles={styles} /> : null}
     {result && !thanks ? <View style={styles.hero}>
       <Pressable accessibilityRole="button" accessibilityLabel={feedbackCopy.up} onPress={() => void rate("up")}><Text style={styles.link}>{feedbackCopy.up}</Text></Pressable>
