@@ -43,7 +43,7 @@ related_files:
   - apps/api/src/modules/labor-engine/labor-engine.module.ts
   - packages/db/prisma/schema.prisma
   - packages/db/prisma/migrations/20261211060000_owner_email_confirmation/migration.sql
-  - packages/db/prisma/migrations/20261211160000_business_identity_check/migration.sql
+  - packages/db/prisma/migrations/20261211170000_business_identity_check/migration.sql
   - apps/web/app/owner-review/page.tsx
   - apps/worker/src/main.mjs
   - apps/web/app/(app)/client/owner-review/page.tsx
