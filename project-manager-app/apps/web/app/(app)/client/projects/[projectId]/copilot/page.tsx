@@ -41,6 +41,9 @@ import {
   getCopilotPlanStepStatusLabel,
 } from "../../../../../lib/copilot-plan-view";
 import { PlanTaskGraph } from "./components/plan-task-graph";
+import { continuePrompt, prometeoReplyWasCutOff } from "@semse/shared/prometeo-html";
+import { shouldFollowTranscript } from "@semse/shared/prometeo-message";
+import { useLanguage } from "@/lib/language-context";
 import { AssistantReply } from "../../../../../components/prometeo/AssistantReply";
 
 type MessageRole = "user" | "assistant" | "system";
@@ -726,6 +729,8 @@ export default function ProjectCopilotPage() {
   const [actionFeedback, setActionFeedback] = useState<{ message: string; kind: "executed" | "pending" | "error" } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const stickToTranscript = useRef(true);
+  const { language, t } = useLanguage();
   const autoSearchRef = useRef<string | null>(null);
   const activeProjectRef = useRef(projectId);
   const busyRef = useRef(false);
@@ -739,7 +744,10 @@ export default function ProjectCopilotPage() {
   ];
 
   const scrollToBottom = useCallback(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const node = bottomRef.current;
+    const scroller = node?.parentElement;
+    if (!node || !scroller || !stickToTranscript.current) return;
+    scroller.scrollTop = scroller.scrollHeight;
   }, []);
 
   useEffect(() => {
@@ -928,9 +936,11 @@ export default function ProjectCopilotPage() {
     setActionFeedback(null);
   }
 
-  async function sendChat() {
-    if (!input.trim() || busy || !projectId) return;
-    const userMsg: Message = { id: `u${Date.now()}`, role: "user", content: input.trim(), timestamp: new Date().toISOString() };
+  async function sendChat(override?: string) {
+    const text = (override ?? input).trim();
+    if (!text || busy || !projectId) return;
+    stickToTranscript.current = true;
+    const userMsg: Message = { id: `u${Date.now()}`, role: "user", content: text, timestamp: new Date().toISOString() };
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
     setBusy(true);
@@ -1299,7 +1309,13 @@ export default function ProjectCopilotPage() {
             ))}
             <TemplatePicker onPick={(prompt) => { setTab("chat"); setInput(prompt); }} />
           </div>
-          <div style={{ flex: 1, overflowY: "auto", padding: "18px 20px", display: "flex", flexDirection: "column", gap: "14px" }}>
+          <div
+            onScroll={(event) => {
+              const el = event.currentTarget;
+              stickToTranscript.current = shouldFollowTranscript(el.scrollHeight - el.scrollTop - el.clientHeight);
+            }}
+            style={{ flex: 1, overflowY: "auto", overflowAnchor: "none", padding: "18px 20px", display: "flex", flexDirection: "column", gap: "14px" }}
+          >
             {currentPlan && !isCurrentPlanInMessages && (
               <WorkPlanCard
                 plan={currentPlan}
@@ -1332,6 +1348,15 @@ export default function ProjectCopilotPage() {
                   fontSize: 13, lineHeight: 1.6, color: "var(--ink)"
                 }}>
                   {msg.role === "assistant" ? <AssistantReply text={msg.content} /> : msg.content}
+                  {msg.role === "assistant" && prometeoReplyWasCutOff(msg.content) ? (
+                    <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                      <button type="button" onClick={() => { void sendChat(continuePrompt(language === "en" ? "en" : "es")); }} style={{ border: "none", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.continuation.continue")}</button>
+                      <button type="button" onClick={() => {
+                        const prior = messages.slice(0, msgIndex).reverse().find((item) => item.role === "user");
+                        if (prior) void sendChat(prior.content);
+                      }} style={{ border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.continuation.regenerate")}</button>
+                    </div>
+                  ) : null}
                 </div>
                 {msg.role === "assistant" && msg.proposedActions && msg.proposedActions.length > 0 && (
                   <div style={{ maxWidth: "78%", display: "grid", gap: 6, marginTop: 4 }}>
@@ -1439,7 +1464,7 @@ export default function ProjectCopilotPage() {
             {busy && tab === "chat" && (
               <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--muted)", fontSize: 12 }}>
                 <Bot size={14} color="#818cf8" />
-                Escribiendo...
+                {t("prometeo.stream.thinking")}
               </div>
             )}
             <div ref={bottomRef} />

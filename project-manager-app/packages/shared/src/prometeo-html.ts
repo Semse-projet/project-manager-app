@@ -27,7 +27,7 @@ export const PROMETEO_HTML_STYLES = {
 
 export type PrometeoBadgeKind = keyof typeof PROMETEO_HTML_STYLES.badge;
 
-const ALLOWED_TAGS = new Set(["div", "h2", "table", "thead", "tbody", "tr", "th", "td", "span", "strong", "p", "ul", "ol", "li", "pre", "br", "em"]);
+const ALLOWED_TAGS = new Set(["div", "h2", "table", "thead", "tbody", "tr", "th", "td", "span", "strong", "p", "ul", "ol", "li", "pre", "br", "em", "a"]);
 
 const STYLE_PROPS = new Set([
   "font-family", "max-width", "margin", "margin-bottom", "margin-top", "margin-left", "margin-right",
@@ -37,7 +37,7 @@ const STYLE_PROPS = new Set([
 
 export type PrometeoHtmlNode =
   | { type: "text"; text: string }
-  | { type: "element"; tag: string; style: Record<string, string>; children: PrometeoHtmlNode[] };
+  | { type: "element"; tag: string; style: Record<string, string>; href?: string; children: PrometeoHtmlNode[] };
 
 export function escapeHtml(value: string): string {
   return value
@@ -130,7 +130,7 @@ function balanceTags(html: string): string {
 }
 
 function hasRawMarkup(value: string): boolean {
-  const withoutTags = value.replace(/<\/?[a-z0-9]+(?:\s+style="[^"]*")?\s*>/gi, "");
+  const withoutTags = value.replace(/<\/?[a-z0-9]+(?:\s+(?:style|href)="[^"]*")*\s*>/gi, "");
   return /<[a-z!/]|style\s*=\s*["']|(?:^|\s)(?:td|th|tr|div|span)\s+style\b/i.test(withoutTags);
 }
 
@@ -203,7 +203,28 @@ export function presentPrometeoReply(input: string): string {
 }
 
 export function shouldRenderPrometeoHtml(value: string): boolean {
-  return /<(?:div|h2|table|thead|tbody|tr|th|td|span|strong|p|ul|ol|li|pre|em|br)\b/i.test(value);
+  return /<(?:div|h2|table|thead|tbody|tr|th|td|span|strong|p|ul|ol|li|pre|em|br|a)\b/i.test(value);
+}
+
+/** Enlaces http(s) sin credenciales, o una ruta interna de trabajo. `javascript:` y protocolos raros se descartan. */
+export function safePrometeoHref(raw: string): string | null {
+  const value = raw.trim();
+  if (!value || /[\s<>"']/.test(value) || value.includes("\\") || value.includes("..")) return null;
+  if (value.startsWith("/")) {
+    if (value.startsWith("//")) return null;
+    return /^\/(?:jobs|client\/jobs|worker\/jobs|client\/projects)\/[A-Za-z0-9_-]+(?:\/(?:evidence|escrow))?\/?$/.test(value)
+      ? value
+      : null;
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.username || url.password) return null;
+  return url.toString();
 }
 
 function isSafeStyleValue(value: string): boolean {
@@ -230,6 +251,11 @@ function styleFromAttribute(attrs: string): string {
   return sanitizeStyleAttribute(match?.[1] ?? match?.[2] ?? "");
 }
 
+function hrefFromAttribute(attrs: string): string | undefined {
+  const match = attrs.match(/\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+  return safePrometeoHref(decodeHtml(match?.[1] ?? match?.[2] ?? "")) ?? undefined;
+}
+
 /**
  * Deja solo etiquetas de la lista blanca y estilos inline seguros.
  * El texto que no es HTML se devuelve igual, para no romper el markdown anterior.
@@ -251,7 +277,10 @@ export function sanitizePrometeoHtml(input: string): string {
     if (full.startsWith("</")) return `</${tag}>`;
     if (tag === "br") return "<br>";
     const style = styleFromAttribute(attrs);
-    return style ? `<${tag} style="${escapeHtml(style)}">` : `<${tag}>`;
+    const href = tag === "a" ? hrefFromAttribute(attrs) : undefined;
+    if (tag === "a" && !href) return "";
+    const hrefAttr = href ? ` href="${escapeHtml(href)}"` : "";
+    return style ? `<${tag}${hrefAttr} style="${escapeHtml(style)}">` : `<${tag}${hrefAttr}>`;
   });
   html = html.replace(/(^|>)([^<]*)/g, (_all, prefix: string, text: string) => `${prefix}${stripTagFragments(text)}`);
   return balanceTags(html);
@@ -270,8 +299,10 @@ export function parsePrometeoHtml(safeHtml: string): PrometeoHtmlNode[] {
     if (raw.startsWith("<")) {
       const tag = (match[1] ?? "").toLowerCase();
       if (!ALLOWED_TAGS.has(tag)) continue;
-      const style = styleDeclarationObject(styleFromAttribute(match[2] ?? ""));
-      const node: PrometeoHtmlNode = { type: "element", tag, style, children: [] };
+      const attrs = match[2] ?? "";
+      const style = styleDeclarationObject(styleFromAttribute(attrs));
+      const href = tag === "a" ? hrefFromAttribute(attrs) : undefined;
+      const node: PrometeoHtmlNode = { type: "element", tag, style, ...(href ? { href } : {}), children: [] };
       stack[stack.length - 1]?.push(node);
       if (tag !== "br") stack.push(node.children);
       continue;

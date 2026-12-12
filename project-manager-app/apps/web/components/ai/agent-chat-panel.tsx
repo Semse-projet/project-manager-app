@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
 import { shouldRenderPrometeoHtml, continuePrompt, prometeoReplyWasCutOff } from "@semse/shared/prometeo-html";
+import { canonicalPrometeoMessage, shouldFollowTranscript } from "@semse/shared/prometeo-message";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { buildPrometeoPdf, plainPrometeoText } from "@semse/shared/prometeo-pdf";
@@ -24,7 +25,7 @@ function downloadPrometeoPdf(title: string, body: string) {
   link.click();
   URL.revokeObjectURL(url);
 }
-import { AssistantReply } from "../../app/components/prometeo/AssistantReply";
+import { StreamingAssistantReply, ThinkingDots } from "../../app/components/prometeo/AssistantReply";
 import {
   chatWithPrometeo,
   invokePrometeoTool,
@@ -79,6 +80,9 @@ interface ChatMessage {
   attachments?: PrometeoAttachment[];
   feedback?: { prompt: string; model?: string; context?: PrometeoOperationalContext };
   truncated?: boolean;
+  pending?: boolean;
+  reveal?: boolean;
+  failed?: boolean;
 }
 
 type AttachmentDraftStatus = "ready" | "uploading" | "uploaded" | "error";
@@ -688,8 +692,17 @@ function useAgentChat(
         ts: Date.now(),
         attachments,
       };
+      const pendingId = `a-${Date.now()}`;
+      const pendingReply: ChatMessage = {
+        id: pendingId,
+        role: "assistant",
+        agentId: activeAgent,
+        content: "",
+        ts: Date.now(),
+        pending: true,
+      };
       // `silentUser`: el clic en una acción de chat reutiliza el mensaje que el usuario ya escribió; no se muestra otra vez.
-      if (!opts.silentUser) setMessages(prev => [...prev, userMsg]);
+      setMessages(prev => opts.silentUser ? [...prev, pendingReply] : [...prev, userMsg, pendingReply]);
       trackProductEvent("prometeo.message_sent", { surface: "agent-chat-panel" });
       setThinking(true);
 
@@ -709,16 +722,13 @@ function useAgentChat(
           setPublishJobDraft(result);
           setPublishJobSessionId(result.sessionId);
 
-          setMessages(prev => [
-            ...prev,
-            {
-              id: `a-${Date.now()}`,
-              role: "assistant",
-              agentId: activeAgent,
-              content: result.reply,
-              ts: Date.now(),
-            },
-          ]);
+          setMessages(prev => prev.map((message) => message.id === pendingId ? {
+            ...message,
+            content: result.reply,
+            pending: false,
+            reveal: true,
+            ts: Date.now(),
+          } : message));
         } else {
           const projectId = opts.projectId ?? selectedProjectId ?? undefined;
           const data = await chatWithPrometeo({
@@ -747,41 +757,36 @@ function useAgentChat(
             timestamp: data.timestamp,
           });
 
-          setMessages(prev => [
-            ...prev,
-            {
-              id: `a-${Date.now()}`,
-              role: "assistant",
-              agentId: activeAgent,
-              content: response,
-              ts: Date.now(),
-              feedback: {
-                prompt: content,
-                model: data.model ?? data.modelSlug,
-                context: data.context,
-              },
-              blocks: data.blocks,
-              mission: data.mission,
-              proposedActions: data.proposedActions,
-              executionResults: data.executionResults,
-              citations: data.citations,
-              truncated: data.truncated === true || prometeoReplyWasCutOff(response),
+          setMessages(prev => prev.map((message) => message.id === pendingId ? {
+            ...message,
+            content: response,
+            pending: false,
+            reveal: true,
+            ts: Date.now(),
+            feedback: {
+              prompt: content,
+              model: data.model ?? data.modelSlug,
+              context: data.context,
             },
-          ]);
+            blocks: data.blocks,
+            mission: data.mission,
+            proposedActions: data.proposedActions,
+            executionResults: data.executionResults,
+            citations: data.citations,
+            truncated: data.truncated === true || prometeoReplyWasCutOff(response),
+          } : message));
         }
         return true;
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Error de conexión";
-        setMessages(prev => [
-          ...prev.filter((message) => message.id !== userMsg.id),
-          {
-            id: `err-${Date.now()}`,
-            role: "assistant",
-            agentId: "assistant",
-            content: `⚠ ${msg}`,
-            ts: Date.now(),
-          },
-        ]);
+        setMessages(prev => prev.map((message) => message.id === pendingId ? {
+          ...message,
+          pending: false,
+          reveal: false,
+          failed: true,
+          content: `⚠ ${msg}`,
+          ts: Date.now(),
+        } : message));
         return false;
       } finally {
         setThinking(false);
@@ -789,6 +794,13 @@ function useAgentChat(
     },
     [activeAgent, activeConversationId, selectedProjectId, pathname, publishJobDraft, publishJobSessionId, setActiveConversationId, messages]
   );
+
+  const settleReply = useCallback((id: string) => {
+    setMessages((prev) => {
+      if (!prev.some((message) => message.id === id && message.reveal)) return prev;
+      return prev.map((message) => message.id === id ? { ...message, reveal: false } : message);
+    });
+  }, []);
 
   const clearHistory = useCallback(() => {
     setActiveConversationId(null);
@@ -798,7 +810,7 @@ function useAgentChat(
     setPublishJobSessionId(null);
   }, [activeAgent, setActiveConversationId]);
 
-  return { messages, thinking, sendMessage, clearHistory, lastReplyMeta, publishJobDraft };
+  return { messages, thinking, sendMessage, clearHistory, settleReply, lastReplyMeta, publishJobDraft };
 }
 
 // ── Componente principal ──────────────────────────────────────
@@ -816,6 +828,8 @@ export function AgentChatPanel() {
   const [composerError, setComposerError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const followTranscript = useRef(true);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const attachmentDraftsRef = useRef<AttachmentDraft[]>([]);
   const pathname = usePathname();
@@ -844,13 +858,32 @@ export function AgentChatPanel() {
     return match?.[1] ?? null;
   }, [pathname]);
   const effectiveProjectId = routeProjectId ?? selectedProjectId;
-  const { messages, thinking, sendMessage, clearHistory, lastReplyMeta, publishJobDraft } = useAgentChat(
+  const { messages, thinking, sendMessage, clearHistory, settleReply, lastReplyMeta, publishJobDraft } = useAgentChat(
     activeAgent,
     activeConversationId,
     effectiveProjectId,
     pathname,
     setActiveConversationId,
   );
+  const revealing = messages.some((message) => message.pending || message.reveal);
+  useEffect(() => {
+    const last = messages[messages.length - 1];
+    if (last?.role === "user" || last?.pending) followTranscript.current = true;
+    const el = transcriptRef.current;
+    if (!el || !followTranscript.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [messages]);
+  useEffect(() => {
+    if (agentPanelMode !== "open" || !revealing) return;
+    let frame = 0;
+    const tick = () => {
+      const el = transcriptRef.current;
+      if (el && followTranscript.current) el.scrollTop = el.scrollHeight;
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [agentPanelMode, revealing]);
   function handleChatAction(action: ChatActionView, messageIndex: number) {
     const key = `${messages[messageIndex]?.id}:${action.id}`;
     if (usedChatActions.has(key)) return;
@@ -1167,7 +1200,7 @@ export function AgentChatPanel() {
             </div>
             <div style={{ flex: 1 }} />
             {messages.length > 0 ? (
-              <button type="button" onClick={() => downloadPrometeoPdf(t("prometeo.pdf.conversation"), messages.map((item) => `${item.role === "user" ? "Usuario" : "Prometeo"}: ${item.content}`).join("\n"))} style={{ border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "5px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.conversation")}</button>
+              <button type="button" onClick={() => downloadPrometeoPdf(t("prometeo.pdf.conversation"), messages.filter((item) => item.content.trim()).map((item) => `${item.role === "user" ? "Usuario" : "Prometeo"}: ${item.role === "assistant" ? canonicalPrometeoMessage(item.content).plain : item.content}`).join("\n"))} style={{ border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "5px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.conversation")}</button>
             ) : null}
             {/* Context pill */}
             {liveContext && (
@@ -1217,8 +1250,14 @@ export function AgentChatPanel() {
           <PrometeoMemoryPanel projectId={liveContext?.activeProject?.id ?? null} />
 
           {/* Messages area */}
-          <div style={{
-            flex: 1, overflowY: "auto", padding: "24px",
+          <div
+            ref={transcriptRef}
+            onScroll={(event) => {
+              const el = event.currentTarget;
+              followTranscript.current = shouldFollowTranscript(el.scrollHeight - el.scrollTop - el.clientHeight);
+            }}
+            style={{
+            flex: 1, overflowY: "auto", overflowAnchor: "none", padding: "24px",
             display: "flex", flexDirection: "column", gap: 16,
             maxWidth: 860, width: "100%", margin: "0 auto",
           }}>
@@ -1266,7 +1305,11 @@ export function AgentChatPanel() {
                       borderTopLeftRadius: message.role === "assistant" ? 4 : 18,
                     }}
                   >
-                    {message.role === "assistant" ? <AssistantReply text={displayText(message.content)} /> : displayText(message.content)}
+                    {message.role === "assistant" ? (
+                      message.pending ? <ThinkingDots label={t("prometeo.stream.thinking")} />
+                        : message.failed ? <div role="alert"><strong>{t("prometeo.stream.failed")}</strong><div>{displayText(message.content).replace(/^⚠\s*/, "")}</div></div>
+                        : <StreamingAssistantReply text={displayText(message.content)} animate={message.reveal === true} onSettled={() => settleReply(message.id)} />
+                    ) : displayText(message.content)}
                     {message.role === "assistant" ? (
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
                         {groundingMarks(displayText(message.content), groundingFacts).map((mark) => (
@@ -1275,9 +1318,9 @@ export function AgentChatPanel() {
                       </div>
                     ) : null}
                     {message.role === "assistant" && message.feedback ? <PrometeoFeedbackBar feedback={message.feedback} response={message.content} /> : null}
-                    {message.role === "assistant" && (message.truncated || prometeoReplyWasCutOff(message.content)) ? (
+                    {message.role === "assistant" && !message.pending && !message.reveal && (message.failed || message.truncated || prometeoReplyWasCutOff(message.content)) ? (
                       <div style={{ marginTop: 8 }}>
-                        <div style={{ fontSize: 12, fontWeight: 800, color: "#fbbf24" }}>{t("prometeo.continuation.incomplete")}</div>
+                        {message.failed ? null : <div style={{ fontSize: 12, fontWeight: 800, color: "#fbbf24" }}>{t("prometeo.continuation.incomplete")}</div>}
                         <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
                           <button type="button" onClick={() => void sendMessage(continuePrompt(language === "en" ? "en" : "es"))} style={{ border: "none", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.continuation.continue")}</button>
                           <button type="button" onClick={() => {
@@ -1287,8 +1330,8 @@ export function AgentChatPanel() {
                         </div>
                       </div>
                     ) : null}
-                    {message.role === "assistant" ? (
-                      <button type="button" onClick={() => downloadPrometeoPdf(t("prometeo.pdf.reply"), message.content)} style={{ marginTop: 8, border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.reply")}</button>
+                    {message.role === "assistant" && !message.pending && !message.reveal ? (
+                      <button type="button" onClick={() => downloadPrometeoPdf(t("prometeo.pdf.reply"), canonicalPrometeoMessage(message.content).plain)} style={{ marginTop: 8, border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.reply")}</button>
                     ) : null}
                     {message.attachments ? <SentAttachmentPills attachments={message.attachments} /> : null}
                     {message.role === "assistant" && (
@@ -1322,7 +1365,7 @@ export function AgentChatPanel() {
                 )}
               </div>
             ))}
-            {thinking && (
+            {thinking && !messages.some((message) => message.pending) && (
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <div style={{
                   width: 32, height: 32, borderRadius: 10, fontSize: 16,
@@ -1336,7 +1379,7 @@ export function AgentChatPanel() {
                   background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.08)",
                   fontSize: 14, color: "rgba(255,255,255,0.4)",
                 }}>
-                  <span style={{ animation: "pulse 1.5s infinite" }}>Pensando...</span>
+                  <ThinkingDots label={t("prometeo.stream.thinking")} />
                 </div>
               </div>
             )}

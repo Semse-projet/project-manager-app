@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { WebView } from "react-native-webview";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import { applyDictationTranscript, dictationCopy, dictationLocale } from "@semse/shared/prometeo-dictation";
 import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { messageNeedsProjectPicker, pickerJobs, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
-import { continuePrompt, presentPrometeoReply, prometeoHtmlToPlain, prometeoReplyDocument, prometeoReplyWasCutOff, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
+import { continuePrompt, parsePrometeoHtml, prometeoReplyWasCutOff, type PrometeoHtmlNode } from "@semse/shared/prometeo-html";
+import { canonicalPrometeoMessage, prometeoCopyText, prometeoJobIdFromHref, shouldFollowTranscript } from "@semse/shared/prometeo-message";
 import { buildPrometeoPdf, plainPrometeoText } from "@semse/shared/prometeo-pdf";
 import { groundingMarks } from "@semse/shared/prometeo-grounding";
 import { preferenceChangeFromMessage, preferenceSummary, type AssistantPreferencePatch } from "@semse/shared/prometeo-preferences";
@@ -36,6 +36,8 @@ export default function PrometeoScreen({ navigation, route }: Props) {
   const [listening, setListening] = useState(false);
   const [dictationNotice, setDictationNotice] = useState<string | null>(null);
   const dictationBase = useRef("");
+  const scrollRef = useRef<ScrollView>(null);
+  const followTranscript = useRef(true);
   const dictation = dictationCopy(lang);
   const memoryCopy = MEMORY_COPY[lang];
   useSpeechRecognitionEvent("result", (event) => {
@@ -49,7 +51,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     const file = new File(Paths.cache, "prometeo-reporte.pdf");
     if (file.exists) file.delete();
     file.create();
-    file.write(buildPrometeoPdf({ title, body: plainPrometeoText(body) }));
+    file.write(buildPrometeoPdf({ title, body: plainPrometeoText(canonicalPrometeoMessage(body).plain) }));
     await Sharing.shareAsync(file.uri, { mimeType: "application/pdf", UTI: "com.adobe.pdf" });
   };
   const toggleDictation = async () => {
@@ -102,6 +104,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     if (messageNeedsProjectPicker(trimmed, projectId)) {
       if (jobOptions.length > 0) { setProjectChoices(jobOptions); return; }
     }
+    followTranscript.current = true;
     setLoading(true); setError(null); setThanks(false);
     try {
       const data = await chatWithPrometeo({ message: trimmed, agentId: "prometeo", projectId: projectId ?? undefined });
@@ -120,7 +123,32 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     if (pending) void sendText(pending, job.id);
   };
   const rate = async (rating: "up" | "down") => { if (!result) return; await submitPrometeoFeedback({ rating, prompt, response: result.response, comment: note, model: undefined }); setThanks(true); };
-  return <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+  const copyLabels = lang === "en"
+    ? { plain: "Copy text", markdown: "Copy Markdown", whatsapp: "Copy for WhatsApp", email: "Copy for email", block: "Copy", thinking: "Writing…" }
+    : { plain: "Copiar texto", markdown: "Copiar Markdown", whatsapp: "Copiar para WhatsApp", email: "Copiar para email", block: "Copiar", thinking: "Escribiendo…" };
+  const shareCopy = (value: string) => { if (value.trim()) void Share.share({ message: value }); };
+  const openHref = (href: string) => {
+    const jobId = prometeoJobIdFromHref(href);
+    if (jobId) {
+      navigation.getParent()?.navigate("Jobs", { screen: "JobDetail", params: { jobId } });
+      return;
+    }
+    if (/^https?:\/\//i.test(href)) void Linking.openURL(href);
+  };
+  useEffect(() => {
+    if (!followTranscript.current) return;
+    scrollRef.current?.scrollToEnd({ animated: true });
+  }, [turns, loading]);
+  return <ScrollView
+    ref={scrollRef}
+    onScroll={(event) => {
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      followTranscript.current = shouldFollowTranscript(contentSize.height - contentOffset.y - layoutMeasurement.height);
+    }}
+    scrollEventThrottle={32}
+    contentContainerStyle={styles.container}
+    keyboardShouldPersistTaps="handled"
+  >
     <View style={styles.hero}><Text style={styles.title}>Prometeo</Text><Text style={styles.subtitle}>Asistente de obra: cronograma de hitos, riesgos y mensajes al cliente. Las acciones sensibles siguen requiriendo tu aprobación.</Text></View>
     {!result && !loading ? <View style={styles.chips}>{chips.map((chip) => <Pressable key={chip} accessibilityRole="button" onPress={() => void sendText(chip)} style={styles.chip}><Text style={styles.chipText}>{chip}</Text></Pressable>)}</View> : null}
     {sessionRecap ? <View style={styles.hero}>
@@ -146,17 +174,23 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     {turns.map((turn) => turn.role === "user" ? <Text key={turn.id} style={styles.responseText}>{turn.text}</Text> : (
       <View key={turn.id}>
-        <PrometeoReply response={turn.text} styles={styles} />
+        <PrometeoReply response={turn.text} styles={styles} copyLabel={copyLabels.block} onCopy={shareCopy} onOpen={openHref} />
+        <View style={styles.chips}>
+          {(["plain", "markdown", "whatsapp", "email"] as const).map((format) => (
+            <Pressable key={format} accessibilityRole="button" accessibilityLabel={copyLabels[format]} onPress={() => shareCopy(prometeoCopyText(canonicalPrometeoMessage(turn.text), format))} style={styles.chip}><Text style={styles.chipText}>{copyLabels[format]}</Text></Pressable>
+          ))}
+        </View>
         <Text style={styles.notice}>{groundingMarks(turn.text, jobOptions.map((job) => job.title)).map((mark) => lang === "en" ? (mark === "verified" ? "✅ verified data" : "📚 general knowledge") : (mark === "verified" ? "✅ dato verificado" : "📚 conocimiento general")).join("  ")}</Text>
         {turn.truncated || prometeoReplyWasCutOff(turn.text) ? <View style={styles.hero}>
           <Text style={styles.notice}>{lang === "en" ? "Incomplete reply" : "Respuesta incompleta"}</Text>
           <Pressable accessibilityRole="button" onPress={() => void sendText(continuePrompt(lang))}><Text style={styles.link}>{lang === "en" ? "Continue" : "Continuar"}</Text></Pressable>
           <Pressable accessibilityRole="button" onPress={() => turn.prompt ? void sendText(turn.prompt) : undefined}><Text style={styles.link}>{lang === "en" ? "Regenerate" : "Regenerar"}</Text></Pressable>
         </View> : null}
-        <Pressable accessibilityRole="button" onPress={() => void sharePdf(lang === "en" ? "PDF of this reply" : "PDF de esta respuesta", turn.text)}><Text style={styles.link}>{lang === "en" ? "PDF of this reply" : "PDF de esta respuesta"}</Text></Pressable>
+        <Pressable accessibilityRole="button" onPress={() => void sharePdf(lang === "en" ? "PDF of this reply" : "PDF de esta respuesta", canonicalPrometeoMessage(turn.text).plain)}><Text style={styles.link}>{lang === "en" ? "PDF of this reply" : "PDF de esta respuesta"}</Text></Pressable>
       </View>
     ))}
-    {turns.length > 0 ? <Pressable accessibilityRole="button" onPress={() => void sharePdf(lang === "en" ? "Export PDF" : "Exportar PDF", turns.map((turn) => `${turn.role === "user" ? "Usuario" : "Prometeo"}: ${turn.text}`).join("\n"))}><Text style={styles.link}>{lang === "en" ? "Export PDF" : "Exportar PDF"}</Text></Pressable> : null}
+    {loading ? <Text accessibilityRole="progressbar" style={styles.notice}>{copyLabels.thinking}</Text> : null}
+    {turns.length > 0 ? <Pressable accessibilityRole="button" onPress={() => void sharePdf(lang === "en" ? "Export PDF" : "Exportar PDF", turns.map((turn) => `${turn.role === "user" ? "Usuario" : "Prometeo"}: ${turn.role === "assistant" ? canonicalPrometeoMessage(turn.text).plain : turn.text}`).join("\n"))}><Text style={styles.link}>{lang === "en" ? "Export PDF" : "Exportar PDF"}</Text></Pressable> : null}
     {result?.proposedActions?.length ? <InlineActions actions={result.proposedActions} navigation={navigation} styles={styles} /> : null}
     {result && !thanks ? <View style={styles.hero}>
       <Pressable accessibilityRole="button" accessibilityLabel={feedbackCopy.up} onPress={() => void rate("up")}><Text style={styles.link}>{feedbackCopy.up}</Text></Pressable>
@@ -225,25 +259,75 @@ function InlineActions({ actions, navigation, styles }: { actions: PrometeoChatA
     }}><Text style={styles.buttonText}>{action.label}</Text></Pressable>
   ))}</View>;
 }
-function PrometeoReply({ response, styles }: { response: string; styles: ReturnType<typeof buildStyles> }) {
-  const safe = presentPrometeoReply(response);
-  if (!shouldRenderPrometeoHtml(safe)) {
-    return <View style={styles.response}><Text style={styles.responseLabel}>Respuesta</Text><Text style={styles.responseText}>{safe}</Text></View>;
-  }
-  const document = prometeoReplyDocument(safe);
+function PrometeoReply({ response, styles, copyLabel, onCopy, onOpen }: {
+  response: string;
+  styles: ReturnType<typeof buildStyles>;
+  copyLabel: string;
+  onCopy: (value: string) => void;
+  onOpen: (href: string) => void;
+}) {
+  const message = canonicalPrometeoMessage(response);
   return <View style={styles.response}>
     <Text style={styles.responseLabel}>Respuesta</Text>
-    <WebView
-      originWhitelist={["*"]}
-      source={{ html: document }}
-      javaScriptEnabled={false}
-      domStorageEnabled={false}
-      allowFileAccess={false}
-      setSupportMultipleWindows={false}
-      accessibilityLabel={prometeoHtmlToPlain(safe)}
-      style={styles.web}
-    />
+    {message.html ? renderHtmlNodes(parsePrometeoHtml(message.display), styles, copyLabel, onCopy, onOpen) : <LinkedText text={message.plain} styles={styles} onOpen={onOpen} />}
   </View>;
+}
+function renderHtmlNodes(nodes: PrometeoHtmlNode[], styles: ReturnType<typeof buildStyles>, copyLabel: string, onCopy: (value: string) => void, onOpen: (href: string) => void): ReactNode {
+  return nodes.map((node, index) => renderHtmlNode(node, index, styles, copyLabel, onCopy, onOpen));
+}
+function renderHtmlNode(node: PrometeoHtmlNode, key: number, styles: ReturnType<typeof buildStyles>, copyLabel: string, onCopy: (value: string) => void, onOpen: (href: string) => void): ReactNode {
+  if (node.type === "text") return <Text key={key} style={styles.responseText}>{node.text}</Text>;
+  if (node.tag === "br") return <Text key={key}>{"\n"}</Text>;
+  const children = renderHtmlNodes(node.children, styles, copyLabel, onCopy, onOpen);
+  if (node.tag === "a" && node.href) {
+    const href = node.href;
+    return <Text key={key} style={styles.link} onPress={() => onOpen(href)}>{children}</Text>;
+  }
+  if (node.tag === "pre") {
+    const plain = nodeText(node);
+    return <View key={key}><Text style={styles.responseText}>{plain}</Text><Pressable accessibilityRole="button" accessibilityLabel={copyLabel} onPress={() => onCopy(plain)}><Text style={styles.link}>{copyLabel}</Text></Pressable></View>;
+  }
+  if (node.tag === "table") return <View key={key}>{renderLabeledTable(node, styles)}</View>;
+  if (node.tag === "h2" || node.tag === "strong") return <Text key={key} style={[styles.responseText, { fontWeight: "800" }]}>{children}</Text>;
+  return <View key={key}>{children}</View>;
+}
+function renderLabeledTable(table: Extract<PrometeoHtmlNode, { type: "element" }>, styles: ReturnType<typeof buildStyles>): ReactNode {
+  const rows: PrometeoHtmlNode[][] = [];
+  const walk = (node: PrometeoHtmlNode) => {
+    if (node.type !== "element") return;
+    if (node.tag === "tr") {
+      rows.push(node.children.filter((child): child is Extract<PrometeoHtmlNode, { type: "element" }> => child.type === "element" && (child.tag === "th" || child.tag === "td")));
+      return;
+    }
+    node.children.forEach(walk);
+  };
+  walk(table);
+  const header = (rows[0] ?? []).map((cell) => nodeText(cell).replace(/\s+/g, " ").trim());
+  const body = rows.slice(1);
+  const lines = body.length === 0
+    ? [<Text key="head" style={styles.responseText}>{header.join(" · ")}</Text>]
+    : body.map((row, rowIndex) => (
+      <Text key={rowIndex} style={styles.responseText}>
+        {row.map((cell, cellIndex) => {
+          const value = nodeText(cell).replace(/\s+/g, " ").trim();
+          const label = header[cellIndex];
+          return `${cellIndex > 0 ? " · " : ""}${label ? `${label}: ` : ""}${value}`;
+        }).join("")}
+      </Text>
+    ));
+  return lines;
+}
+function nodeText(node: PrometeoHtmlNode): string {
+  if (node.type === "text") return node.text;
+  return node.children.map(nodeText).join(node.tag === "br" ? "\n" : "");
+}
+function LinkedText({ text, styles, onOpen }: { text: string; styles: ReturnType<typeof buildStyles>; onOpen: (href: string) => void }) {
+  const parts = text.split(/(https?:\/\/[^\s)]+|\/jobs\/[A-Za-z0-9_-]+)/g);
+  return <Text style={styles.responseText}>{parts.map((part, index) => (
+    /^https?:\/\//.test(part) || part.startsWith("/jobs/")
+      ? <Text key={index} style={styles.link} onPress={() => onOpen(part)}>{part}</Text>
+      : <Text key={index}>{part}</Text>
+  ))}</Text>;
 }
 function deviceLang(): "es" | "en" {
   try {
@@ -256,4 +340,4 @@ const MEMORY_COPY = {
   es: { title: "Memoria", hint: "Hechos de esta cuenta. No se comparten con otros usuarios.", show: "Ver memoria", empty: "Prometeo aún no guardó datos de esta cuenta.", delete: "Borrar" },
   en: { title: "Memory", hint: "Facts for this account. They are not shared with other users.", show: "View memory", empty: "Prometeo has not saved anything for this account yet.", delete: "Delete" },
 } as const;
-function buildStyles(theme: ReturnType<typeof useTheme>) { return StyleSheet.create({ container: { padding: theme.spacing.lg, gap: theme.spacing.md }, hero: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border }, title: { color: theme.colors.ink, fontSize: 24, fontWeight: "800" }, subtitle: { color: theme.colors.muted, lineHeight: 20, marginTop: theme.spacing.xs }, input: { minHeight: 110, borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.radius.md, padding: theme.spacing.md, color: theme.colors.ink, backgroundColor: theme.colors.surface, textAlignVertical: "top" }, button: { backgroundColor: theme.colors.brand, borderRadius: theme.radius.md, minHeight: 48, alignItems: "center", justifyContent: "center", paddingHorizontal: theme.spacing.lg }, disabled: { opacity: 0.5 }, buttonText: { color: "#ffffff", fontWeight: "800" }, error: { color: theme.colors.error }, response: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border }, responseLabel: { color: theme.colors.muted, fontSize: 12, fontWeight: "700", textTransform: "uppercase" }, responseText: { color: theme.colors.ink, lineHeight: 22, marginTop: theme.spacing.sm }, web: { height: 560, marginTop: theme.spacing.sm, backgroundColor: "transparent" }, notice: { color: theme.colors.warn, marginTop: theme.spacing.md, fontWeight: "700" }, link: { color: theme.colors.brand, fontWeight: "700", marginTop: theme.spacing.sm }, memoryRow: { marginTop: theme.spacing.sm, gap: 4 }, chips: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing.sm }, chip: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 99, paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.sm, backgroundColor: theme.colors.surface }, chipText: { color: theme.colors.ink, fontSize: 13, fontWeight: "700" } }); }
+function buildStyles(theme: ReturnType<typeof useTheme>) { return StyleSheet.create({ container: { padding: theme.spacing.lg, gap: theme.spacing.md }, hero: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border }, title: { color: theme.colors.ink, fontSize: 24, fontWeight: "800" }, subtitle: { color: theme.colors.muted, lineHeight: 20, marginTop: theme.spacing.xs }, input: { minHeight: 110, borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.radius.md, padding: theme.spacing.md, color: theme.colors.ink, backgroundColor: theme.colors.surface, textAlignVertical: "top" }, button: { backgroundColor: theme.colors.brand, borderRadius: theme.radius.md, minHeight: 48, alignItems: "center", justifyContent: "center", paddingHorizontal: theme.spacing.lg }, disabled: { opacity: 0.5 }, buttonText: { color: "#ffffff", fontWeight: "800" }, error: { color: theme.colors.error }, response: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border }, responseLabel: { color: theme.colors.muted, fontSize: 12, fontWeight: "700", textTransform: "uppercase" }, responseText: { color: theme.colors.ink, lineHeight: 22, marginTop: theme.spacing.sm }, notice: { color: theme.colors.warn, marginTop: theme.spacing.md, fontWeight: "700" }, link: { color: theme.colors.brand, fontWeight: "700", marginTop: theme.spacing.sm }, memoryRow: { marginTop: theme.spacing.sm, gap: 4 }, chips: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing.sm }, chip: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 99, paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.sm, backgroundColor: theme.colors.surface }, chipText: { color: theme.colors.ink, fontSize: 13, fontWeight: "700" } }); }
