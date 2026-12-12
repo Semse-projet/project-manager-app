@@ -11,6 +11,7 @@ const REQUIRED = [
   "portfolio-summary",
   "responsive-tables",
   "voice-dictation",
+  "project-picker",
 ];
 
 test("el manifiesto nombra las capacidades que ya existen y cabe en el presupuesto", () => {

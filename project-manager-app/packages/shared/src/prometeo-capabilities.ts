@@ -15,6 +15,7 @@ export const PROMETEO_CAPABILITIES: readonly PrometeoCapability[] = [
   { id: "portfolio-summary", summary: "resumen compacto de la cartera cuando no hay un proyecto activo" },
   { id: "responsive-tables", summary: "tablas que se apilan en pantallas angostas; el contexto incluye deviceType" },
   { id: "voice-dictation", summary: "dictado de voz en el campo de texto; el mensaje no se envía solo" },
+  { id: "project-picker", summary: "selector de trabajos dentro del chat cuando no hay un proyecto activo" },
 ];
 
 const MANIFEST_CHAR_BUDGET = 900;

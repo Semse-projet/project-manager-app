@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
 import { shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
+import { messageNeedsProjectPicker, pickerJobs, replyAsksForProject, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { usePrometeoDictation } from "../../lib/use-prometeo-dictation";
 import { AssistantReply } from "../../app/components/prometeo/AssistantReply";
 import {
@@ -657,7 +658,7 @@ function useAgentChat(
   }, []);
 
   const sendMessage = useCallback(
-    async (content: string, attachments: PrometeoAttachment[] = [], opts: { forcePublishJob?: boolean; silentUser?: boolean } = {}): Promise<boolean> => {
+    async (content: string, attachments: PrometeoAttachment[] = [], opts: { forcePublishJob?: boolean; silentUser?: boolean; projectId?: string } = {}): Promise<boolean> => {
       const userMsg: ChatMessage = {
         id: `u-${Date.now()}`,
         role: "user",
@@ -698,14 +699,15 @@ function useAgentChat(
             },
           ]);
         } else {
+          const projectId = opts.projectId ?? selectedProjectId ?? undefined;
           const data = await chatWithPrometeo({
             message: content || undefined,
             history: buildChatHistory(messages), // `messages` aún no incluye el mensaje actual
             agentId: activeAgent,
             threadId: activeConversationId ?? undefined,
-            projectId: selectedProjectId ?? undefined,
+            projectId,
             attachments,
-            selectedEntities: selectedProjectId ? [{ type: "project", id: selectedProjectId }] : undefined,
+            selectedEntities: projectId ? [{ type: "project", id: projectId }] : undefined,
             pageContext: {
               route: pathname ?? undefined,
               module: "agent-chat",
@@ -782,6 +784,9 @@ function useAgentChat(
 export function AgentChatPanel() {
   const modalOpen = useModalOpen();
   const [input, setInput] = useState("");
+  const [projectChoices, setProjectChoices] = useState<ChatJobOption[]>([]);
+  const [pendingProjectPrompt, setPendingProjectPrompt] = useState<string | null>(null);
+  const [chosenProject, setChosenProject] = useState<{ id: string; title: string } | null>(null);
   const [attachmentDrafts, setAttachmentDrafts] = useState<AttachmentDraft[]>([]);
   const [composerError, setComposerError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
@@ -957,6 +962,14 @@ export function AgentChatPanel() {
   async function handleSend() {
     const trimmed = input.trim();
     if ((!trimmed && attachmentDrafts.length === 0) || thinking || isUploading) return;
+    if (attachmentDrafts.length === 0 && messageNeedsProjectPicker(trimmed, effectiveProjectId)) {
+      const jobs = pickerJobs({ portfolio: liveContext?.jobs.portfolio, recent: liveContext?.jobs.recent });
+      if (jobs.length > 0) {
+        setPendingProjectPrompt(trimmed);
+        setProjectChoices(jobs);
+        return;
+      }
+    }
 
     const validationError = getPrometeoAttachmentValidationError(attachmentDrafts.map((draft) => draft.file));
     if (validationError) {
@@ -1010,6 +1023,24 @@ export function AgentChatPanel() {
   }
 
   const liveContext = lastReplyMeta?.context ?? context;
+  const shownProject = chosenProject ?? (liveContext?.activeProject ? { id: liveContext.activeProject.id, title: liveContext.activeProject.title } : null);
+  function chooseProject(job: ChatJobOption) {
+    setSelectedProjectId(job.id);
+    setChosenProject({ id: job.id, title: job.title });
+    setProjectChoices([]);
+    const pending = pendingProjectPrompt;
+    setPendingProjectPrompt(null);
+    if (!pending) return;
+    setInput("");
+    void sendMessage(pending, [], { projectId: job.id });
+  }
+  useEffect(() => {
+    if (effectiveProjectId || thinking) return;
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== "assistant" || !replyAsksForProject(last.content, null)) return;
+    const jobs = pickerJobs({ portfolio: liveContext?.jobs.portfolio, recent: liveContext?.jobs.recent });
+    if (jobs.length > 0) setProjectChoices(jobs);
+  }, [messages, effectiveProjectId, thinking, liveContext]);
   const suggestions = activeAgent === "assistant" && liveContext
     ? suggestionsFromContext({
       pendingEvidence: liveContext.evidences.pendingReview,
@@ -1073,7 +1104,7 @@ export function AgentChatPanel() {
             {/* Context pill */}
             {liveContext && (
               <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", whiteSpace: "nowrap" }}>
-                {liveContext.activeProject ? `📁 ${liveContext.activeProject.title}` : "Sin proyecto"}
+                {shownProject ? `📁 ${shownProject.title}` : "Sin proyecto"}
                 {" · "}{RUNTIME_ENABLED ? (liveContext.mode ?? "local").toUpperCase() : "DEMO"}
               </div>
             )}
@@ -1211,6 +1242,20 @@ export function AgentChatPanel() {
                 </div>
               </div>
             )}
+            {projectChoices.length > 0 && (
+              <div style={{ padding: "12px 16px", borderRadius: 16, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.04)" }}>
+                <div style={{ fontWeight: 800, marginBottom: 4 }}>{t("prometeo.picker.title")}</div>
+                <div style={{ fontSize: 12, color: "rgba(255,255,255,0.55)", marginBottom: 8 }}>{t("prometeo.picker.hint")}</div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  {projectChoices.map((job) => (
+                    <button key={job.id} type="button" onClick={() => chooseProject(job)}
+                      style={{ padding: "8px 12px", borderRadius: 99, border: "1px solid rgba(255,255,255,0.16)", background: "rgba(255,255,255,0.06)", color: "#e2e8f0", cursor: "pointer", fontWeight: 700 }}>
+                      {job.title}{job.status ? ` · ${job.status}` : ""}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Suggestions */}
@@ -1220,7 +1265,13 @@ export function AgentChatPanel() {
               maxWidth: 860, width: "100%", margin: "0 auto",
             }}>
               {suggestions.map(s => (
-                <button key={s} type="button" onClick={() => void sendMessage(s)}
+                <button key={s} type="button" onClick={() => {
+                  if (messageNeedsProjectPicker(s, effectiveProjectId)) {
+                    const jobs = pickerJobs({ portfolio: liveContext?.jobs.portfolio, recent: liveContext?.jobs.recent });
+                    if (jobs.length > 0) { setPendingProjectPrompt(s); setProjectChoices(jobs); return; }
+                  }
+                  void sendMessage(s);
+                }}
                   style={{
                     padding: "7px 14px", borderRadius: 99, fontSize: 12, fontWeight: 600,
                     border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.04)",

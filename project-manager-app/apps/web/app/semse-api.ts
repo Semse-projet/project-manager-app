@@ -2347,7 +2347,13 @@ export type PrometeoOperationalContext = {
     completedProjects: number | null;
     specialties: string[];
   } | null;
-  jobs: { active: number; waitingProposals: number; completed: number; recent: Array<{ id: string; title: string; status: string }> };
+  jobs: {
+    active: number;
+    waitingProposals: number;
+    completed: number;
+    recent: Array<{ id: string; title: string; status: string }>;
+    portfolio?: Array<{ id: string; title: string; status: string }>;
+  };
   milestones: { active: number; pendingApproval: number; submitted: number };
   payments: { escrowFunded: number; escrowReleased: number; pendingRelease: number };
   evidences: { total: number; pendingReview: number; approved: number };
