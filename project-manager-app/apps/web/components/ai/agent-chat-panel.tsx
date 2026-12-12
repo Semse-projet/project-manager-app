@@ -6,8 +6,22 @@ import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
 import { shouldRenderPrometeoHtml, continuePrompt, prometeoReplyWasCutOff } from "@semse/shared/prometeo-html";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
+import { buildPrometeoPdf, plainPrometeoText } from "@semse/shared/prometeo-pdf";
 import { messageNeedsProjectPicker, pickerJobs, replyAsksForProject, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { usePrometeoDictation } from "../../lib/use-prometeo-dictation";
+
+function downloadPrometeoPdf(title: string, body: string) {
+  const bytes = buildPrometeoPdf({ title, body: plainPrometeoText(body) });
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const blob = new Blob([copy], { type: "application/pdf" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "prometeo.pdf";
+  link.click();
+  URL.revokeObjectURL(url);
+}
 import { AssistantReply } from "../../app/components/prometeo/AssistantReply";
 import {
   chatWithPrometeo,
@@ -1113,6 +1127,9 @@ export function AgentChatPanel() {
               ))}
             </div>
             <div style={{ flex: 1 }} />
+            {messages.length > 0 ? (
+              <button type="button" onClick={() => downloadPrometeoPdf(t("prometeo.pdf.conversation"), messages.map((item) => `${item.role === "user" ? "Usuario" : "Prometeo"}: ${item.content}`).join("\n"))} style={{ border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "5px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.conversation")}</button>
+            ) : null}
             {/* Context pill */}
             {liveContext && (
               <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", whiteSpace: "nowrap" }}>
@@ -1223,6 +1240,9 @@ export function AgentChatPanel() {
                           }} style={{ border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.continuation.regenerate")}</button>
                         </div>
                       </div>
+                    ) : null}
+                    {message.role === "assistant" ? (
+                      <button type="button" onClick={() => downloadPrometeoPdf(t("prometeo.pdf.reply"), message.content)} style={{ marginTop: 8, border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.reply")}</button>
                     ) : null}
                     {message.attachments ? <SentAttachmentPills attachments={message.attachments} /> : null}
                     {message.role === "assistant" && (

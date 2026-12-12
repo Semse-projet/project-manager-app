@@ -40,6 +40,11 @@
       "types": "./dist/prometeo-session-recap.d.ts",
       "import": "./dist/prometeo-session-recap.js",
       "default": "./dist/prometeo-session-recap.js"
+    },
+    "./prometeo-pdf": {
+      "types": "./dist/prometeo-pdf.d.ts",
+      "import": "./dist/prometeo-pdf.js",
+      "default": "./dist/prometeo-pdf.js"
     }
   },
   "scripts": {
