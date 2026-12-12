@@ -5,8 +5,12 @@ export type PrometeoChatRequest = { message?: string; threadId?: string; project
 export type PrometeoChatAction = { id: string; label: string; tool?: string; requiresApproval?: boolean; input?: Record<string, unknown> };
 export type PrometeoChatResponse = { threadId: string; agentId: string; response: string; mode: string; timestamp: string; proposedActions?: PrometeoChatAction[]; truncated?: boolean };
 
-export function invokePrometeoTool(input: { namespace: string; name: string; input: Record<string, unknown> }): Promise<{ status: string }> {
-  return apiFetch<{ status: string }>("/v1/prometeo/tools/invoke", { method: "POST", body: JSON.stringify(input) });
+export function invokePrometeoTool(input: { namespace: string; name: string; input: Record<string, unknown> }): Promise<{ status: string; actionId?: string }> {
+  return apiFetch<{ status: string; actionId?: string }>("/v1/prometeo/tools/invoke", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function approvePrometeoToolInvocation(actionId: string): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>(`/v1/prometeo/tools/invocations/${encodeURIComponent(actionId)}/approve`, { method: "POST", body: JSON.stringify({}) });
 }
 
 export function submitPrometeoFeedback(input: { rating: "up" | "down"; prompt: string; response: string; comment?: string; model?: string; contextSnapshot?: string }): Promise<{ feedback: { id: string } }> {

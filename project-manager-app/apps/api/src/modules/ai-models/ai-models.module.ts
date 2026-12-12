@@ -20,10 +20,12 @@ import { ChatEvidenceService } from "./chat-evidence/chat-evidence.service.js";
 import { OperationalContextService } from "./context/operational-context.service.js";
 import { PrometeoOrchestratorService } from "./orchestrator/prometeo-orchestrator.service.js";
 import { SkillsModule } from "../skills/skills.module.js";
+import { StorageModule } from "../../infrastructure/storage/storage.module.js";
 import { DecisionLayerModule } from "./decision/decision-layer.module.js";
+import { TechnicalDrawingChatService } from "./technical-drawing/technical-drawing-chat.service.js";
 
 @Module({
-  imports: [LLMModule, PrismaModule, forwardRef(() => FinanceModule), forwardRef(() => IntelligenceModule), SkillsModule, PrometeoModule, DecisionLayerModule],
+  imports: [LLMModule, PrismaModule, forwardRef(() => FinanceModule), forwardRef(() => IntelligenceModule), SkillsModule, forwardRef(() => PrometeoModule), DecisionLayerModule, StorageModule],
   controllers: [AiModelsController, AiPricingCatalogController],
   providers: [
     AiModelRouterService,
@@ -39,6 +41,7 @@ import { DecisionLayerModule } from "./decision/decision-layer.module.js";
     ChatEvidenceChatService,
     PrometeoFeedbackService,
     PrometeoMemoryService,
+    TechnicalDrawingChatService,
   ],
   exports: [
     AiModelGatewayService,

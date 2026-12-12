@@ -13,7 +13,7 @@ import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { chatWithPrometeo, deletePrometeoMemory, fetchPrometeoOperationalContext, invokePrometeoTool, listPrometeoMemories, submitPrometeoFeedback, type PrometeoChatAction, type PrometeoChatResponse, type PrometeoMemory } from "../../api/prometeo";
+import { approvePrometeoToolInvocation, chatWithPrometeo, deletePrometeoMemory, fetchPrometeoOperationalContext, invokePrometeoTool, listPrometeoMemories, submitPrometeoFeedback, type PrometeoChatAction, type PrometeoChatResponse, type PrometeoMemory } from "../../api/prometeo";
 import { updateAssistantPreferences } from "../../api/profile";
 import { useTheme } from "../../theme/theme";
 import type { WorkerMoreStackParamList } from "../../navigation/types";
@@ -199,16 +199,28 @@ function InlineActions({ actions, navigation, styles }: { actions: PrometeoChatA
       }
       Alert.alert(action.label, confirmText, [
         { text: copy.cancel, style: "cancel" },
-        { text: copy.confirm, onPress: () => void invokePrometeoTool({
-          namespace: String(input.registryNamespace ?? ""),
-          name: String(input.registryTool ?? ""),
-          input: {
-            ...(milestoneId ? { milestoneId } : {}),
-            ...(typeof input.body === "string" ? { body: input.body } : {}),
-            ...(typeof input.projectId === "string" ? { projectId: input.projectId } : {}),
-            ...(typeof input.jobId === "string" ? { jobId: input.jobId } : {}),
-          },
-        }) },
+        { text: copy.confirm, onPress: () => {
+          const amount = (key: string) => typeof input[key] === "number" && Number.isFinite(input[key]) ? input[key] as number : undefined;
+          void invokePrometeoTool({
+            namespace: String(input.registryNamespace ?? ""),
+            name: String(input.registryTool ?? ""),
+            input: {
+              ...(milestoneId ? { milestoneId } : {}),
+              ...(typeof input.body === "string" ? { body: input.body } : {}),
+              ...(typeof input.projectId === "string" ? { projectId: input.projectId } : {}),
+              ...(typeof input.jobId === "string" ? { jobId: input.jobId } : {}),
+              ...(amount("materials") !== undefined ? { materials: amount("materials") } : {}),
+              ...(amount("labor") !== undefined ? { labor: amount("labor") } : {}),
+              ...(amount("total") !== undefined ? { total: amount("total") } : {}),
+              ...(typeof input.source === "string" ? { source: input.source } : {}),
+            },
+          }).then((result) => {
+            if (action.tool === "save_drawing_budget" && result.actionId && result.status === "queued") {
+              return approvePrometeoToolInvocation(result.actionId);
+            }
+            return undefined;
+          });
+        } },
       ]);
     }}><Text style={styles.buttonText}>{action.label}</Text></Pressable>
   ))}</View>;

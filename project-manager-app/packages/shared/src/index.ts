@@ -27,6 +27,7 @@ export * from "./prometeo-pdf.js";
 export * from "./prometeo-preferences.js";
 export * from "./prometeo-grounding.js";
 export * from "./prometeo-alerts.js";
+export * from "./technical-drawing-reader.js";
 export * from "./deploy-provenance.js";
 export * from "./universal-connector/contracts.js";
 export * from "./universal-connector/enforcement.js";

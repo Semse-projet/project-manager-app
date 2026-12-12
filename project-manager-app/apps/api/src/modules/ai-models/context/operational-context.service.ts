@@ -29,7 +29,7 @@ export type SemseOperationalContext = {
     unifiedMode: boolean;
     expertMode: boolean;
   };
-  activeProject: { id: string; title: string; status: string; jobId?: string } | null;
+  activeProject: { id: string; title: string; status: string; jobId?: string; location?: string } | null;
   preferredProfessional: {
     userId: string;
     displayName: string;
@@ -90,7 +90,7 @@ type UserProfileSummaryRow = {
   unifiedMode: boolean;
   expertMode: boolean;
 };
-type ProjectSummaryRow = { id: string; status: string; jobId: string | null; job: { title: string } };
+type ProjectSummaryRow = { id: string; status: string; jobId: string | null; job: { title: string; location: string | null } };
 type MilestoneStatusRow = { status: string };
 type EvidenceStatusRow = { validationStatus: string | null };
 type DisputeStatusRow = { status: string };
@@ -279,7 +279,7 @@ export class OperationalContextService {
       const [proj, mss, esc, evs, disps] = await Promise.all([
         this.prisma.project.findUnique({
           where: { id: input.projectId },
-          select: { id: true, status: true, jobId: true, job: { select: { title: true } } },
+          select: { id: true, status: true, jobId: true, job: { select: { title: true, location: true } } },
         }).catch(() => null as ProjectSummaryRow | null),
         this.prisma.milestone.findMany({
           where: { projectId: input.projectId },
@@ -300,7 +300,7 @@ export class OperationalContextService {
       ]);
 
       if (proj) {
-        activeProject = { id: proj.id, title: proj.job.title, status: proj.status, jobId: proj.jobId ?? undefined };
+        activeProject = { id: proj.id, title: proj.job.title, status: proj.status, jobId: proj.jobId ?? undefined, location: proj.job.location ?? undefined };
       }
 
       if (proj?.jobId) {

@@ -18,6 +18,7 @@ const REQUIRED = [
   "preference-commands",
   "grounding-marks",
   "proactive-alerts",
+  "technical-drawings",
 ];
 
 test("el manifiesto nombra las capacidades que ya existen y cabe en el presupuesto", () => {
