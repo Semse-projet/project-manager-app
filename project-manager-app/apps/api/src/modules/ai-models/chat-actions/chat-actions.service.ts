@@ -4,6 +4,7 @@ import { hasPermission } from "../../../common/rbac.js";
 import type { RequestContext } from "../../../common/request-context.js";
 import { AuditService } from "../../../infrastructure/audit/audit.service.js";
 import { CHAT_ACTIONS_VOCABULARY_VERSION, classifyChatAction } from "./intent.js";
+import { classifyInlineAction } from "./inline-actions.js";
 import { resolveChatRoute, resolveJobCreationRoute } from "./route-catalog.js";
 
 /** `off` (por defecto): sin acciones. `shadow`: calcula y audita lo que HABRÍA propuesto, sin cambiar la respuesta. `live`: las añade. */
@@ -52,6 +53,96 @@ export class ChatActionsService {
 
     if ("suppressed" in proposal || mode === "shadow") return [];
     return [proposal.action];
+  }
+
+  /**
+   * Botones dentro de la respuesta. La navegación no pide permiso extra.
+   * Aprobar, enviar y proponer un pago no se ejecutan aquí: exigen el permiso
+   * del actor y una confirmación en el cliente antes de invocar el Tool Registry.
+   * No depende de SEMSE_CHAT_ACTIONS_MODE. Crear un trabajo sigue en `propose`.
+   */
+  async proposeInline(input: {
+    actor: RequestContext;
+    message: string;
+    requestId: string;
+    projectId?: string | null;
+  }): Promise<PrometeoProposedAction[]> {
+    const intent = classifyInlineAction(input.message);
+    if (!intent) return [];
+    const es = !intent.english;
+    const projectId = input.projectId ?? null;
+
+    if (intent.kind === "open_evidence" || intent.kind === "upload_evidence") {
+      const route = resolveChatRoute("evidence", input.actor.roles);
+      if (!route) return [];
+      return [inlineAction({
+        id: `chat-${intent.kind}`,
+        tool: "navigate",
+        label: intent.kind === "upload_evidence" ? (es ? "Subir evidencia" : "Upload evidence") : (es ? "Abrir evidencias" : "Open evidence"),
+        approvalPolicy: "none",
+        requiresApproval: false,
+        riskLevel: "low",
+        input: { route: route.path, ...(projectId ? { jobId: projectId } : {}), purpose: intent.kind },
+      })];
+    }
+
+    if (intent.kind === "approve_milestone") {
+      if (!hasPermission(input.actor.roles, "milestones:approve")) return [];
+      return [inlineAction({
+        id: "chat-approve_milestone",
+        tool: "approve_milestone",
+        label: es ? "Aprobar hito" : "Approve milestone",
+        description: es ? "Pide confirmación y luego pasa por el registro de herramientas. No libera dinero." : "Asks for confirmation, then goes through the tool registry. It does not release money.",
+        approvalPolicy: "confirm",
+        requiresApproval: true,
+        riskLevel: "medium",
+        input: {
+          registryNamespace: "milestones",
+          registryTool: "approve",
+          ...(intent.milestoneId ? { milestoneId: intent.milestoneId } : {}),
+          confirmText: es ? "¿Confirmas aprobar este hito? No se libera dinero." : "Confirm approving this milestone? No money is released.",
+        },
+      })];
+    }
+
+    if (intent.kind === "send_client_message") {
+      if (!hasPermission(input.actor.roles, "communications:write")) return [];
+      return [inlineAction({
+        id: "chat-send_client_message",
+        tool: "send_client_message",
+        label: es ? "Enviar mensaje al cliente" : "Send message to the client",
+        description: es ? "No se envía hasta que lo confirmes." : "It is not sent until you confirm.",
+        approvalPolicy: "confirm",
+        requiresApproval: true,
+        riskLevel: "medium",
+        input: {
+          registryNamespace: "communications",
+          registryTool: "send_client_message",
+          ...(intent.body ? { body: intent.body } : {}),
+          ...(projectId ? { projectId } : {}),
+          confirmText: es ? "¿Confirmas enviar este mensaje al cliente?" : "Confirm sending this message to the client?",
+        },
+      })];
+    }
+
+    if (!hasPermission(input.actor.roles, "finance:write")) return [];
+    return [inlineAction({
+      id: "chat-propose_release",
+      tool: "propose_release",
+      label: es ? "Proponer liberación" : "Propose release",
+      description: es ? "No mueve dinero. Un admin tiene que aprobarlo después." : "It does not move money. An admin still has to approve it.",
+      approvalPolicy: "human_required",
+      requiresApproval: true,
+      riskLevel: "critical",
+      input: {
+        registryNamespace: "payments",
+        registryTool: "propose_release",
+        ...(intent.milestoneId ? { milestoneId: intent.milestoneId } : {}),
+        confirmText: es
+          ? "¿Confirmas proponer la liberación? No se mueve dinero hasta que un admin lo apruebe."
+          : "Confirm proposing the release? No money moves until an admin approves it.",
+      },
+    })];
   }
 
   private evaluate(actor: RequestContext, message: string): Proposal {
@@ -123,4 +214,29 @@ export class ChatActionsService {
       this.logger.warn(`Audit failed for ${action}: ${String(error)}`);
     }
   }
+}
+
+function inlineAction(input: {
+  id: string;
+  tool: string;
+  label: string;
+  description?: string;
+  approvalPolicy: "none" | "confirm" | "human_required";
+  requiresApproval: boolean;
+  riskLevel: "low" | "medium" | "critical";
+  input: Record<string, unknown>;
+}): PrometeoProposedAction {
+  return {
+    id: input.id,
+    namespace: "chat",
+    tool: input.tool,
+    label: input.label,
+    description: input.description,
+    riskLevel: input.riskLevel,
+    approvalPolicy: input.approvalPolicy,
+    requiresApproval: input.requiresApproval,
+    status: "proposed",
+    input: input.input,
+    reason: "inline_action",
+  };
 }

@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { AlertTriangle, LockKeyhole, X } from "lucide-react";
+import { useLanguage } from "@/lib/language-context";
+import { messageText, renderMessage, UiMessageError, type UiMessage } from "@/lib/ui-message";
 
 interface EscrowReleaseModalProps {
   milestoneTitle: string;
@@ -35,7 +37,9 @@ export function EscrowReleaseModal({
   const descriptionId = useId();
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { t } = useLanguage();
+  const [error, setError] = useState<UiMessage | null>(null);
+  const displayError = renderMessage(error, t);
   const hasValidAmount = Number.isFinite(amount) && amount > 0;
 
   useEffect(() => {
@@ -57,7 +61,9 @@ export function EscrowReleaseModal({
       await onConfirm();
       onClose();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "No se pudo liberar el pago.");
+      setError(caught instanceof UiMessageError
+        ? caught.uiMessage
+        : messageText(caught instanceof Error ? caught.message : "No se pudo liberar el pago."));
     } finally {
       setSubmitting(false);
     }
@@ -122,10 +128,10 @@ export function EscrowReleaseModal({
           </p>
         </div>
 
-        {error ? (
+        {displayError ? (
           <div className="mt-4 flex gap-2 rounded-xl border border-red-500/20 bg-red-500/[0.08] p-3">
             <AlertTriangle size={16} className="mt-0.5 shrink-0 text-red-400" />
-            <p role="alert" className="text-xs leading-5 text-red-300">{error}</p>
+            <p role="alert" className="text-xs leading-5 text-red-300">{displayError}</p>
           </div>
         ) : null}
 

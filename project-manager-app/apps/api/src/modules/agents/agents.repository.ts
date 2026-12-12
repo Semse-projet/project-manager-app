@@ -1,3 +1,4 @@
+import { assertTenantCapability } from "../../common/tenant-capability.js";
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import prismaClientPackage from "@prisma/client";
 import type { Prisma as PrismaTypes } from "@prisma/client";
@@ -171,6 +172,8 @@ export class AgentsRepository {
     input?: Record<string, unknown>;
     inputSummary?: string;
   }): Promise<AgentRunRecord> {
+    // T-02 (S7/S8): ningún agente se encola para un tenant restringido, venga de HTTP, de un evento o de un servicio.
+    assertTenantCapability({ tenantIds: [input.tenantId], surface: "event" });
     await this.actorContextService.ensureActorContext(input);
 
     const maxAttempts = input.maxAttempts ?? 3;
@@ -209,6 +212,7 @@ export class AgentsRepository {
     input: Record<string, unknown>;
     inputSummary?: string;
   }): Promise<AgentRunRecord> {
+    assertTenantCapability({ tenantIds: [input.tenantId], surface: "event" });
     await this.actorContextService.ensureActorContext(input);
 
     const now = new Date();

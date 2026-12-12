@@ -6,7 +6,7 @@ import { SseEventBusService } from "../../infrastructure/sse/sse-event-bus.servi
 
 type NotificationEventPayload = Record<string, unknown>;
 
-type NotificationSpec = {
+export type NotificationSpec = {
   userId: string;
   type: string;
   title: string;
@@ -609,63 +609,79 @@ export class NotificationsService {
     if (specs.length === 0) return;
 
     for (const spec of specs) {
-      try {
-        const notification = await this.repository.create({
+      await this.deliver(input.tenantId, input.eventType, spec);
+    }
+  }
+
+  /**
+   * Notificaciones directas a usuarios concretos, sin pasar por un evento de dominio
+   * (por ejemplo, el aviso que un dueño deja desde el correo). Mismo reparto que handleEvent:
+   * en la app, en tiempo real y push. Best-effort: un fallo por destinatario no corta a los demás.
+   */
+  async notifyUsers(tenantId: string, source: string, specs: NotificationSpec[]): Promise<void> {
+    for (const spec of specs) {
+      await this.deliver(tenantId, source, spec);
+    }
+  }
+
+  private async deliver(tenantId: string, eventType: string, spec: NotificationSpec): Promise<void> {
+    const input = { tenantId, eventType };
+    try {
+      const notification = await this.repository.create({
+        tenantId: input.tenantId,
+        userId: spec.userId,
+        type: spec.type,
+        title: spec.title,
+        body: spec.body,
+        payload: spec.payload,
+      });
+
+      // SSE: notify the recipient in real-time
+      this.sse?.emit(`notifications:${input.tenantId}:${spec.userId}`, "notification:new", {
+        id:    notification.id,
+        type:  spec.type,
+        title: spec.title,
+        body:  spec.body,
+        createdAt: new Date().toISOString(),
+      });
+
+      if (this.communicationsOutbox) {
+        void this.communicationsOutbox.deliverNotification({
           tenantId: input.tenantId,
+          notificationId: notification.id,
           userId: spec.userId,
-          type: spec.type,
           title: spec.title,
           body: spec.body,
-          payload: spec.payload,
+          payload: {
+            type: spec.type,
+            ...(spec.payload ?? {}),
+          },
+        }).catch((error) => {
+          this.logger.warn(
+            { eventType: input.eventType, userId: spec.userId, notificationId: notification.id, error },
+            "Failed to deliver WhatsApp notification — skipping",
+          );
         });
+      }
 
-        // SSE: notify the recipient in real-time
-        this.sse?.emit(`notifications:${input.tenantId}:${spec.userId}`, "notification:new", {
-          id:    notification.id,
-          type:  spec.type,
-          title: spec.title,
-          body:  spec.body,
-          createdAt: new Date().toISOString(),
-        });
-
-        if (this.communicationsOutbox) {
-          void this.communicationsOutbox.deliverNotification({
-            tenantId: input.tenantId,
-            notificationId: notification.id,
-            userId: spec.userId,
-            title: spec.title,
-            body: spec.body,
-            payload: {
-              type: spec.type,
-              ...(spec.payload ?? {}),
-            },
-          }).catch((error) => {
+      if (this.pushDispatch) {
+        void this.pushDispatch
+          .sendToUser(input.tenantId, spec.userId, spec.title, spec.body, {
+            type: spec.type,
+            ...(spec.payload ?? {}),
+          })
+          .catch((error) => {
             this.logger.warn(
               { eventType: input.eventType, userId: spec.userId, notificationId: notification.id, error },
-              "Failed to deliver WhatsApp notification — skipping",
+              "Failed to deliver push notification — skipping",
             );
           });
-        }
-
-        if (this.pushDispatch) {
-          void this.pushDispatch
-            .sendToUser(input.tenantId, spec.userId, spec.title, spec.body, {
-              type: spec.type,
-              ...(spec.payload ?? {}),
-            })
-            .catch((error) => {
-              this.logger.warn(
-                { eventType: input.eventType, userId: spec.userId, notificationId: notification.id, error },
-                "Failed to deliver push notification — skipping",
-              );
-            });
-        }
-      } catch (error) {
-        this.logger.warn(
-          { eventType: input.eventType, userId: spec.userId, error },
-          "Failed to create notification — skipping",
-        );
       }
+    } catch (error) {
+      this.logger.warn(
+        { eventType: input.eventType, userId: spec.userId, error },
+        "Failed to create notification — skipping",
+      );
     }
   }
 

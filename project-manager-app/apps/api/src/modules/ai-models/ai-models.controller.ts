@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { BadRequestException, Body, Controller, Get, Optional, Post, Query, Req } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Optional, Param, Post, Query, Req } from "@nestjs/common";
 import {
   prometeoRequestSchema,
   prometeoResponseSchema,
@@ -46,6 +46,12 @@ import {
   resolveChatIntent,
 } from "./decision/agent-router.js";
 import { RateLimitTier } from "../../common/rate-limit-tiers.js";
+import { hasPermission } from "../../common/rbac.js";
+import { TechnicalDrawingChatService } from "./technical-drawing/technical-drawing-chat.service.js";
+import { deviceTypeContextLine, isTechnicalDrawingAttachment, presentPrometeoReply, prometeoReplyWasCutOff } from "@semse/shared";
+import { PrometeoFeedbackService } from "./feedback/prometeo-feedback.service.js";
+import { PrometeoMemoryService } from "./memory/prometeo-memory.service.js";
+import type { PrometeoMemoryKind } from "./memory/prometeo-memory.logic.js";
 
 type PrometeoChatMode = "runtime" | "report" | "context_only" | "fallback";
 
@@ -91,6 +97,9 @@ export class AiModelsController {
     @Optional() private readonly chatActions?: ChatActionsService,
     // Evidencias en el chat (spec prometeo/chat-evidence). Opcional y con flag SEMSE_CHAT_EVIDENCE_MODE (off por defecto).
     @Optional() private readonly chatEvidence?: ChatEvidenceChatService,
+    @Optional() private readonly userMemory?: PrometeoMemoryService,
+    @Optional() private readonly replyFeedback?: PrometeoFeedbackService,
+    @Optional() private readonly technicalDrawings?: TechnicalDrawingChatService,
   ) {}
 
   /**
@@ -342,6 +351,73 @@ export class AiModelsController {
     return ok(rid, ctx);
   }
 
+  // POST /v1/ai-models/prometeo/feedback
+  // GET /v1/ai-models/prometeo/feedback
+  @Post("prometeo/feedback")
+  @RequirePermissions("agents:run:create")
+  async createPrometeoFeedback(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    if (!this.replyFeedback) throw new BadRequestException("feedback unavailable");
+    const feedback = await this.replyFeedback.create(actor.tenantId, actor.userId, body);
+    if (!feedback) throw new BadRequestException("rating, prompt and response are required");
+    return ok(rid, { feedback });
+  }
+
+  @Get("prometeo/feedback")
+  @RequirePermissions("ops:dashboard:read")
+  async listPrometeoFeedback(@Req() req: { headers?: Record<string, unknown> }) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    if (!this.replyFeedback) throw new BadRequestException("feedback unavailable");
+    const feedback = await this.replyFeedback.listNegative(actor.tenantId);
+    return ok(rid, { feedback });
+  }
+
+  // GET /v1/ai-models/prometeo/memories
+  // POST /v1/ai-models/prometeo/memories
+  // DELETE /v1/ai-models/prometeo/memories/:id
+  @Get("prometeo/memories")
+  @RequirePermissions("agents:run:create")
+  async listPrometeoMemories(
+    @Req() req: { headers?: Record<string, unknown> },
+    @Query("projectId") projectId?: string,
+  ) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    const memories = await this.requireUserMemory().list(actor.tenantId, actor.userId, projectId?.trim() || null);
+    return ok(rid, { memories: memories.map(publicMemory) });
+  }
+
+  @Post("prometeo/memories")
+  @RequirePermissions("agents:run:create")
+  async createPrometeoMemory(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    const input = body && typeof body === "object" ? body as Record<string, unknown> : {};
+    const text = typeof input.text === "string" ? input.text.trim() : "";
+    const kind = input.kind === "decision" || input.kind === "preference" || input.kind === "context" ? input.kind : null;
+    if (!text || text.length < 8 || !kind) throw new BadRequestException("text and kind are required");
+    const memory = await this.requireUserMemory().create({
+      tenantId: actor.tenantId,
+      userId: actor.userId,
+      projectId: typeof input.projectId === "string" ? input.projectId : null,
+      kind: kind as PrometeoMemoryKind,
+      text,
+    });
+    return ok(rid, { memory: publicMemory(memory) });
+  }
+
+  @Delete("prometeo/memories/:id")
+  @RequirePermissions("agents:run:create")
+  async deletePrometeoMemory(@Req() req: { headers?: Record<string, unknown> }, @Param("id") id: string) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    const removed = await this.requireUserMemory().remove(actor.tenantId, actor.userId, id);
+    if (!removed) throw new NotFoundException("memory not found");
+    return ok(rid, { deleted: true });
+  }
+
   @Post("prometeo/chat")
   @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
@@ -360,7 +436,7 @@ export class AiModelsController {
       : randomUUID();
 
     // Acciones de chat: solo propuestas (con confirmación humana); `off` por defecto y nunca rompe el chat.
-    const chatActionsOnly = await this.proposeChatActions(actor, message, rid);
+    const chatActionsOnly = await this.proposeChatActions(actor, message, rid, projectId);
     // Evidencias pendientes: solo lectura; `off` por defecto, y en `shadow` solo audita. Nunca rompe el chat.
     const evidencePrep = await this.prepareChatEvidence(actor, message, rid);
     const chatActions = [...chatActionsOnly, ...(evidencePrep?.actions ?? [])];
@@ -373,6 +449,7 @@ export class AiModelsController {
       roles: actor.roles,
       projectId,
     });
+    const history = normalizeConversationHistory(runtimeRequest.history);
     const routed = await this.routeAgentRequest({
       actor,
       message,
@@ -380,7 +457,10 @@ export class AiModelsController {
       attachmentCount: runtimeRequest.attachments.length,
       correlationId: rid,
     });
-    const intent = routed.intent;
+    let intent = routed.intent;
+    if (intent === "unknown" && this.prometeoOrchestrator.shouldContinueProjectIntake(message, history)) {
+      intent = "project_management";
+    }
     const route = this.prometeoOrchestrator.routeToAgent(intent, agentId);
     const taskType = this.prometeoOrchestrator.mapIntentToTaskType(intent);
     const executionResults = await this.resolvePrometeoReadToolExecution(actor, rid, runtimeRequest);
@@ -390,10 +470,41 @@ export class AiModelsController {
       ? (ctx.activeProject ? `Proyecto activo: "${ctx.activeProject.title}" (${ctx.activeProject.status})` : "")
       : this.operationalContext.formatContextBlock(ctx);
     const requestContextBlock = this.formatPrometeoRequestContext(runtimeRequest);
-    const fullContextBlock = [contextBlock, requestContextBlock, evidencePrep?.contextBlock].filter(Boolean).join("\n\n");
+    const memoryBlock = await this.captureUserMemory(actor, projectId ?? null, message);
+    const fullContextBlock = [contextBlock, requestContextBlock, evidencePrep?.contextBlock, memoryBlock].filter(Boolean).join("\n\n");
+
+    const drawingReply = await this.replyFromTechnicalDrawing(actor, runtimeRequest, ctx, message);
+    if (drawingReply) {
+      await this.logger.logSyntheticInteraction({
+        tenantId: actor.tenantId,
+        agentId,
+        projectId: ctx.activeProject?.id ?? projectId,
+        userId: actor.userId,
+        taskType,
+        provider: "semse-context",
+        modelSlug: "prometeo-technical-drawing",
+        modelName: "Prometeo Lectura de Planos",
+        input: message,
+        output: drawingReply.html,
+        routeReason: `${route.primaryAgent}: technical_drawing`,
+        mode: "report",
+      });
+      return ok(rid, this.buildPrometeoChatEnvelope({
+        threadId,
+        agentId,
+        mode: "report",
+        response: drawingReply.html,
+        route,
+        ctx,
+        runtimeRequest,
+        executionResults,
+        chatActions: [...chatActions, ...(drawingReply.saveAction ? [drawingReply.saveAction] : [])],
+      }));
+    }
 
     const NO_PROJECT_REQUIRED: string[] = ["operational_summary", "system_health", "developer_diagnostics", "budget_estimate", "unknown"];
     const noProjectGuardSkipped = NO_PROJECT_REQUIRED.includes(intent)
+      || intent === "project_management"
       || this.prometeoOrchestrator.isContractorIntent(intent)
       || Boolean(evidencePrep)
       || runtimeRequest.attachments.length > 0
@@ -492,6 +603,37 @@ export class AiModelsController {
       }
     }
 
+    if (intent === "project_management" && (route.primaryAgent === "Planner" || route.primaryAgent === "Prometeo")) {
+      const managed = this.prometeoOrchestrator.tryBuildProjectManagementAnswer(message, ctx, history);
+      if (managed) {
+        await this.logger.logSyntheticInteraction({
+          tenantId: actor.tenantId,
+          agentId,
+          projectId: ctx.activeProject?.id ?? projectId,
+          userId: actor.userId,
+          taskType,
+          provider: "semse-context",
+          modelSlug: "prometeo-project-management",
+          modelName: "Prometeo Gestión de Proyectos",
+          input: message,
+          output: managed,
+          routeReason: `${route.primaryAgent}: project_management`,
+          mode: "report",
+        });
+        return ok(rid, this.buildPrometeoChatEnvelope({
+          threadId,
+          agentId,
+          mode: "report",
+          response: managed,
+          route,
+          ctx,
+          runtimeRequest,
+          executionResults,
+          chatActions,
+        }));
+      }
+    }
+
     // Inject domain skill knowledge relevant to this intent
     const skillContext = this.skillMatcher?.buildForIntent(intent, message);
     const baseSystemPrompt = this.prometeoOrchestrator.buildSystemPrompt(agentId, ctx, route);
@@ -509,7 +651,10 @@ export class AiModelsController {
       threadId,
       taskType,
       input: message,
-      history: normalizeConversationHistory(runtimeRequest.history),
+      history,
+      // El HTML con estilos inline se corta a mitad de etiqueta con el tope del proveedor
+      // (1024 en Claude, 4096 en DeepSeek) cuando el chat no pide un presupuesto propio.
+      maxTokens: 8192,
       systemPrompt: systemPromptWithSkills,
       context: fullContextBlock,
       metadata: {
@@ -543,7 +688,8 @@ export class AiModelsController {
       ctx,
       runtimeRequest,
       executionResults,
-        chatActions,
+      chatActions,
+      truncated: prometeoReplyWasCutOff(response.output, response.finishReason),
       errorMessage: response.errorMessage,
     });
     // Additive routing hint (Agent Router pilot). Clients may offer the
@@ -569,10 +715,72 @@ export class AiModelsController {
     }
   }
 
-  private async proposeChatActions(actor: RequestContext, message: string, requestId: string): Promise<PrometeoProposedAction[]> {
+  private requireUserMemory(): PrometeoMemoryService {
+    if (!this.userMemory) throw new BadRequestException("memory unavailable");
+    return this.userMemory;
+  }
+
+  private async captureUserMemory(
+    actor: { tenantId: string; userId: string },
+    projectId: string | null,
+    message: string,
+  ): Promise<string> {
+    if (!this.userMemory) return "";
+    try {
+      return await this.userMemory.captureAndSummarize({
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        projectId,
+        message,
+      });
+    } catch {
+      return "";
+    }
+  }
+
+  private async replyFromTechnicalDrawing(
+    actor: RequestContext,
+    runtimeRequest: PrometeoRequest,
+    ctx: SemseOperationalContext,
+    message: string,
+  ): Promise<{ html: string; saveAction: PrometeoProposedAction | null } | null> {
+    if (!this.technicalDrawings) return null;
+    const attached = runtimeRequest.attachments.some((attachment) => isTechnicalDrawingAttachment({
+      name: attachment.name,
+      mimeType: attachment.mimeType,
+    }));
+    if (!attached) return null;
+    try {
+      return await this.technicalDrawings.prepare({
+        attachments: runtimeRequest.attachments.map((attachment) => ({
+          name: attachment.name,
+          mimeType: attachment.mimeType,
+          fileId: attachment.fileId,
+          metadata: attachment.metadata,
+        })),
+        message,
+        assistantLanguage: ctx.assistantSettings.assistantLanguage,
+        jobLocation: ctx.activeProject?.location,
+        jobId: ctx.activeProject?.jobId,
+        canSaveBudget: Boolean(ctx.activeProject?.jobId) && hasPermission(actor.roles, "projects:financials:write"),
+      });
+    } catch {
+      const english = ctx.assistantSettings.assistantLanguage === "en";
+      return {
+        html: `<div style="font-family: Arial, sans-serif; max-width: 800px; margin: auto; padding: 16px; color: #1a1a1a;"><p>${english ? "I could not read the file. Nothing was assumed. [VERIFY WITH CLIENT]" : "No pude leer el archivo. No asumí ningún dato. [VERIFICAR CON CLIENTE]"}</p></div>`,
+        saveAction: null,
+      };
+    }
+  }
+
+  private async proposeChatActions(actor: RequestContext, message: string, requestId: string, projectId?: string | null): Promise<PrometeoProposedAction[]> {
     if (!this.chatActions) return [];
     try {
-      return await this.chatActions.propose({ actor, message, requestId });
+      const flagged = await this.chatActions.propose({ actor, message, requestId });
+      const inline = typeof this.chatActions.proposeInline === "function"
+        ? await this.chatActions.proposeInline({ actor, message, requestId, projectId })
+        : [];
+      return [...flagged, ...inline];
     } catch {
       return []; // las acciones de chat son un añadido: un fallo nunca rompe la respuesta
     }
@@ -694,6 +902,12 @@ export class AiModelsController {
       }
     }
 
+    const deviceLine = deviceTypeContextLine(request.deviceType);
+    if (deviceLine) {
+      if (lines.length === 0) lines.push("## Prometeo request context");
+      lines.push(deviceLine);
+    }
+
     if (request.requestedAction) {
       if (lines.length === 0) lines.push("## Prometeo request context");
       lines.push(`- Acción solicitada: ${request.requestedAction}`);
@@ -719,6 +933,7 @@ export class AiModelsController {
     errorMessage?: string;
     executionResults?: PrometeoToolExecutionResult[];
     chatActions?: PrometeoProposedAction[];
+    truncated?: boolean;
   }): PrometeoChatEnvelope {
     const executionResults = input.executionResults ?? [];
     const proposedActions = this.buildProposedActions(input.runtimeRequest, input.route);
@@ -730,8 +945,9 @@ export class AiModelsController {
       proposedActions,
       executionResults,
     });
+    const safeResponse = presentPrometeoReply(input.response);
     const structured = prometeoResponseSchema.parse({
-      message: input.response,
+      message: safeResponse,
       blocks: this.buildResponseBlocks({
         mode: input.mode,
         route: input.route,
@@ -747,6 +963,7 @@ export class AiModelsController {
       mission,
       citations: this.buildCitations(input.ctx),
       refreshTargets: this.buildRefreshTargets(input.route, input.ctx, input.runtimeRequest),
+      truncated: input.truncated === true ? true : undefined,
     });
 
     return {
@@ -810,12 +1027,18 @@ export class AiModelsController {
     ];
 
     if (input.request.attachments.length > 0) {
+      const drawingAttached = input.request.attachments.some((attachment) => isTechnicalDrawingAttachment({
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+      }));
       blocks.push({
         id: "attachments",
         type: "attachment_summary",
         title: "Adjuntos recibidos",
-        status: "pending",
-        summary: "Prometeo recibió el envelope multimodal; el análisis binario se ejecutará cuando el pipeline de adjuntos esté conectado.",
+        status: drawingAttached ? "completed" : "pending",
+        summary: drawingAttached
+          ? "Prometeo leyó el texto extraíble del plano o documento. Lo que no está en el archivo queda para verificar con el cliente."
+          : "Prometeo recibió el envelope multimodal; el análisis binario se ejecutará cuando el pipeline de adjuntos esté conectado.",
         payload: {
           count: input.request.attachments.length,
           attachments: input.request.attachments.map((attachment) => ({
@@ -1060,4 +1283,8 @@ export class AiModelsController {
     const data = await this.incidents.getRecent(ctx.tenantId, parsePositiveInt(limit, 20));
     return ok(rid, data);
   }
+}
+
+function publicMemory(row: { id: string; projectId: string | null; kind: string; text: string }) {
+  return { id: row.id, projectId: row.projectId, kind: row.kind, text: row.text };
 }

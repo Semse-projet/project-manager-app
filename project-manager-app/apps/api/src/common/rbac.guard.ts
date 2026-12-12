@@ -4,6 +4,7 @@ import { AUTHENTICATED_ACCESS_KEY, REQUIRED_PERMISSIONS_KEY } from "./permission
 import { IS_PUBLIC_KEY } from "./public.decorator.js";
 import { resolveRequestContext } from "./request-context.js";
 import { hasPermission } from "./rbac.js";
+import { markRbacDeny } from "./access-deny-audit.js";
 
 @Injectable()
 export class RbacGuard implements CanActivate {
@@ -34,10 +35,12 @@ export class RbacGuard implements CanActivate {
         return true;
       }
 
-      throw new ForbiddenException({
-        message: "RBAC metadata required",
-        policy: "deny_by_default"
-      });
+      throw markRbacDeny(
+        new ForbiddenException({
+          message: "RBAC metadata required",
+          policy: "deny_by_default"
+        })
+      );
     }
 
     const request = context.switchToHttp().getRequest();
@@ -45,11 +48,13 @@ export class RbacGuard implements CanActivate {
     const allowed = required.every((permission) => hasPermission(actor.roles, permission));
 
     if (!allowed) {
-      throw new ForbiddenException({
-        message: "Insufficient permissions",
-        required,
-        roles: actor.roles
-      });
+      throw markRbacDeny(
+        new ForbiddenException({
+          message: "Insufficient permissions",
+          required,
+          roles: actor.roles
+        })
+      );
     }
 
     return true;

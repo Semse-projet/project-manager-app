@@ -271,14 +271,16 @@ const SPANISH_WORDS = new Set([
   "necesito", "quiero", "tengo", "hay", "esta", "este", "esto", "estoy", "casa", "mucho", "muy", "tambien",
   "pared", "paredes", "pintura", "humedad", "moho", "arreglar", "reparar", "cambiar", "instalar", "baño",
   "cocina", "techo", "piso", "pisos", "puerta", "ventana", "fuga", "limpieza", "favor", "hola", "donde",
+  "proyecto", "cronograma", "hito", "hitos", "semanas", "semana", "monto", "inicio", "retraso", "pago", "nuevo", "nueva",
 ]);
 const ENGLISH_WORDS = new Set([
   "the", "and", "my", "need", "want", "have", "has", "with", "for", "this", "that", "is", "are", "it", "of",
   "to", "in", "on", "from", "please", "house", "home", "room", "wall", "walls", "paint", "repair", "fix",
   "install", "replace", "kitchen", "bathroom", "roof", "floor", "door", "window", "leak", "cleaning", "hello",
+  "project", "schedule", "milestone", "milestones", "weeks", "week", "amount", "start", "painting", "delay", "payment", "new",
 ]);
 
-export function detectLanguage(rawDescription: string): "es" | "en" {
+export function detectLanguage(rawDescription: string, fallback: "es" | "en" = "en"): "es" | "en" {
   const lower = rawDescription.toLowerCase();
   // Spanish punctuation and accented vowels are strong evidence on their own.
   let spanish = (lower.match(/[¿¡ñáéíóú]/g) ?? []).length * 2;
@@ -287,6 +289,7 @@ export function detectLanguage(rawDescription: string): "es" | "en" {
     if (SPANISH_WORDS.has(word)) spanish += 1;
     if (ENGLISH_WORDS.has(word)) english += 1;
   }
+  if (spanish === 0 && english === 0) return fallback;
   return spanish > english ? "es" : "en";
 }
 

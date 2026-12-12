@@ -17,6 +17,7 @@ import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { parseWithSchema } from "../../common/zod-validation.js";
 import { AuthService } from "./auth.service.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 type AuthenticatedRequest = {
   headers?: Record<string, unknown>;
@@ -48,6 +49,7 @@ function requireBootstrapToken(headers: Record<string, unknown> | undefined): vo
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  @TenantCapability("auth.self")
   @Get("me")
   @AuthenticatedAccess("Authenticated users may read their own auth session context.")
   me(@Req() req: { headers?: Record<string, unknown> }) {
@@ -153,6 +155,7 @@ export class AuthController {
     return ok(requestId, data);
   }
 
+  @TenantCapability("auth.self")
   @Post("logout")
   @AuthenticatedAccess("Authenticated users may terminate their own session.")
   async logout(@Req() req: AuthenticatedRequest) {
@@ -165,6 +168,7 @@ export class AuthController {
     return ok(requestId, data);
   }
 
+  @TenantCapability("auth.self")
   @Post("password-change")
   @AuthenticatedAccess("Authenticated users may change only their own password.")
   @RateLimitTier("auth", { limit: 5 })
