@@ -1049,18 +1049,31 @@ export type OrgInvitationView = {
   invitationId: string;
   status: string;
   roleKey: string;
+  jobTitle?: string | null;
+  responsibilities?: string | null;
   recipientMasked: string;
   expiresAt: string;
   lastSentAt: string | null;
   createdAt: string;
 };
 
+export type OrgInvitationInput = {
+  email: string;
+  role?: "WORKER" | "CLIENT";
+  jobTitle?: string;
+  responsibilities?: string;
+};
+
 export async function fetchOrgInvitations(orgId: string): Promise<OrgInvitationView[]> {
   return fetchSemse<OrgInvitationView[]>(`/api/semse/organizations/${orgId}/invitations`);
 }
 
-export async function createOrgInvitation(orgId: string, email: string): Promise<OrgInvitationView & { token: string | null }> {
-  return mutateSemse(`/api/semse/organizations/${orgId}/invitations`, { email });
+export async function createOrgInvitation(
+  orgId: string,
+  input: string | OrgInvitationInput
+): Promise<OrgInvitationView & { token: string | null }> {
+  const body = typeof input === "string" ? { email: input } : input;
+  return mutateSemse(`/api/semse/organizations/${orgId}/invitations`, body);
 }
 
 export async function cancelOrgInvitation(orgId: string, invitationId: string, reason?: string): Promise<{ status: string }> {
@@ -2347,7 +2360,13 @@ export type PrometeoOperationalContext = {
     completedProjects: number | null;
     specialties: string[];
   } | null;
-  jobs: { active: number; waitingProposals: number; completed: number; recent: Array<{ id: string; title: string; status: string }> };
+  jobs: {
+    active: number;
+    waitingProposals: number;
+    completed: number;
+    recent: Array<{ id: string; title: string; status: string }>;
+    portfolio?: Array<{ id: string; title: string; status: string }>;
+  };
   milestones: { active: number; pendingApproval: number; submitted: number };
   payments: { escrowFunded: number; escrowReleased: number; pendingRelease: number };
   evidences: { total: number; pendingReview: number; approved: number };
@@ -2416,6 +2435,7 @@ export type PrometeoChatResponse = {
   model?: string;
   modelSlug?: string;
   errorMessage?: string;
+  truncated?: boolean;
 };
 
 export type AiModelInteractionLog = {
@@ -2589,10 +2609,49 @@ export type PrometeoChatInput = {
   selectedEntities?: PrometeoEntityReference[];
   pageContext?: PrometeoPageContext;
   context?: unknown;
+  deviceType?: "mobile" | "desktop";
 };
 
+function browserDeviceType(): "mobile" | "desktop" | undefined {
+  if (typeof window === "undefined") return undefined;
+  return window.innerWidth < 480 ? "mobile" : "desktop";
+}
+
 export async function chatWithPrometeo(input: PrometeoChatInput): Promise<PrometeoChatResponse> {
-  return mutateSemse<PrometeoChatResponse>("/api/semse/cortex/chat", input as Record<string, unknown>);
+  const deviceType = input.deviceType ?? browserDeviceType();
+  return mutateSemse<PrometeoChatResponse>("/api/semse/cortex/chat", { ...input, ...(deviceType ? { deviceType } : {}) } as Record<string, unknown>);
+}
+
+export async function submitPrometeoFeedback(input: {
+  rating: "up" | "down";
+  prompt: string;
+  response: string;
+  comment?: string;
+  contextSnapshot?: string;
+  model?: string;
+}): Promise<{ feedback: { id: string } }> {
+  return mutateSemse<{ feedback: { id: string } }>("/api/semse/prometeo/feedback", input);
+}
+
+export async function fetchNegativePrometeoFeedback(): Promise<{ feedback: Array<{ id: string; prompt: string; response: string; comment: string | null; model: string | null; createdAt: string }> }> {
+  return fetchSemse("/api/semse/prometeo/feedback");
+}
+
+export type PrometeoMemoryView = {
+  id: string;
+  projectId: string | null;
+  kind: string;
+  text: string;
+  updatedAt?: string;
+};
+
+export async function fetchPrometeoMemories(projectId?: string | null): Promise<{ memories: PrometeoMemoryView[] }> {
+  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+  return fetchSemse<{ memories: PrometeoMemoryView[] }>(`/api/semse/prometeo/memories${query}`);
+}
+
+export async function deletePrometeoMemory(id: string): Promise<{ deleted: boolean }> {
+  return fetchSemse<{ deleted: boolean }>(`/api/semse/prometeo/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export async function fetchPrometeoToolRegistry(): Promise<{ generatedAt: string; tools: PrometeoToolDescriptor[] }> {

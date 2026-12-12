@@ -14,3 +14,13 @@ export async function updateProximityCheckInMode(mode: ProximityCheckInMode): Pr
     body: JSON.stringify({ proximityCheckInMode: mode }),
   });
 }
+
+export async function updateAssistantPreferences(patch: {
+  assistantLanguage?: "es" | "en";
+  assistantVerbosity?: "short" | "balanced" | "detailed";
+}): Promise<UserProfile> {
+  return apiFetch<UserProfile>("/v1/users/me/profile", {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}

@@ -10,6 +10,51 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./prometeo-html": {
+      "types": "./dist/prometeo-html.d.ts",
+      "import": "./dist/prometeo-html.js",
+      "default": "./dist/prometeo-html.js"
+    },
+    "./prometeo-suggestions": {
+      "types": "./dist/prometeo-suggestions.d.ts",
+      "import": "./dist/prometeo-suggestions.js",
+      "default": "./dist/prometeo-suggestions.js"
+    },
+    "./prometeo-capabilities": {
+      "types": "./dist/prometeo-capabilities.d.ts",
+      "import": "./dist/prometeo-capabilities.js",
+      "default": "./dist/prometeo-capabilities.js"
+    },
+    "./prometeo-dictation": {
+      "types": "./dist/prometeo-dictation.d.ts",
+      "import": "./dist/prometeo-dictation.js",
+      "default": "./dist/prometeo-dictation.js"
+    },
+    "./prometeo-project-picker": {
+      "types": "./dist/prometeo-project-picker.d.ts",
+      "import": "./dist/prometeo-project-picker.js",
+      "default": "./dist/prometeo-project-picker.js"
+    },
+    "./prometeo-session-recap": {
+      "types": "./dist/prometeo-session-recap.d.ts",
+      "import": "./dist/prometeo-session-recap.js",
+      "default": "./dist/prometeo-session-recap.js"
+    },
+    "./prometeo-pdf": {
+      "types": "./dist/prometeo-pdf.d.ts",
+      "import": "./dist/prometeo-pdf.js",
+      "default": "./dist/prometeo-pdf.js"
+    },
+    "./prometeo-preferences": {
+      "types": "./dist/prometeo-preferences.d.ts",
+      "import": "./dist/prometeo-preferences.js",
+      "default": "./dist/prometeo-preferences.js"
+    },
+    "./prometeo-grounding": {
+      "types": "./dist/prometeo-grounding.d.ts",
+      "import": "./dist/prometeo-grounding.js",
+      "default": "./dist/prometeo-grounding.js"
     }
   },
   "scripts": {
