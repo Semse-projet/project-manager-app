@@ -1,4 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { formatCapabilityManifest } from "@semse/shared";
 import type { SemseOperationalContext } from "../context/operational-context.service.js";
 import type { AiTaskType } from "../types/ai-task.types.js";
 import { PROJECT_MANAGEMENT_CUES, PROJECT_MANAGEMENT_SYSTEM_PROMPT } from "./project-management/project-management.prompt.js";
@@ -416,6 +417,7 @@ IDIOMA: ${languageInstruction}
 NIVEL DE DETALLE: ${verbosityInstruction}
 ${ctx.assistantSettings.expertMode ? "MODO EXPERTO: incluye IDs, timestamps, y datos técnicos cuando sean relevantes." : ""}
 ${unifiedModeInstruction}
+${formatCapabilityManifest()}
 
 ${noContextResponse}${projectManagementHandoff}`;
   }
@@ -437,7 +439,8 @@ CONTEXTO SEMSE (úsalo si aplica; no inventes cifras que no estén aquí ni en e
 ${projectLine}
 ${jobsLine}
 
-IDIOMA: ${language}`;
+IDIOMA: ${language}
+${formatCapabilityManifest()}`;
   }
 
   buildOperationalReport(ctx: SemseOperationalContext): string {
