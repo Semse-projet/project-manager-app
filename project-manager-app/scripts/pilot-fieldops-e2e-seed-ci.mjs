@@ -109,6 +109,7 @@ try {
   });
 
   env("SEMSE_PILOT_PASSWORD", password);
+  env("SEMSE_PILOT_TENANT_ID", tenantId); // T-10: segundo paso con el tenant restringido (T-02)
   env("SEMSE_PILOT_COMPANY_ORG_ID", company.id);
   env("SEMSE_PILOT_OTHER_ORG_ID", other.id);
   env("SEMSE_PILOT_WORKSITE_ID", worksite.id);
