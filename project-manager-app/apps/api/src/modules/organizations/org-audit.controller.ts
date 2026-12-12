@@ -7,6 +7,7 @@ import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { parseWithSchema } from "../../common/zod-validation.js";
 import { OrgAuditService } from "./org-audit.service.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 const SCOPE = "Solo quien tiene Membership ACTIVE con org:audit:read en esa organización (ADR-040)";
 
@@ -18,6 +19,7 @@ type Req = { headers?: Record<string, unknown> };
 export class OrgAuditController {
   constructor(private readonly orgAudit: OrgAuditService) {}
 
+  @TenantCapability("audit.org-read")
   @Get()
   @AuthenticatedAccess(SCOPE)
   async list(
@@ -34,6 +36,7 @@ export class OrgAuditController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("audit.org-read")
   @Get("export")
   @AuthenticatedAccess(SCOPE)
   async export(
