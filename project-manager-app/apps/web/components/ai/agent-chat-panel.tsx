@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
 import { shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
+import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
+import { usePrometeoDictation } from "../../lib/use-prometeo-dictation";
 import { AssistantReply } from "../../app/components/prometeo/AssistantReply";
 import {
   chatWithPrometeo,
@@ -37,6 +39,7 @@ import {
   shouldRenderPrometeoToolError,
 } from "./prometeo-response";
 import type { ToolResultPart } from "@semse/schemas";
+import { useLanguage } from "../../lib/language-context";
 import { useModalOpen } from "../../lib/use-modal-open";
 
 // ── Tipos ─────────────────────────────────────────────────────
@@ -868,7 +871,11 @@ export function AgentChatPanel() {
 
   const isOpen = agentPanelMode === "open";
   const agent = getPanelAgent(activeAgent);
-  const suggestions = SUGGESTIONS[activeAgent] ?? SUGGESTIONS.assistant;
+  const { language, t } = useLanguage();
+  const acceptDictation = (draft: string) => {
+    setInput(draft);
+  };
+  const dictation = usePrometeoDictation(language === "en" ? "en" : "es", acceptDictation);
   const unreadCount = agentPanelMode !== "open" ? messages.filter(m => m.role === "assistant").length - 1 : 0;
   const placeholder = `Pregunta a ${agent.name} por contexto, riesgos o próximos pasos...`;
   const isUploading = attachmentDrafts.some((draft) => draft.status === "uploading");
@@ -1003,6 +1010,14 @@ export function AgentChatPanel() {
   }
 
   const liveContext = lastReplyMeta?.context ?? context;
+  const suggestions = activeAgent === "assistant" && liveContext
+    ? suggestionsFromContext({
+      pendingEvidence: liveContext.evidences.pendingReview,
+      waitingJobs: liveContext.jobs.waitingProposals,
+      openDisputes: liveContext.disputes.open,
+      pendingMilestones: liveContext.milestones.pendingApproval,
+    }, language)
+    : SUGGESTIONS[activeAgent] ?? SUGGESTIONS.assistant;
   const routeLabel = pathname?.split("/").filter(Boolean).slice(-2).join(" / ") || "Inicio";
   const contextChips = [
     { key: "agent", label: `${agent.emoji} ${agent.name}` },
@@ -1301,6 +1316,16 @@ export function AgentChatPanel() {
               </div>
 
               <div style={{ display: "flex", gap: 10, alignItems: "flex-end" }}>
+                <button
+                  type="button"
+                  aria-label={dictation.listening ? t("prometeo.dictation.stop") : t("prometeo.dictation.start")}
+                  aria-pressed={dictation.listening}
+                  onClick={() => (dictation.listening ? dictation.stop() : dictation.start(input))}
+                  disabled={thinking || isUploading}
+                  style={{ border: "1px solid rgba(255,255,255,0.11)", background: dictation.listening ? "rgba(248,113,113,0.18)" : "rgba(255,255,255,0.045)", color: "rgba(255,255,255,0.8)", borderRadius: 12, padding: "12px 14px", fontSize: 13, fontWeight: 700, cursor: thinking || isUploading ? "not-allowed" : "pointer" }}
+                >
+                  {dictation.listening ? t("prometeo.dictation.stop") : t("prometeo.dictation.start")}
+                </button>
                 <textarea
                   value={input}
                   disabled={thinking || isUploading}
@@ -1345,8 +1370,8 @@ export function AgentChatPanel() {
                 </button>
               </div>
 
-              <div aria-live="polite" style={{ minHeight: composerError ? 18 : 0, marginTop: composerError ? 7 : 0, color: "#fca5a5", fontSize: 10 }}>
-                {composerError}
+              <div aria-live="polite" style={{ minHeight: composerError || dictation.notice ? 18 : 0, marginTop: composerError || dictation.notice ? 7 : 0, color: composerError ? "#fca5a5" : "rgba(255,255,255,0.55)", fontSize: 10 }}>
+                {composerError ?? dictation.notice}
               </div>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", marginTop: 8 }}>

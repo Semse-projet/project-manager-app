@@ -2589,10 +2589,17 @@ export type PrometeoChatInput = {
   selectedEntities?: PrometeoEntityReference[];
   pageContext?: PrometeoPageContext;
   context?: unknown;
+  deviceType?: "mobile" | "desktop";
 };
 
+function browserDeviceType(): "mobile" | "desktop" | undefined {
+  if (typeof window === "undefined") return undefined;
+  return window.innerWidth < 480 ? "mobile" : "desktop";
+}
+
 export async function chatWithPrometeo(input: PrometeoChatInput): Promise<PrometeoChatResponse> {
-  return mutateSemse<PrometeoChatResponse>("/api/semse/cortex/chat", input as Record<string, unknown>);
+  const deviceType = input.deviceType ?? browserDeviceType();
+  return mutateSemse<PrometeoChatResponse>("/api/semse/cortex/chat", { ...input, ...(deviceType ? { deviceType } : {}) } as Record<string, unknown>);
 }
 
 export async function submitPrometeoFeedback(input: {

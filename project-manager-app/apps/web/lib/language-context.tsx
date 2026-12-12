@@ -35,6 +35,10 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "prometeo.memory.empty": "Prometeo aún no guardó datos de esta cuenta.",
     "prometeo.memory.delete": "Borrar",
     "prometeo.memory.hint": "Hechos de esta cuenta. No se comparten con otros usuarios.",
+    "prometeo.dictation.start": "Dictar",
+    "prometeo.dictation.stop": "Detener dictado",
+    "prometeo.dictation.listening": "Escuchando… revisa el texto antes de enviar.",
+    "prometeo.dictation.unavailable": "El dictado no está disponible aquí. Escribe el mensaje.",
 
     // ── Capacidad activa (F10, selector de capacidad) ────────────────────────
     "capability.CLIENT": "Cliente",
@@ -1754,6 +1758,10 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "prometeo.memory.empty": "Prometeo has not saved anything for this account yet.",
     "prometeo.memory.delete": "Delete",
     "prometeo.memory.hint": "Facts for this account. They are not shared with other users.",
+    "prometeo.dictation.start": "Dictate",
+    "prometeo.dictation.stop": "Stop dictation",
+    "prometeo.dictation.listening": "Listening… review the text before sending.",
+    "prometeo.dictation.unavailable": "Dictation is not available here. Type the message.",
 
     // ── Active capability (F10, capability selector) ─────────────────────────
     "capability.CLIENT": "Client",

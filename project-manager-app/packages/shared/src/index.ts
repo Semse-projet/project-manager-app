@@ -18,6 +18,8 @@ export * from "./developer-runtime.js";
 export * from "./observability/logger.js";
 export * from "./safe-url.js";
 export * from "./prometeo-html.js";
+export * from "./prometeo-suggestions.js";
+export * from "./prometeo-dictation.js";
 export * from "./deploy-provenance.js";
 export * from "./universal-connector/contracts.js";
 export * from "./universal-connector/enforcement.js";

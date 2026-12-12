@@ -46,7 +46,7 @@ import {
   resolveChatIntent,
 } from "./decision/agent-router.js";
 import { RateLimitTier } from "../../common/rate-limit-tiers.js";
-import { presentPrometeoReply } from "@semse/shared";
+import { deviceTypeContextLine, presentPrometeoReply } from "@semse/shared";
 import { PrometeoFeedbackService } from "./feedback/prometeo-feedback.service.js";
 import { PrometeoMemoryService } from "./memory/prometeo-memory.service.js";
 import type { PrometeoMemoryKind } from "./memory/prometeo-memory.logic.js";
@@ -832,6 +832,12 @@ export class AiModelsController {
         const mime = attachment.mimeType ? ` ${attachment.mimeType}` : "";
         lines.push(`  - ${attachment.type}${name}${mime}`);
       }
+    }
+
+    const deviceLine = deviceTypeContextLine(request.deviceType);
+    if (deviceLine) {
+      if (lines.length === 0) lines.push("## Prometeo request context");
+      lines.push(deviceLine);
     }
 
     if (request.requestedAction) {
