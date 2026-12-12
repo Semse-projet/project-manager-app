@@ -16,6 +16,11 @@
       "import": "./dist/prometeo-html.js",
       "default": "./dist/prometeo-html.js"
     },
+    "./prometeo-message": {
+      "types": "./dist/prometeo-message.d.ts",
+      "import": "./dist/prometeo-message.js",
+      "default": "./dist/prometeo-message.js"
+    },
     "./prometeo-suggestions": {
       "types": "./dist/prometeo-suggestions.d.ts",
       "import": "./dist/prometeo-suggestions.js",
