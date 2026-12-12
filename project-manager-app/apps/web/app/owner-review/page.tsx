@@ -19,6 +19,7 @@ type Preview = {
   timesheet: { periodLabel: string; workerCount: number; totalHoursLabel: string; complete: boolean; overdue: boolean } | null;
   planDay: { day: string; dayLabel: string; startLabel: string } | null;
   startOptions: string[] | null;
+  notice: { body: string; from: string; acknowledged: boolean } | { maxLength: number } | null;
 };
 
 type State =
@@ -38,7 +39,9 @@ const COPY = {
     "plan.confirm_day": "Listo. Confirmaste el día de trabajo.",
     "plan.decline_day": "Listo. Marcaste que ese día no se trabaja.",
     "plan.change_start": "Listo. Cambiaste la hora de entrada.",
-    "plan.confirm_all": "Listo. Confirmaste el plan de la semana."
+    "plan.confirm_all": "Listo. Confirmaste el plan de la semana.",
+    "notice.acknowledge": "Listo. Marcaste el aviso como leído.",
+    "notice.post": "Listo. Tu aviso ya les llegó a la cuadrilla y al encargado."
   } as Record<string, string>
 };
 
@@ -95,6 +98,10 @@ function actionTitle(preview: Preview): string {
       return `Cambiar la hora de entrada del ${preview.planDay?.dayLabel ?? "día"}`;
     case "plan.confirm_all":
       return "Confirmar el plan de la semana";
+    case "notice.acknowledge":
+      return "Marcar el aviso como leído";
+    case "notice.post":
+      return "Dejar un aviso a la cuadrilla";
     default:
       return "Revisión semanal";
   }
@@ -105,6 +112,7 @@ export default function OwnerReviewPage() {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [reason, setReason] = useState("");
   const [start, setStart] = useState("");
+  const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -132,6 +140,7 @@ export default function OwnerReviewPage() {
       const body: Record<string, unknown> = { token };
       if (state.preview.action === "timesheet.return") body.reason = reason.trim();
       if (state.preview.action === "plan.change_start") body.start = start;
+      if (state.preview.action === "notice.post") body.message = message.trim();
       const { status, data } = await post<{ ok: boolean; reason?: string; action?: string }>("act", body);
       if (status === 429) return setState({ kind: "error", message: COPY.busy });
       if (!data || !data.ok) {
@@ -184,6 +193,26 @@ export default function OwnerReviewPage() {
             <span style={{ fontSize: 14 }}>
               {state.preview.planDay.dayLabel}: entrada {state.preview.planDay.startLabel}
             </span>
+          ) : null}
+          {state.preview.notice && "body" in state.preview.notice ? (
+            <blockquote style={{ margin: 0, padding: "10px 12px", borderLeft: "3px solid var(--accent, #2563eb)", background: "var(--soft, #f8fafc)", fontSize: 15 }}>
+              <span style={{ display: "block", color: "var(--muted)", fontSize: 13, marginBottom: 4 }}>Aviso de {state.preview.notice.from}</span>
+              {state.preview.notice.body}
+            </blockquote>
+          ) : null}
+          {state.preview.action === "notice.post" ? (
+            <label style={{ display: "grid", gap: 6, fontSize: 14 }}>
+              ¿Qué quieres decirle a la cuadrilla? Les llega a todos y al encargado a la vez.
+              <textarea
+                required
+                minLength={3}
+                maxLength={state.preview.notice && "maxLength" in state.preview.notice ? state.preview.notice.maxLength : 500}
+                rows={4}
+                value={message}
+                onChange={(event) => setMessage(event.target.value)}
+                style={{ borderRadius: 10, border: "1px solid var(--line, #d1d5db)", padding: 10, fontSize: 16 }}
+              />
+            </label>
           ) : null}
           {state.preview.action === "timesheet.return" ? (
             <label style={{ display: "grid", gap: 6, fontSize: 14 }}>

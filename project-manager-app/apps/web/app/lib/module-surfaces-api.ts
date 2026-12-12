@@ -108,7 +108,15 @@ export type OwnerCycleDetail = Omit<OwnerCycleSummary, "paused" | "timesheet" | 
     entries: Array<{ seq: number; eventName: string; actor: "system" | "owner_link" | "manager"; occurredAt: string }>;
     integrity: { ok: boolean } & Record<string, unknown>;
   };
+  notices?: OwnerNotice[];
+  invitation?: {
+    workerUserId: string | null;
+    referral: { status: "SENT" | "ACCEPTED" | "DECLINED" | "EXPIRED" | "OPTED_OUT"; sentAt: string; expiresAt: string; respondedAt: string | null } | null;
+  };
+  crewMembers?: Array<{ userId: string; displayName: string | null }>;
+  invitationKeyConfigured?: boolean;
 };
+export type OwnerNotice = { id: string; author: "MANAGER" | "OWNER"; body: string; createdAt: string; acknowledgedAt: string | null };
 export type CreateOwnerCycleInput = {
   crewId: string;
   cycleDate: string;
@@ -137,6 +145,10 @@ export const sendOwnerCycleNow = (orgId: string, cycleId: string) =>
   post<OwnerSendOutcome>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/send`);
 export const pauseOwnerCycleReminders = (orgId: string, cycleId: string) =>
   post<{ cycleId: string; paused: true }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/pause-reminders`);
+export const postOwnerCycleNotice = (orgId: string, cycleId: string, body: string) =>
+  post<{ cycleId: string; noticeId: string }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/notices`, { body });
+export const setOwnerCycleInvitation = (orgId: string, cycleId: string, workerUserId: string | null) =>
+  post<{ cycleId: string; workerUserId: string | null; keyConfigured: boolean }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/invitation`, { workerUserId });
 
 /* ─────────────────────── Location preference (BO-09) ─────────────────────── */
 // Spec: docs/specs/core/geofence-policy.spec.md v0.2.

@@ -3,7 +3,7 @@ id: "labor.owner-email-confirmation"
 title: "Confirmación semanal del dueño por correo (planilla, plan, avisos, invitación y EIN)"
 domain: "labor"
 sdd_version: "2.0"
-version: "0.3"
+version: "0.4"
 status: "APPROVED"
 owner: "semse-core"
 risk: "critical"
@@ -143,7 +143,7 @@ Un agente prepara el informe con el EIN enmascarado. El encargado firma solo si:
 - **Envío programado (v0.3)**: el worker llama `POST /v1/admin/owner-review/run-due` cada 5 minutos cuando `OWNER_REVIEW_SENDS_ENABLED=true`. La ruta solo acepta la identidad interna del worker (`OPS_ADMIN` + `EVENT_CONSUMER`, además de `org:labor:manage`); cualquier otra cuenta recibe 403. Revisa ciclos pendientes en lotes de 25 y no hace nada con el flag de la API apagado. Varias instancias no duplican correos porque cada envío exige la versión leída del ciclo. Reemplaza el barrido por intervalo dentro de la API (`SEMSE_OWNER_REVIEW_SWEEP_INTERVAL_MS`, eliminado). Antes de encenderlo hay que confirmar que el login del worker emite esos dos roles. `SEMSE_WEB_BASE_URL` arma los enlaces.
 - **Pantallas del encargado (v0.3)**: `/client/owner-review` (enlazada desde «Obras y cuadrillas»). Lista los ciclos recientes (`GET .../cycles`, hasta 30, con el resumen de horas, el plan, atraso y pausa), crea un ciclo (cuadrilla, jueves, zona horaria, nombre y correo del dueño, días del plan con hora de 6:00 a 9:00) y abre el detalle con los días, el motivo de una devolución, el registro y su integridad. «Enviar ahora» y «Pausar recordatorios» piden confirmación; enviar ahora avisa que es un correo real. La página del dueño avisa cuando la respuesta va atrasada y que abrirla no cambia nada.
 - **Auditoría** (AuditService, sin correo del dueño): `owner_review.cycle_created`, `owner_review.sent`, `owner_review.reminders_paused`.
-- **Límites conocidos**: no hay `OrgAuthorityGrant` todavía (siempre `attested`); los avisos y la invitación salen vacíos en el correo; el ciclo anterior puede seguir con sus propios recordatorios después de una decisión.
+- **Límites conocidos**: no hay `OrgAuthorityGrant` todavía (siempre `attested`); el ciclo anterior puede seguir con sus propios recordatorios después de una decisión.
 
 ## 6. Eventos
 
@@ -151,12 +151,12 @@ Propuestos, **no emitidos** (sección nueva en `EVENT_CATALOG.md`): ver `owner-r
 
 ## 7. Falta (no está en este PR)
 
-- Modelos Prisma y migración: `OwnerReferral`, `ContractorOrgProfile`, `OrgAuthorityGrant`, `BusinessIdentityCheck` (el plan de la semana vive dentro de `OwnerReviewCycle`).
-- Avisos del dueño e invitación dentro del correo.
+- Modelos Prisma y migración: `ContractorOrgProfile`, `OrgAuthorityGrant`, `BusinessIdentityCheck` (el plan de la semana vive dentro de `OwnerReviewCycle`).
+- Endpoint del encargado para reenviar la invitación (hoy solo va en el primer correo del ciclo).
 - Agente del EIN en `packages/agents` y registro invitado con nombre de empresa.
 - Lector canónico G01 de `TimeEntry` (revisión inmutable) y sello HMAC D-08 (bloqueado por R-C317-31).
 - Entradas en `STATE_MACHINES` para planilla y días del plan.
-- Claves dedicadas (mínimo 32 caracteres, sin respaldo) para el HMAC del contacto invitado y del EIN; nombres propuestos `SEMSE_OWNER_REFERRAL_HASH_KEY` y `SEMSE_BUSINESS_IDENTITY_HASH_KEY`, validados en `validateApiEnv`.
+- Claves dedicadas (mínimo 32 caracteres, sin respaldo) para el EIN; nombre propuesto `SEMSE_BUSINESS_IDENTITY_HASH_KEY`, validados en `validateApiEnv`.
 
 ## 8. Decisiones del encargado (2026-12-11)
 
@@ -169,3 +169,18 @@ Propuestos, **no emitidos** (sección nueva en `EVENT_CATALOG.md`): ver `owner-r
 - `sendSeq` numera envíos dentro del ciclo (0 = correo del jueves).
 - Tope de vida de un enlace: 7 días, aunque lo normal es que lo reemplace el siguiente recordatorio.
 - Reenvíos de invitación: máximo 3, con 24 h entre uno y otro.
+
+## 9. v0.4: avisos e invitación dentro del correo (OEC-107)
+
+**Avisos**
+- Modelo `OwnerReviewNotice` (ciclo, autor `MANAGER` u `OWNER`, texto de 3 a 500 caracteres, `acknowledgedAt`). Migración `20261211140000_owner_review_notices_referrals`.
+- El encargado publica avisos con `POST v1/organizations/:orgId/owner-review/cycles/:cycleId/notices`. Cada correo lleva hasta 5 avisos abiertos del encargado, cada uno con su enlace "Enterado" (acción `notice.acknowledge`).
+- Todo correo lleva el enlace "Dejar un aviso a la cuadrilla" (acción `notice.post`). El aviso del dueño notifica al encargado y a los miembros activos de la cuadrilla (`owner_notice.published` por `NotificationsService.notifyUsers`).
+- El texto de un aviso nunca entra al registro encadenado ni a eventos. Las acciones de aviso no cambian la versión del ciclo ni su calendario.
+
+**Invitación**
+- Modelo `OwnerReferral` (hash del token único, hash del contacto, estado `SENT`, `ACCEPTED`, `DECLINED` u `OPTED_OUT`).
+- El encargado elige al trabajador que invita con `POST .../cycles/:cycleId/invitation`, solo mientras el ciclo no ha enviado ningún correo.
+- La invitación va solo en el primer correo semanal del ciclo, si hay trabajador elegido y `SEMSE_OWNER_REFERRAL_HASH_KEY` tiene al menos 32 caracteres. Si el contacto pidió no recibir más (`OPTED_OUT`), ya aceptó o tiene una invitación activa, no se crea otra.
+- Enlace `/owner-invitation#t=…` (token en el fragmento). Rutas públicas `v1/owner-referral/preview` y `respond` con respuestas `accept` (lleva a `/register`), `decline` y `opt_out`.
+- El payload de `owner_review.requested` suma `noticeIds` e `invitation` (estado, sin datos del contacto).
