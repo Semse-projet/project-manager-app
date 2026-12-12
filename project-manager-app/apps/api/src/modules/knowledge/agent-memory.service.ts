@@ -1,3 +1,4 @@
+import { assertTenantCapability } from "../../common/tenant-capability.js";
 import crypto from "node:crypto";
 import { Injectable, Logger } from "@nestjs/common";
 import {
@@ -182,6 +183,7 @@ export class AgentMemoryService {
   // ── createMemory ──────────────────────────────────────────────────────────
 
   async createMemory(input: CreateMemoryInput): Promise<AgentMemoryRecord> {
+    assertTenantCapability({ tenantIds: [input.tenantId], surface: "memory" }); // T-02 (S9)
     return this.agentRepo.create({
       tenantId: input.tenantId,
       orgId: input.orgId,
@@ -214,6 +216,7 @@ export class AgentMemoryService {
     limit?: number;
     maxSensitivity?: AgentMemorySensitivity;
   }): Promise<Array<AgentMemoryRecord & { rank: number }>> {
+    assertTenantCapability({ tenantIds: [input.tenantId], surface: "memory" }); // T-02 (S9)
     return this.agentRepo.search({
       tenantId: input.tenantId,
       projectId: input.projectId,
@@ -374,6 +377,7 @@ export class AgentMemoryService {
   // ── injectRelevantContext ─────────────────────────────────────────────────
 
   async injectRelevantContext(input: InjectContextInput): Promise<string> {
+    assertTenantCapability({ tenantIds: [input.tenantId], surface: "memory" }); // T-02 (S9)
     const budget = input.tokenBudgetChars ?? TOKEN_BUDGET_CHARS;
     const topK = input.topK ?? MAX_MEMORIES_TO_INJECT;
 
@@ -520,6 +524,7 @@ export class AgentMemoryService {
   // ── fetchRelevant (backward-compat) ───────────────────────────────────────
 
   async fetchRelevant(input: FetchRelevantInput): Promise<ScoredMemory[]> {
+    assertTenantCapability({ tenantIds: [input.tenantId], surface: "memory" }); // T-02 (S9)
     const workspaceId = `project:${input.projectId}`;
     const topK = input.topK ?? MAX_MEMORIES_TO_INJECT;
 
@@ -579,6 +584,7 @@ export class AgentMemoryService {
   // ── writeSessionSummary (backward-compat + enhanced) ─────────────────────
 
   async writeSessionSummary(input: WriteSessionSummaryInput): Promise<void> {
+    assertTenantCapability({ tenantIds: [input.tenantId], surface: "memory" }); // T-02 (S9)
     const hasActions = input.proposedActionTypes.length > 0;
     const hasSubstantialResponse = input.agentResponse.length > 200;
 
@@ -802,6 +808,7 @@ export class AgentMemoryService {
     summary: string;
     rationale: string;
   }): Promise<void> {
+    assertTenantCapability({ tenantIds: [input.tenantId], surface: "memory" }); // T-02 (S9)
     void this.agentRepo.create({
       tenantId: input.tenantId,
       orgId: input.orgId,

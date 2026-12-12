@@ -21,7 +21,18 @@ test("milestone card speaks Spanish and follows the theme", () => {
 test("approving a milestone asks for confirmation with the amount", () => {
   assert.match(card, /confirmApprove \? void runAction\("approve"\) : setConfirmApprove\(true\)/);
   assert.match(card, /¿Aprobar «\{milestone\.title\}» por \{money\(milestone\.amount\)\}\?/);
-  assert.match(card, /no se puede deshacer/);
+  assert.match(card, /t\("clientMilestones\.approvalConfirm"\)/);
+
+  const messages = read("lib/language-context.tsx");
+  const warnings = [...messages.matchAll(/^\s*"clientMilestones\.approvalConfirm": "([^"]+)",$/gm)]
+    .map(([, warning]) => warning);
+  assert.equal(warnings.length, 2, "both language catalogs must define the warning");
+  assert.ok(warnings.some(warning =>
+    /Aprobarlo no libera el pago/i.test(warning) && /no puedes deshacer la aprobación desde aquí/i.test(warning),
+  ), "Spanish copy must preserve both approval warnings");
+  assert.ok(warnings.some(warning =>
+    /Approving it does not release payment/i.test(warning) && /can[’']t undo the approval from here/i.test(warning),
+  ), "English copy must preserve both approval warnings");
 });
 
 test("rejecting or requesting changes requires a labelled comment and keeps it on failure", () => {

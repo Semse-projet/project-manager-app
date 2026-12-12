@@ -100,8 +100,24 @@ test.describe("G4 #1152 — recorrido del piloto Field Operations", () => {
 
     // 1. Invitación: el dueño invita; la cuenta existente acepta y queda como WORKER.
     const invite = expectOk(
-      await call(boss, "POST", `/organizations/${orgId}/invitations`, { email: env("SEMSE_PILOT_NEWHIRE_EMAIL"), role: "WORKER" }),
+      await call(boss, "POST", `/organizations/${orgId}/invitations`, {
+        email: env("SEMSE_PILOT_NEWHIRE_EMAIL"),
+        role: "WORKER",
+        jobTitle: "Ayudante de electricista",
+      }),
       "crear invitación",
+    );
+    // T-08: el puesto viaja con la invitación; un dueño solo se invita por correo (aquí apagado).
+    expect(invite.jobTitle).toBe("Ayudante de electricista");
+    expectDenied(
+      await call(boss, "POST", `/organizations/${orgId}/invitations`, { email: "dueno-e2e@example.test", role: "CLIENT" }),
+      [409],
+      "invitar dueño sin entrega por correo (T-08 R-02)",
+    );
+    expectDenied(
+      await call(sup, "POST", `/organizations/${orgId}/invitations`, { email: "dueno-e2e@example.test", role: "CLIENT" }),
+      [403, 404],
+      "un trabajador invita a un dueño",
     );
     expect(typeof invite.token, "sin entrega por correo el token vuelve a quien invita (BO-01)").toBe("string");
     expectDenied(await call(outsider, "GET", `/organizations/${orgId}/invitations`), [403, 404], "otra empresa lee invitaciones");
@@ -258,6 +274,24 @@ test.describe("G4 #1152 — recorrido del piloto Field Operations", () => {
     expect(final.status).toBe("PUBLISHED");
     expect(final.reviewedByUserId).not.toBe(final.generatedByUserId);
     expectDenied(await call(outsider, "GET", `/crews/${crewId}/daily-reports/${reportDate}`), [403, 404], "otra empresa lee el parte");
+
+    // T-05: el dueño descarga el parte publicado en CSV; el trabajador y otra empresa no.
+    const csv = await call(boss, "GET", `/crews/${crewId}/daily-reports/${reportDate}/export`);
+    expect(csv.status, "descargar parte publicado").toBe(200);
+    expect(String(csv.body)).toContain(`# contentHash: ${final.contentHash}`);
+    expect(String(csv.body)).toContain(workerId);
+    expectDenied(await call(worker, "GET", `/crews/${crewId}/daily-reports/${reportDate}/export`), [403, 404], "trabajador descarga el parte (E-03)");
+    expectDenied(await call(outsider, "GET", `/crews/${crewId}/daily-reports/${reportDate}/export`), [403, 404], "otra empresa descarga el parte");
+
+    // T-06 + T-04: el dueño descarga la auditoría de su empresa, que incluye el parte
+    // exportado y los accesos denegados de este recorrido; nadie más la descarga.
+    await new Promise((resolve) => setTimeout(resolve, 1_000)); // la auditoría de denegaciones no bloquea la respuesta
+    const audit = await call(boss, "GET", `/organizations/${orgId}/audit/export`);
+    expect(audit.status, "descargar auditoría de la empresa").toBe(200);
+    expect(String(audit.body)).toContain("daily_report.exported");
+    expect(String(audit.body)).toContain("platform.access.denied");
+    expectDenied(await call(worker, "GET", `/organizations/${orgId}/audit/export`), [403, 404], "trabajador descarga la auditoría");
+    expectDenied(await call(outsider, "GET", `/organizations/${orgId}/audit/export`), [403, 404], "otra empresa descarga la auditoría");
 
     // 8. Las pantallas del recorrido cargan con sesión real (sin redirigir a /login).
     for (const [page, path] of [

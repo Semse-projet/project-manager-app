@@ -2,6 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  forwardRef,
+  Inject,
   Injectable,
   NotFoundException,
   Optional,
@@ -10,6 +12,7 @@ import {
 import {
   calculateMaterials,
   MaterialsCalculatorError,
+  buildCostSummary,
 } from "@semse/tools";
 import type {
   PrometeoToolDescriptor,
@@ -28,7 +31,10 @@ import { AgroTaskService } from "../agro/agro-task.service.js";
 import { AgroIncidentService } from "../agro/agro-incident.service.js";
 import { AgroIntakeService } from "../agro/agro-intake.service.js";
 import { FieldOpsService } from "../field-ops/field-ops.service.js";
+import { JobsService } from "../jobs/jobs.service.js";
 import { BusinessOsToolsService } from "./business-os-tools.service.js";
+import { CommunicationsService } from "../communications/communications.service.js";
+import { MilestonesService } from "../milestones/milestones.service.js";
 import { PaymentsService } from "../payments/payments.service.js";
 import { VisionService } from "../vision/vision.service.js";
 import { VisionAccessPolicy } from "../vision/vision-access.policy.js";
@@ -153,6 +159,9 @@ export class PrometeoToolExecutionService {
     private readonly visionAccess?: VisionAccessPolicy,
     // BO-13: solo lectura sobre Business OS. Opcional: si falta, esas herramientas quedan bloqueadas, no rompen el arranque.
     @Optional() private readonly businessOs?: BusinessOsToolsService,
+    @Optional() private readonly milestones?: MilestonesService,
+    @Optional() private readonly communications?: CommunicationsService,
+    @Optional() @Inject(forwardRef(() => JobsService)) private readonly jobs?: JobsService,
   ) {
     this.auditor = new ToolCallAuditor(toolGovernance);
   }
@@ -730,6 +739,29 @@ export class PrometeoToolExecutionService {
           source: "PROMETEO",
         });
 
+      case "milestones.approve":
+        if (!this.milestones) return { __blockedReason: "MilestonesService is not available." };
+        return this.milestones.approve({
+          tenantId: actor.tenantId,
+          orgId: actor.orgId,
+          userId: actor.userId,
+          roles: actor.roles ?? [],
+          milestoneId: requiredString(input, "milestoneId"),
+          requestId,
+        });
+
+      case "communications.send_client_message":
+        if (!this.communications) return { __blockedReason: "CommunicationsService is not available." };
+        return this.communications.sendMessage(
+          { tenantId: actor.tenantId, orgId: actor.orgId, userId: actor.userId },
+          {
+            channel: "WHATSAPP_CLOUD",
+            body: requiredString(input, "body"),
+            projectId: optionalString(input, "projectId"),
+            jobId: optionalString(input, "jobId"),
+          },
+        );
+
       case "payments.propose_release":
         if (!this.payments) {
           return { __blockedReason: "PaymentsService is not available." };
@@ -748,6 +780,33 @@ export class PrometeoToolExecutionService {
           requestId,
           source: "agent",
         });
+
+      case "jobs.save_drawing_budget": {
+        if (!this.jobs) return { __blockedReason: "JobsService is not available." };
+        if (optionalString(input, "source") !== "technical-drawing-reader") {
+          return { __blockedReason: "El presupuesto no viene de la lectura del plano." };
+        }
+        const materials = optionalNumber(input, "materials");
+        const labor = optionalNumber(input, "labor");
+        const total = optionalNumber(input, "total");
+        if (materials === undefined || labor === undefined || total === undefined || materials < 0 || labor < 0 || total <= 0) {
+          return { __blockedReason: "El presupuesto está incompleto. No se guardó nada." };
+        }
+        const expected = buildCostSummary(materials, labor).total;
+        if (Math.abs(expected - total) > 0.02) {
+          return { __blockedReason: "El total no coincide con la fórmula SEMSE. No se guardó nada." };
+        }
+        const job = await this.jobs.update({
+          tenantId: actor.tenantId,
+          orgId: actor.orgId,
+          userId: actor.userId,
+          roles: actor.roles ?? [],
+          jobId: requiredString(input, "jobId"),
+          patch: { budgetMin: total, budgetMax: total, budgetType: "drawing_base" },
+          requestId,
+        });
+        return { jobId: job.id, budgetMin: total, budgetMax: total, currency: "USD" };
+      }
 
       default:
         return {

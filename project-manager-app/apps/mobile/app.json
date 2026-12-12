@@ -32,7 +32,8 @@
         "ACCESS_BACKGROUND_LOCATION",
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_LOCATION",
-        "POST_NOTIFICATIONS"
+        "POST_NOTIFICATIONS",
+        "RECORD_AUDIO"
       ]
     },
     "web": {
@@ -64,6 +65,14 @@
           "imageWidth": 220,
           "resizeMode": "contain",
           "backgroundColor": "#3b82f6"
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "SEMSE usa el micrófono para dictar mensajes a Prometeo. El texto se revisa antes de enviarse.",
+          "speechRecognitionPermission": "SEMSE transcribe tu voz en el chat de Prometeo. El texto se revisa antes de enviarse.",
+          "androidSpeechServicePackages": ["com.google.android.googlequicksearchbox"]
         }
       ],
       "expo-notifications",

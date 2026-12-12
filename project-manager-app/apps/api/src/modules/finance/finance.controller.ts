@@ -9,12 +9,14 @@ import { FinanceService } from "./finance.service.js";
 import { ReceiptOcrService } from "./receipt-ocr.service.js";
 import { parsePositiveInt } from "../../common/parse-query.js";
 import type { ExpenseCategory, InvoiceStatus, TemplateCategory } from "./finance.repository.js";
+import { RateLimitTier } from "../../common/rate-limit-tiers.js";
 
 function actor(req: FastifyRequest) {
   return resolveRequestContext(req as Parameters<typeof resolveRequestContext>[0]);
 }
 
 @Controller("v1/finance")
+@RateLimitTier("finance")
 export class FinanceController {
   constructor(
     private readonly finance: FinanceService,
@@ -76,6 +78,7 @@ export class FinanceController {
   }
 
   @Get("invoices/:id/pdf")
+  @RateLimitTier("heavy-read")
   @RequirePermissions("finance:read")
   async getInvoicePdf(
     @Req() req: FastifyRequest,
@@ -244,6 +247,7 @@ export class FinanceController {
   // ── Receipt OCR ───────────────────────────────────────────────────────────────
 
   @Post("expenses/scan")
+  @RateLimitTier("ai")
   @RequirePermissions("finance:write")
   async scanReceipt(@Req() req: FastifyRequest, @Body() body: Record<string, unknown>) {
     const rid = resolveRequestId(req.headers ?? {});

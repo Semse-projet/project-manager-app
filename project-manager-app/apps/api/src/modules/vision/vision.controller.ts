@@ -7,6 +7,7 @@ import { RequirePermissions } from "../../common/permissions.decorator.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { resolveRequestContext } from "../../common/request-context.js";
 import { VisionAccessPolicy } from "./vision-access.policy.js";
+import { RateLimitTier } from "../../common/rate-limit-tiers.js";
 
 @Controller("v1/vision")
 @RequirePermissions("vision:read")
@@ -21,6 +22,7 @@ export class VisionController {
   }
 
   @Post("analyze")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async analyze(
     @Req() req: FastifyRequest,
@@ -68,6 +70,7 @@ export class VisionController {
   }
 
   @Post("analyze-by-evidence/:evidenceId")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async analyzeByEvidenceId(
     @Req() req: FastifyRequest,
@@ -80,6 +83,7 @@ export class VisionController {
   }
 
   @Post("blueprint")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async blueprint(
     @Req() req: FastifyRequest,
@@ -91,6 +95,7 @@ export class VisionController {
   }
 
   @Post("perspective-correct")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async perspectiveCorrect(
     @Req() req: FastifyRequest,
@@ -102,6 +107,7 @@ export class VisionController {
   }
 
   @Post("document-binarize")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async documentBinarize(
     @Req() req: FastifyRequest,
@@ -113,6 +119,7 @@ export class VisionController {
   }
 
   @Post("progress-timeline")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async progressTimeline(
     @Req() req: FastifyRequest,
@@ -124,6 +131,7 @@ export class VisionController {
   }
 
   @Post("safety-check")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async safetyCheck(
     @Req() req: FastifyRequest,
@@ -135,6 +143,7 @@ export class VisionController {
   }
 
   @Post("match-reference")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async matchReference(
     @Req() req: FastifyRequest,
@@ -146,6 +155,7 @@ export class VisionController {
   }
 
   @Post("detect-trade")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async detectTrade(
     @Req() req: FastifyRequest,
@@ -157,6 +167,7 @@ export class VisionController {
   }
 
   @Post("estimate-area")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async estimateArea(
     @Req() req: FastifyRequest,
@@ -168,6 +179,7 @@ export class VisionController {
   }
 
   @Post("check-consistency")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async checkConsistency(
     @Req() req: FastifyRequest,
@@ -179,6 +191,7 @@ export class VisionController {
   }
 
   @Post("consistency-by-ids")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async consistencyByIds(
     @Req() req: FastifyRequest,
@@ -191,6 +204,7 @@ export class VisionController {
   }
 
   @Post("batch")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async batch(
     @Req() req: FastifyRequest,
@@ -206,6 +220,7 @@ export class VisionController {
   }
 
   @Post("batch-by-ids")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async batchByIds(
     @Req() req: FastifyRequest,
@@ -220,6 +235,7 @@ export class VisionController {
   }
 
   @Post("detect-material")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async detectMaterial(
     @Req() req: FastifyRequest,
@@ -231,6 +247,7 @@ export class VisionController {
   }
 
   @Post("classify-space")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async classifySpace(
     @Req() req: FastifyRequest,
@@ -242,6 +259,7 @@ export class VisionController {
   }
 
   @Post("analyze-portfolio")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async analyzePortfolio(
     @Req() req: FastifyRequest,
@@ -253,6 +271,7 @@ export class VisionController {
   }
 
   @Post("safety-check-enriched")
+  @RateLimitTier("ai")
   @RequirePermissions("vision:run")
   async safetyCheckEnriched(
     @Req() req: FastifyRequest,

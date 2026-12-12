@@ -1,9 +1,17 @@
+import { createHash } from "node:crypto";
 import { isIP } from "node:net";
-import { Injectable } from "@nestjs/common";
-import { ThrottlerGuard, normalizeIp } from "@nestjs/throttler";
+import { Injectable, type ExecutionContext } from "@nestjs/common";
+import { ThrottlerGuard, normalizeIp, type ThrottlerRequest } from "@nestjs/throttler";
 import { SEMSE_CLIENT_IP_HEADER_NAME } from "@semse/shared";
 import { verifyToken } from "./auth-token.js";
 import { hasValidBootstrapToken } from "./bootstrap-token.js";
+import {
+  ORG_THROTTLER_NAME,
+  RATE_LIMIT_TIER_KEY,
+  resolveTier,
+  tieredKey,
+  type RateLimitTierMetadata
+} from "./rate-limit-tiers.js";
 
 type ThrottledRequest = {
   ip?: string;
@@ -77,9 +85,89 @@ export function resolveThrottleTracker(req: ThrottledRequest, ipv6SubnetPrefix?:
   return `ip:${normalizeIp(req.ip ?? "", ipv6SubnetPrefix)}`;
 }
 
+/**
+ * SEC-04: the organization a request is counted against for the per-org
+ * budget of a tier. ONLY the orgId of a correctly signed, unexpired access
+ * token: never a body field or header, which the caller controls.
+ * BFF calls proven by the bootstrap token are anonymous-visitor flows (login,
+ * register…) that may carry the server's static identity, so they get no org
+ * bucket; they are still limited per forwarded client IP.
+ */
+export function resolveOrgTracker(req: ThrottledRequest): string | undefined {
+  const headers = req.headers ?? {};
+  if (hasValidBootstrapToken(headers)) return undefined;
+
+  const token = bearerToken(headers);
+  const secret = process.env.AUTH_SECRET;
+  if (!token || !secret) return undefined;
+  try {
+    const claims = verifyToken(token, secret);
+    return claims.orgId ? `org:${claims.tenantId}:${claims.orgId}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function sha256(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
 @Injectable()
 export class SemseThrottlerGuard extends ThrottlerGuard {
   protected override async getTracker(req: Record<string, unknown>): Promise<string> {
     return resolveThrottleTracker(req as ThrottledRequest, this.ipv6SubnetPrefix);
+  }
+
+  private tierMetadata(context: ExecutionContext): RateLimitTierMetadata | undefined {
+    return this.reflector.getAllAndOverride<RateLimitTierMetadata | undefined>(RATE_LIMIT_TIER_KEY, [
+      context.getHandler(),
+      context.getClass()
+    ]);
+  }
+
+  /**
+   * - "default" throttler: per-identity budget; on a tiered route the tier's
+   *   limit/window (env-tunable) replace the global ones.
+   * - "org" throttler: only on tiered routes with an org limit and a verified
+   *   orgId; a no-op everywhere else.
+   */
+  protected override async handleRequest(props: ThrottlerRequest): Promise<boolean> {
+    const meta = this.tierMetadata(props.context);
+
+    if (props.throttler.name === ORG_THROTTLER_NAME) {
+      if (!meta) return true;
+      const tier = resolveTier(meta);
+      if (tier.orgLimit <= 0) return true;
+      const { req } = this.getRequestResponse(props.context);
+      const orgTracker = resolveOrgTracker(req as ThrottledRequest);
+      if (!orgTracker) return true;
+      return super.handleRequest({
+        ...props,
+        limit: tier.orgLimit,
+        ttl: tier.ttlMs,
+        blockDuration: tier.ttlMs,
+        getTracker: async () => orgTracker
+      });
+    }
+
+    if (!meta) return super.handleRequest(props);
+    const tier = resolveTier(meta);
+    return super.handleRequest({ ...props, limit: tier.limit, ttl: tier.ttlMs, blockDuration: tier.ttlMs });
+  }
+
+  /**
+   * Tiered keys start with "t=<tier>|" so the storage can apply the tier's
+   * Redis-outage policy. "tier"-scoped tiers and every org bucket share one
+   * key across all endpoints of the tier; "route"-scoped tiers keep the stock
+   * per-endpoint key.
+   */
+  protected override generateKey(context: ExecutionContext, suffix: string, name: string): string {
+    const meta = this.tierMetadata(context);
+    if (!meta) return super.generateKey(context, suffix, name);
+    const tier = resolveTier(meta);
+    if (name === ORG_THROTTLER_NAME || tier.scope === "tier") {
+      return tieredKey(meta.tier, sha256(`${meta.tier}-${name}-${suffix}`));
+    }
+    return tieredKey(meta.tier, super.generateKey(context, suffix, name));
   }
 }

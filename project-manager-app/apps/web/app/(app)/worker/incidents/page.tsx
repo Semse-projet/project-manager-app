@@ -2,15 +2,20 @@
 
 import Link from "next/link";
 import { useLanguage } from "../../../../lib/language-context";
-import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Plus, ChevronDown, Clock, RefreshCw, Inbox, ShieldAlert } from "lucide-react";
-import { HtmlInCanvasPanel, StatCard, StatusBadge } from "@semse/ui";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { AlertTriangle, Plus, Clock, RefreshCw, Inbox, ShieldAlert, CheckCircle2, Phone, ArrowLeft } from "lucide-react";
+import { ErrorState, HtmlInCanvasPanel, StatCard, StatusBadge } from "@semse/ui";
 import { fetchIncidents, createIncident, fetchMyJobs } from "../../../semse-api";
 import { NotificationBanner } from "../../../components/notifications/NotificationBanner";
+import { ActionErrorBanner, RetryButton } from "../../../components/feedback/ActionErrorBanner";
 
-type IncidentType     = "safety" | "damage" | "delay" | "material" | "other";
+type IncidentType = "safety" | "damage" | "delay" | "material" | "other";
 type IncidentSeverity = "low" | "medium" | "high" | "critical";
-type IncidentStatus   = "open" | "in_review" | "resolved";
+type IncidentStatus = "open" | "in_review" | "resolved";
+
+const TYPES: IncidentType[] = ["safety", "damage", "delay", "material", "other"];
+const SEVERITIES: IncidentSeverity[] = ["low", "medium", "high", "critical"];
+const STATUSES: IncidentStatus[] = ["open", "in_review", "resolved"];
 
 interface Incident {
   id: string;
@@ -25,73 +30,116 @@ interface Incident {
 }
 
 const SEV_COLOR: Record<IncidentSeverity, string> = {
-  low: "#6b7280", medium: "#fbbf24", high: "#f97316", critical: "var(--error)",
+  low: "var(--muted)", medium: "var(--warn)", high: "var(--accent)", critical: "var(--error)",
 };
-const SEV_LABEL: Record<IncidentSeverity, string> = {
-  low: "Baja", medium: "Media", high: "Alta", critical: "Crítica",
+const STATUS_VARIANT: Record<IncidentStatus, "warning" | "info" | "success"> = {
+  open: "warning", in_review: "info", resolved: "success",
 };
-const STATUS_MAP: Record<IncidentStatus, { variant: "warning" | "info" | "success"; label: string }> = {
-  open:      { variant: "warning", label: "Abierto"     },
-  in_review: { variant: "info",    label: "En revisión" },
-  resolved:  { variant: "success", label: "Resuelto"    },
-};
-const TYPE_LABEL: Record<IncidentType, string> = {
-  safety: "Seguridad", damage: "Daño", delay: "Retraso", material: "Material", other: "Otro",
-};
+
+const tint = (color: string, pct: number) => `color-mix(in srgb, ${color} ${pct}%, transparent)`;
 
 function rawToIncident(i: Record<string, unknown>, jobTitleMap: Record<string, string>): Incident {
   const jobId = String(i.jobId ?? "");
-  const sev   = String(i.severity ?? "medium").toLowerCase();
+  const sev = String(i.severity ?? "medium").toLowerCase();
   const status = String(i.status ?? "open").toLowerCase();
-  const type  = String(i.type ?? "other").toLowerCase();
+  const type = String(i.type ?? "other").toLowerCase();
   return {
-    id:         String(i.id ?? ""),
-    title:      String(i.title ?? "Incidencia"),
-    jobTitle:   jobTitleMap[jobId] ?? jobId,
+    id: String(i.id ?? ""),
+    title: String(i.title ?? ""),
+    jobTitle: jobTitleMap[jobId] ?? "",
     jobId,
-    type:       (["safety","damage","delay","material","other"].includes(type) ? type : "other") as IncidentType,
-    severity:   (["low","medium","high","critical"].includes(sev) ? sev : "medium") as IncidentSeverity,
-    status:     (["open","in_review","resolved"].includes(status) ? status : "open") as IncidentStatus,
-    reportedAt: typeof i.createdAt === "string" ? i.createdAt.slice(0, 16).replace("T", " ") : "",
+    type: ((TYPES as string[]).includes(type) ? type : "other") as IncidentType,
+    severity: ((SEVERITIES as string[]).includes(sev) ? sev : "medium") as IncidentSeverity,
+    status: ((STATUSES as string[]).includes(status) ? status : "open") as IncidentStatus,
+    reportedAt: typeof i.createdAt === "string" ? i.createdAt : "",
     description: String(i.description ?? ""),
   };
 }
 
-export default function WorkerIncidentsPage() {
-  const { t } = useLanguage();
-  const [incidents, setIncidents] = useState<Incident[]>([]);
-  const [loading, setLoading]     = useState(true);
-  const [showForm, setShowForm]   = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+// Abiertas primero; dentro de cada grupo, las más recientes arriba.
+function sortIncidents(list: Incident[]) {
+  const rank: Record<IncidentStatus, number> = { open: 0, in_review: 1, resolved: 2 };
+  return [...list].sort((a, b) => rank[a.status] - rank[b.status] || b.reportedAt.localeCompare(a.reportedAt));
+}
 
-  const [jobs, setJobs]           = useState<{ id: string; title: string }[]>([]);
+function formatDateTime(iso: string, language: string) {
+  const date = new Date(iso);
+  if (!iso || Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(language === "en" ? "en-US" : "es-ES", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+}
+
+const fieldStyle: React.CSSProperties = {
+  width: "100%", minHeight: "44px", padding: "10px 12px", borderRadius: "10px",
+  border: "1px solid var(--border)", background: "var(--bg)", color: "var(--ink)",
+  fontSize: "14px", boxSizing: "border-box",
+};
+const labelStyle: React.CSSProperties = { fontSize: "13px", fontWeight: 600, color: "var(--ink)", display: "block", marginBottom: "6px" };
+
+export default function WorkerIncidentsPage() {
+  const { t, language } = useLanguage();
+  const uid = useId();
+  const titleRef = useRef<HTMLInputElement>(null);
+  const [incidents, setIncidents] = useState<Incident[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [jobsError, setJobsError] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  // Se guardan claves, no texto traducido, para que sigan un cambio de idioma.
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [titleMissing, setTitleMissing] = useState(false);
+
+  const [jobs, setJobs] = useState<{ id: string; title: string }[]>([]);
   const [formJobId, setFormJobId] = useState("");
   const [formTitle, setFormTitle] = useState("");
-  const [formType, setFormType]   = useState<IncidentType>("other");
-  const [formSev, setFormSev]     = useState<IncidentSeverity>("medium");
-  const [formDesc, setFormDesc]   = useState("");
+  const [formType, setFormType] = useState<IncidentType>("other");
+  const [formSev, setFormSev] = useState<IncidentSeverity>("medium");
+  const [formDesc, setFormDesc] = useState("");
 
+  // Antes dependía de formJobId: cambiar de trabajo en el formulario recargaba toda la página.
   const load = useCallback(async () => {
     setLoading(true);
-    try {
-      const [rawInc, rawJobs] = await Promise.all([
-        fetchIncidents().catch(() => [] as Record<string, unknown>[]),
-        fetchMyJobs().catch(() => []),
-      ]);
-      const jobTitleMap: Record<string, string> = {};
-      for (const j of rawJobs) jobTitleMap[j.id] = j.title;
-      setJobs(rawJobs.map(j => ({ id: j.id, title: j.title })));
-      if (formJobId === "" && rawJobs.length > 0) setFormJobId(rawJobs[0].id);
-      setIncidents(rawInc.map(i => rawToIncident(i, jobTitleMap)));
-    } catch { /* keep empty */ }
+    setLoadError(false);
+    setJobsError(false);
+    const [incResult, jobsResult] = await Promise.allSettled([fetchIncidents(), fetchMyJobs()]);
+    const rawJobs = jobsResult.status === "fulfilled" ? jobsResult.value : [];
+    if (jobsResult.status === "rejected") setJobsError(true);
+    const jobTitleMap: Record<string, string> = {};
+    for (const j of rawJobs) jobTitleMap[j.id] = j.title;
+    setJobs(rawJobs.map((j) => ({ id: j.id, title: j.title })));
+    setFormJobId((current) => (current && rawJobs.some((j) => j.id === current) ? current : rawJobs[0]?.id ?? ""));
+    if (incResult.status === "fulfilled") {
+      setIncidents(sortIncidents(incResult.value.map((i) => rawToIncident(i, jobTitleMap))));
+    } else {
+      // Antes el fallo se tragaba y la lista aparecía vacía, como si no hubiera incidencias.
+      setLoadError(true);
+    }
     setLoading(false);
-  }, [formJobId]);
+  }, []);
 
   useEffect(() => { void load(); }, [load]);
 
-  async function handleSubmit() {
-    if (!formTitle.trim() || !formJobId || submitting) return;
+  useEffect(() => {
+    if (showForm) titleRef.current?.focus();
+  }, [showForm]);
+
+  function openForm() {
+    setNotice(null);
+    setSubmitError(null);
+    setTitleMissing(false);
+    setShowForm(true);
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (submitting) return;
+    if (!formTitle.trim()) {
+      setTitleMissing(true);
+      titleRef.current?.focus();
+      return;
+    }
+    if (!formJobId) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -102,150 +150,198 @@ export default function WorkerIncidentsPage() {
         severity: formSev,
         description: formDesc.trim() || undefined,
       });
-      setFormTitle(""); setFormDesc("");
+      setFormTitle("");
+      setFormDesc("");
+      setFormType("other");
+      setFormSev("medium");
       setShowForm(false);
+      setNotice("inc.sent");
       await load();
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "No se pudo enviar el reporte.");
+      // El formulario queda abierto con lo escrito para poder reintentar.
+      setSubmitError(err instanceof TypeError ? "mp.networkError" : "inc.submitError");
+    } finally {
+      setSubmitting(false);
     }
-    setSubmitting(false);
   }
 
-  const open     = incidents.filter(i => i.status === "open").length;
-  const inReview = incidents.filter(i => i.status === "in_review").length;
-  const resolved = incidents.filter(i => i.status === "resolved").length;
-  const critical = incidents.filter(i => i.severity === "critical" || i.severity === "high").length;
+  const open = incidents.filter((i) => i.status === "open").length;
+  const inReview = incidents.filter((i) => i.status === "in_review").length;
+  const resolved = incidents.filter((i) => i.status === "resolved").length;
+  const serious = incidents.filter((i) => i.status !== "resolved" && (i.severity === "critical" || i.severity === "high")).length;
+  const canReport = jobs.length > 0;
 
   return (
     <div style={{ maxWidth: "860px", margin: "0 auto" }}>
-      {/* Header */}
       <HtmlInCanvasPanel as="section" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "24px", flexWrap: "wrap", gap: "12px" }} canvasClassName="rounded-2xl" minHeight={82}>
         <div>
-          <Link href="/worker/dashboard" style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--muted)", fontSize: "12px", fontWeight: 600, textDecoration: "none", marginBottom: "8px" }}>
-            <span style={{ fontSize: "14px" }}>←</span> Dashboard
+          <Link href="/worker/dashboard" style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--muted)", fontSize: "13px", fontWeight: 600, textDecoration: "none", marginBottom: "8px", minHeight: "32px" }}>
+            <ArrowLeft size={14} aria-hidden="true" /> {t("inc.back")}
           </Link>
           <h1 style={{ fontSize: "22px", fontWeight: 800, color: "var(--ink)", marginBottom: "4px" }}>{t("page.incidents")}</h1>
-          <p style={{ fontSize: "13px", color: "var(--muted)" }}>Reporta y gestiona incidencias en tus trabajos activos</p>
+          <p style={{ fontSize: "14px", color: "var(--muted)" }}>{t("inc.subtitle")}</p>
         </div>
-        <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+        <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
           <NotificationBanner audience="worker" />
-          <button onClick={() => void load()} disabled={loading} style={{ padding: "8px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--surface)", color: "var(--muted)", cursor: "pointer", display: "flex" }} title="Recargar">
-            <RefreshCw size={15} className={loading ? "animate-spin" : undefined} />
+          <button type="button" onClick={() => void load()} disabled={loading} aria-label={t("inc.reload")} title={t("inc.reload")} style={{ width: "44px", height: "44px", borderRadius: "10px", border: "1px solid var(--border)", background: "var(--surface)", color: "var(--muted)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <RefreshCw size={16} aria-hidden="true" className={loading ? "animate-spin" : undefined} />
           </button>
-          <button onClick={() => setShowForm(v => !v)} style={{ display: "flex", alignItems: "center", gap: "6px", padding: "10px 16px", borderRadius: "10px", border: "none", background: "var(--brand)", color: "#fff", fontSize: "13px", fontWeight: 700, cursor: "pointer" }}>
-            <Plus size={15} /> Nueva incidencia
+          <button type="button" data-testid="inc-new" onClick={openForm} aria-expanded={showForm} aria-controls={`${uid}-form`} style={{ display: "flex", alignItems: "center", gap: "6px", minHeight: "44px", padding: "0 16px", borderRadius: "10px", border: "none", background: "var(--brand-fill)", color: "#fff", fontSize: "14px", fontWeight: 700, cursor: "pointer" }}>
+            <Plus size={16} aria-hidden="true" /> {t("inc.new")}
           </button>
         </div>
       </HtmlInCanvasPanel>
 
-      {/* Stats */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: "12px", marginBottom: "24px" }}>
-        <StatCard label="Abiertas"     value={open}     icon={AlertTriangle} color="amber"  loading={loading} />
-        <StatCard label="En revisión"  value={inReview}  icon={ShieldAlert}   color="blue"   loading={loading} />
-        <StatCard label="Resueltas"    value={resolved}  icon={AlertTriangle} color="green"  loading={loading} />
-        <StatCard label="Alta/Crítica" value={critical}  icon={AlertTriangle} color="red"    loading={loading} />
-      </div>
+      {notice && (
+        <div role="status" data-testid="inc-notice" style={{ display: "flex", alignItems: "center", gap: "10px", padding: "12px 14px", marginBottom: "16px", borderRadius: "12px", border: `1px solid ${tint("var(--ok)", 35)}`, background: tint("var(--ok)", 10), color: "var(--ink)", fontSize: "14px" }}>
+          <CheckCircle2 size={18} color="var(--ok)" aria-hidden="true" />
+          <span style={{ flex: 1 }}>{t(notice)}</span>
+          <button type="button" onClick={() => setNotice(null)} style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--surface)", color: "var(--muted)", fontSize: "13px", cursor: "pointer" }}>{t("inc.dismiss")}</button>
+        </div>
+      )}
 
-      {/* Form */}
+
       {showForm && (
-        <HtmlInCanvasPanel as="section" style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "12px", padding: "20px", marginBottom: "20px" }} canvasClassName="rounded-2xl" minHeight={320}>
-          <h2 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)", marginBottom: "16px" }}>Reportar incidencia</h2>
-          <div style={{ display: "grid", gap: "12px" }}>
-            {jobs.length > 0 && (
-              <div>
-                <label style={{ fontSize: "11px", fontWeight: 600, color: "var(--muted)", display: "block", marginBottom: "5px" }}>TRABAJO</label>
-                <div style={{ position: "relative" }}>
-                  <select value={formJobId} onChange={e => setFormJobId(e.target.value)} style={{ width: "100%", padding: "9px 28px 9px 12px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--ink)", fontSize: "13px", appearance: "none", outline: "none", cursor: "pointer" }}>
-                    {jobs.map(j => <option key={j.id} value={j.id}>{j.title}</option>)}
-                  </select>
-                  <ChevronDown size={12} style={{ position: "absolute", right: "8px", top: "50%", transform: "translateY(-50%)", color: "var(--muted)", pointerEvents: "none" }} />
-                </div>
-              </div>
-            )}
-            <div>
-              <label style={{ fontSize: "11px", fontWeight: 600, color: "var(--muted)", display: "block", marginBottom: "5px" }}>TÍTULO</label>
-              <input value={formTitle} onChange={e => setFormTitle(e.target.value)} placeholder="Describe brevemente el problema" style={{ width: "100%", padding: "9px 12px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--ink)", fontSize: "13px", outline: "none", boxSizing: "border-box" }} />
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-              <div>
-                <label style={{ fontSize: "11px", fontWeight: 600, color: "var(--muted)", display: "block", marginBottom: "5px" }}>TIPO</label>
-                <div style={{ position: "relative" }}>
-                  <select value={formType} onChange={e => setFormType(e.target.value as IncidentType)} style={{ width: "100%", padding: "9px 32px 9px 12px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--ink)", fontSize: "13px", appearance: "none", outline: "none", cursor: "pointer" }}>
-                    {Object.entries(TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                  </select>
-                  <ChevronDown size={13} style={{ position: "absolute", right: "10px", top: "50%", transform: "translateY(-50%)", color: "var(--muted)", pointerEvents: "none" }} />
-                </div>
-              </div>
-              <div>
-                <label style={{ fontSize: "11px", fontWeight: 600, color: "var(--muted)", display: "block", marginBottom: "5px" }}>SEVERIDAD</label>
-                <div style={{ position: "relative" }}>
-                  <select value={formSev} onChange={e => setFormSev(e.target.value as IncidentSeverity)} style={{ width: "100%", padding: "9px 32px 9px 12px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--ink)", fontSize: "13px", appearance: "none", outline: "none", cursor: "pointer" }}>
-                    {Object.entries(SEV_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                  </select>
-                  <ChevronDown size={13} style={{ position: "absolute", right: "10px", top: "50%", transform: "translateY(-50%)", color: "var(--muted)", pointerEvents: "none" }} />
-                </div>
+        <HtmlInCanvasPanel as="section" id={`${uid}-form`} aria-labelledby={`${uid}-form-title`} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "12px", padding: "20px", marginBottom: "20px" }} canvasClassName="rounded-2xl" minHeight={320}>
+          <h2 id={`${uid}-form-title`} style={{ fontSize: "16px", fontWeight: 700, color: "var(--ink)", marginBottom: "12px" }}>{t("inc.formTitle")}</h2>
+
+          <p data-testid="inc-emergency" style={{ display: "flex", alignItems: "flex-start", gap: "8px", padding: "10px 12px", marginBottom: "16px", borderRadius: "10px", background: tint("var(--error)", 8), border: `1px solid ${tint("var(--error)", 25)}`, color: "var(--ink)", fontSize: "13px", lineHeight: 1.45 }}>
+            <Phone size={16} color="var(--error)" aria-hidden="true" style={{ flexShrink: 0, marginTop: "1px" }} />
+            <span>{t("inc.emergency")}</span>
+          </p>
+
+          {!canReport ? (
+            <div data-testid="inc-no-jobs" style={{ padding: "8px 0" }}>
+              <p style={{ fontSize: "14px", color: "var(--ink)", fontWeight: 600 }}>{t(jobsError ? "inc.jobsError" : "inc.noJobs")}</p>
+              <p style={{ fontSize: "13px", color: "var(--muted)", marginTop: "4px" }}>{t(jobsError ? "inc.jobsErrorBody" : "inc.noJobsBody")}</p>
+              <div style={{ display: "flex", gap: "8px", marginTop: "12px", flexWrap: "wrap" }}>
+                {jobsError && <RetryButton onRetry={() => void load()} label={t("mp.retry")} />}
+                <button type="button" onClick={() => setShowForm(false)} style={{ minHeight: "44px", padding: "0 16px", borderRadius: "10px", border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", fontSize: "14px", fontWeight: 600, cursor: "pointer" }}>{t("inc.cancel")}</button>
               </div>
             </div>
-            <div>
-              <label style={{ fontSize: "11px", fontWeight: 600, color: "var(--muted)", display: "block", marginBottom: "5px" }}>DESCRIPCIÓN</label>
-              <textarea value={formDesc} onChange={e => setFormDesc(e.target.value)} rows={3} placeholder="Detalla qué ocurrió, cuándo y el impacto estimado" style={{ width: "100%", padding: "9px 12px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--ink)", fontSize: "13px", outline: "none", resize: "vertical", boxSizing: "border-box" }} />
-            </div>
-            {submitError && <p style={{ fontSize: "12px", color: "var(--error)" }}>{submitError}</p>}
-            <div style={{ display: "flex", gap: "8px" }}>
-              <button onClick={() => setShowForm(false)} style={{ flex: 1, padding: "10px", borderRadius: "8px", border: "1px solid var(--border)", background: "transparent", color: "var(--muted)", fontSize: "13px", fontWeight: 600, cursor: "pointer" }}>Cancelar</button>
-              <button onClick={() => void handleSubmit()} disabled={submitting || !formTitle.trim()} style={{ flex: 1, padding: "10px", borderRadius: "8px", border: "none", background: "var(--brand)", color: "#fff", fontSize: "13px", fontWeight: 700, cursor: "pointer", opacity: submitting ? 0.7 : 1 }}>
-                {submitting ? "Enviando…" : "Enviar reporte"}
-              </button>
-            </div>
-          </div>
+          ) : (
+            <form noValidate onSubmit={(e) => void handleSubmit(e)} style={{ display: "grid", gap: "14px" }}>
+              <div>
+                <label htmlFor={`${uid}-job`} style={labelStyle}>{t("inc.field.job")}</label>
+                <select id={`${uid}-job`} data-testid="inc-job" value={formJobId} onChange={(e) => setFormJobId(e.target.value)} style={fieldStyle}>
+                  {jobs.map((j) => <option key={j.id} value={j.id}>{j.title}</option>)}
+                </select>
+              </div>
+              <div>
+                <label htmlFor={`${uid}-title`} style={labelStyle}>{t("inc.field.title")} *</label>
+                <input
+                  id={`${uid}-title`}
+                  ref={titleRef}
+                  data-testid="inc-title"
+                  value={formTitle}
+                  onChange={(e) => { setFormTitle(e.target.value); if (e.target.value.trim()) setTitleMissing(false); }}
+                  placeholder={t("inc.titlePlaceholder")}
+                  required
+                  aria-invalid={titleMissing}
+                  aria-describedby={titleMissing ? `${uid}-title-error` : undefined}
+                  style={{ ...fieldStyle, borderColor: titleMissing ? "var(--error)" : "var(--border)" }}
+                />
+                {titleMissing && <p id={`${uid}-title-error`} data-testid="inc-title-error" style={{ fontSize: "13px", color: "var(--error)", marginTop: "6px" }}>{t("inc.titleRequired")}</p>}
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "12px" }}>
+                <div>
+                  <label htmlFor={`${uid}-type`} style={labelStyle}>{t("inc.field.type")}</label>
+                  <select id={`${uid}-type`} value={formType} onChange={(e) => setFormType(e.target.value as IncidentType)} style={fieldStyle}>
+                    {TYPES.map((k) => <option key={k} value={k}>{t(`inc.type.${k}`)}</option>)}
+                  </select>
+                </div>
+                <fieldset style={{ border: "none", margin: 0, padding: 0, minWidth: 0 }}>
+                  <legend style={labelStyle}>{t("inc.field.severity")}</legend>
+                  <div style={{ display: "flex", gap: "6px" }}>
+                    {SEVERITIES.map((k) => {
+                      const active = formSev === k;
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          aria-pressed={active}
+                          data-testid={`inc-sev-${k}`}
+                          onClick={() => setFormSev(k)}
+                          style={{ flex: "1 1 0", minWidth: 0, minHeight: "44px", padding: "0 4px", borderRadius: "10px", border: `1px solid ${active ? SEV_COLOR[k] : "var(--border)"}`, background: active ? tint(SEV_COLOR[k], 14) : "var(--bg)", color: active ? SEV_COLOR[k] : "var(--muted)", fontSize: "13px", fontWeight: 700, cursor: "pointer" }}
+                        >
+                          {t(`inc.sev.${k}`)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              </div>
+              <div>
+                <label htmlFor={`${uid}-desc`} style={labelStyle}>{t("inc.field.description")}</label>
+                <textarea id={`${uid}-desc`} value={formDesc} onChange={(e) => setFormDesc(e.target.value)} rows={3} placeholder={t("inc.descriptionPlaceholder")} style={{ ...fieldStyle, resize: "vertical" }} />
+              </div>
+              <ActionErrorBanner message={submitError ? t(submitError) : null} onDismiss={() => setSubmitError(null)} />
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <button type="button" onClick={() => setShowForm(false)} style={{ flex: "1 1 140px", minHeight: "44px", borderRadius: "10px", border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", fontSize: "14px", fontWeight: 600, cursor: "pointer" }}>{t("inc.cancel")}</button>
+                <button type="submit" data-testid="inc-submit" disabled={submitting} style={{ flex: "1 1 140px", minHeight: "44px", borderRadius: "10px", border: "none", background: "var(--brand-fill)", color: "#fff", fontSize: "14px", fontWeight: 700, cursor: submitting ? "wait" : "pointer", opacity: submitting ? 0.7 : 1 }}>
+                  {submitting ? t("inc.sending") : t("inc.send")}
+                </button>
+              </div>
+            </form>
+          )}
         </HtmlInCanvasPanel>
       )}
 
-      {/* List */}
-      <HtmlInCanvasPanel as="section" canvasClassName="rounded-2xl" minHeight={300}>
-        <h2 style={{ fontSize: "14px", fontWeight: 700, color: "var(--ink)", marginBottom: "12px" }}>Historial de incidencias</h2>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: "12px", marginBottom: "24px" }}>
+        <StatCard label={t("inc.kpi.open")} value={loadError ? "—" : open} icon={AlertTriangle} color="amber" loading={loading} />
+        <StatCard label={t("inc.kpi.inReview")} value={loadError ? "—" : inReview} icon={ShieldAlert} color="blue" loading={loading} />
+        <StatCard label={t("inc.kpi.resolved")} value={loadError ? "—" : resolved} icon={CheckCircle2} color="green" loading={loading} />
+        <StatCard label={t("inc.kpi.serious")} value={loadError ? "—" : serious} icon={AlertTriangle} color="red" loading={loading} />
+      </div>
+
+      <HtmlInCanvasPanel as="section" aria-busy={loading} aria-labelledby={`${uid}-history`} canvasClassName="rounded-2xl" minHeight={300}>
+        <h2 id={`${uid}-history`} style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)", marginBottom: "12px" }}>{t("inc.history")}</h2>
         {loading ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-            {[1,2,3].map(i => <div key={i} style={{ height: "72px", borderRadius: "10px", background: "var(--raised)", animation: "pulse 1.5s ease-in-out infinite" }} />)}
+          <div role="status" aria-label={t("inc.loading")} style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            {[1, 2, 3].map((i) => <div key={i} style={{ height: "72px", borderRadius: "10px", background: "var(--raised)", animation: "pulse 1.5s ease-in-out infinite" }} />)}
           </div>
+        ) : loadError ? (
+          <ErrorState message={t("inc.loadError")} action={<RetryButton onRetry={() => void load()} label={t("mp.retry")} />} />
         ) : incidents.length === 0 ? (
-          <div style={{ padding: "48px 24px", textAlign: "center" }}>
-            <Inbox size={32} style={{ color: "var(--faint)", margin: "0 auto 12px" }} />
-            <p style={{ fontSize: "14px", fontWeight: 600, color: "var(--muted)" }}>Sin incidencias reportadas</p>
-            <p style={{ fontSize: "12px", color: "var(--faint)", marginTop: "4px" }}>Usa el botón de arriba si detectas un problema en obra.</p>
+          <div data-testid="inc-empty" style={{ padding: "48px 24px", textAlign: "center" }}>
+            <Inbox size={32} aria-hidden="true" style={{ color: "var(--faint)", margin: "0 auto 12px" }} />
+            <p style={{ fontSize: "15px", fontWeight: 700, color: "var(--ink)" }}>{t("inc.emptyTitle")}</p>
+            <p style={{ fontSize: "13px", color: "var(--muted)", marginTop: "4px" }}>{t("inc.emptyBody")}</p>
           </div>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-            {incidents.map(inc => {
-              const s = STATUS_MAP[inc.status];
+          <ul style={{ display: "flex", flexDirection: "column", gap: "8px", listStyle: "none", margin: 0, padding: 0 }}>
+            {incidents.map((inc) => {
+              const color = SEV_COLOR[inc.severity];
+              const when = formatDateTime(inc.reportedAt, language);
               return (
-                <div key={inc.id} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "12px", padding: "14px 16px" }}>
+                <li key={inc.id} data-testid={`inc-${inc.id}`} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderLeft: `4px solid ${color}`, borderRadius: "12px", padding: "14px 16px" }}>
                   <div style={{ display: "flex", alignItems: "flex-start", gap: "12px" }}>
-                    <div style={{ width: "36px", height: "36px", borderRadius: "10px", background: `${SEV_COLOR[inc.severity]}18`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                      <AlertTriangle size={16} color={SEV_COLOR[inc.severity]} />
+                    <div style={{ width: "36px", height: "36px", borderRadius: "10px", background: tint(color, 12), display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                      <AlertTriangle size={16} color={color} aria-hidden="true" />
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "2px", flexWrap: "wrap" }}>
-                        <p style={{ fontSize: "13px", fontWeight: 700, color: "var(--ink)" }}>{inc.title}</p>
-                        <span style={{ fontSize: "10px", fontWeight: 700, padding: "2px 6px", borderRadius: "4px", background: `${SEV_COLOR[inc.severity]}18`, color: SEV_COLOR[inc.severity] }}>{SEV_LABEL[inc.severity].toUpperCase()}</span>
-                        <StatusBadge variant={s.variant} text={s.label} size="sm" />
+                      <h3 style={{ fontSize: "14px", fontWeight: 700, color: "var(--ink)", margin: 0, overflowWrap: "anywhere" }}>{inc.title || t("inc.untitled")}</h3>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "6px", flexWrap: "wrap" }}>
+                        <span style={{ fontSize: "11px", fontWeight: 700, padding: "2px 8px", borderRadius: "999px", background: tint(color, 14), color }}>
+                          {t("inc.severityPrefix")} {t(`inc.sev.${inc.severity}`)}
+                        </span>
+                        <StatusBadge variant={STATUS_VARIANT[inc.status]} text={t(`inc.status.${inc.status}`)} size="sm" />
                       </div>
-                      <p style={{ fontSize: "11px", color: "var(--muted)", marginBottom: "4px" }}>
-                        {inc.jobTitle}
-                        {inc.type ? ` · ${TYPE_LABEL[inc.type]}` : ""}
+                      <p style={{ fontSize: "13px", color: "var(--muted)", marginTop: "6px" }}>
+                        {inc.jobTitle || t("inc.unknownJob")} · {t(`inc.type.${inc.type}`)}
                       </p>
-                      {inc.description && <p style={{ fontSize: "12px", color: "var(--faint)" }}>{inc.description}</p>}
-                      {inc.reportedAt && (
-                        <p style={{ fontSize: "11px", color: "var(--faint)", marginTop: "4px", display: "flex", alignItems: "center", gap: "4px" }}>
-                          <Clock size={10} /> {inc.reportedAt}
+                      {inc.description && <p style={{ fontSize: "13px", color: "var(--ink)", marginTop: "4px", lineHeight: 1.45 }}>{inc.description}</p>}
+                      {when && (
+                        <p style={{ fontSize: "12px", color: "var(--muted)", marginTop: "6px", display: "flex", alignItems: "center", gap: "4px" }}>
+                          <Clock size={11} aria-hidden="true" /> <time dateTime={inc.reportedAt}>{when}</time>
                         </p>
                       )}
                     </div>
                   </div>
-                </div>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
       </HtmlInCanvasPanel>
     </div>

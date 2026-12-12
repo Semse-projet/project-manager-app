@@ -6,11 +6,13 @@ import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { parseWithSchema } from "../../common/zod-validation.js";
 import { PushNotificationsService } from "./push-notifications.service.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 @Controller("v1/push")
 export class PushNotificationsController {
   constructor(private readonly service: PushNotificationsService) {}
 
+  @TenantCapability("notifications.ops")
   @Post("register")
   @AuthenticatedAccess("Authenticated users may register a push token for their own device.")
   async register(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
@@ -23,6 +25,7 @@ export class PushNotificationsController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("notifications.ops")
   @Delete("register/:deviceId")
   @AuthenticatedAccess("Authenticated users may unregister a push token for their own device.")
   async unregister(

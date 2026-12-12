@@ -11,6 +11,7 @@ import { LaborEngineService } from "./labor-engine.service.js";
 import { LaborChatService, parseCronosLocale } from "./labor-chat.service.js";
 import { parseSummaryTimeZone } from "./labor-summary-timezone.js";
 import { parseNonNegativeInt, parsePositiveInt } from "../../common/parse-query.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 function actor(req: { headers?: Record<string, unknown> }) {
   return resolveRequestContext(req);
@@ -58,6 +59,7 @@ export class LaborEngineController {
 
   /** Read-only, worker-scoped (field-ops:read) — never the full admin
    * settings blob, only the proximity radius/cooldown the tracker needs. */
+  @TenantCapability("fieldops.time")
   @Get("proximity-config")
   @RequirePermissions("field-ops:read")
   async getProximityConfig(@Req() req: { headers?: Record<string, unknown> }) {
@@ -147,6 +149,7 @@ export class LaborEngineController {
 
   // ── Timer (realtime) ──────────────────────────────────────────────────────
 
+  @TenantCapability("fieldops.time")
   @Get("timer/active")
   @RequirePermissions("field-ops:read")
   async getActive(@Req() req: { headers?: Record<string, unknown> }) {
@@ -155,6 +158,7 @@ export class LaborEngineController {
     return ok(rid(req), data);
   }
 
+  @TenantCapability("fieldops.time")
   @Post("timer/start")
   @RequirePermissions("field-ops:write")
   async startTimer(
@@ -178,6 +182,7 @@ export class LaborEngineController {
     return ok(rid(req), data);
   }
 
+  @TenantCapability("fieldops.time")
   @Post("timer/:id/pause")
   @Patch("timer/:id/pause")
   @RequirePermissions("field-ops:write")
@@ -190,6 +195,7 @@ export class LaborEngineController {
     return ok(rid(req), data);
   }
 
+  @TenantCapability("fieldops.time")
   @Post("timer/:id/resume")
   @Patch("timer/:id/resume")
   @RequirePermissions("field-ops:write")
@@ -202,6 +208,7 @@ export class LaborEngineController {
     return ok(rid(req), data);
   }
 
+  @TenantCapability("fieldops.time")
   @Post("timer/:id/stop")
   @Patch("timer/:id/stop")
   @RequirePermissions("field-ops:write")
@@ -216,6 +223,7 @@ export class LaborEngineController {
     return ok(rid(req), data);
   }
 
+  @TenantCapability("fieldops.evidence.text")
   @Post("timer/:id/notes")
   @Patch("timer/:id/notes")
   @RequirePermissions("field-ops:write")
@@ -260,6 +268,7 @@ export class LaborEngineController {
 
   // ── Manual entries ────────────────────────────────────────────────────────
 
+  @TenantCapability("fieldops.time")
   @Post("entries/manual")
   @RequirePermissions("field-ops:write")
   async createManual(
@@ -289,6 +298,7 @@ export class LaborEngineController {
     return ok(rid(req), data);
   }
 
+  @TenantCapability("fieldops.time")
   @Get("entries")
   @RequirePermissions("field-ops:read")
   async listEntries(
@@ -316,6 +326,7 @@ export class LaborEngineController {
 
   // ── Summaries ─────────────────────────────────────────────────────────────
 
+  @TenantCapability("fieldops.time")
   @Get("summary/week")
   @RequirePermissions("field-ops:read")
   async weeklySummary(
@@ -329,6 +340,7 @@ export class LaborEngineController {
     return ok(rid(req), data);
   }
 
+  @TenantCapability("fieldops.time")
   @Get("summary/month")
   @RequirePermissions("field-ops:read")
   async monthlySummary(

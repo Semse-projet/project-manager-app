@@ -101,18 +101,31 @@ export function accumulateLaborBuckets(
   };
 }
 
-export function weekBoundsInZone(timeZone: string, weekOffset = 0, now = new Date()): { from: Date; to: Date } {
+/** Día de la semana (0 = domingo … 6 = sábado) de `date` en la zona IANA. */
+export function weekdayInZone(date: Date, timeZone: string): number {
+  const weekday = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" }).format(date);
+  return WEEKDAY_INDEX[weekday] ?? 0;
+}
+
+/**
+ * Límites de la semana en la zona IANA. `weekStartsOn` (0 = domingo … 6 = sábado)
+ * es el inicio de semana del perfil horario (V-03 de labor.weekly-reconciliation):
+ * por defecto lunes, el comportamiento anterior para todos los lectores actuales.
+ */
+export function weekBoundsInZone(timeZone: string, weekOffset = 0, now = new Date(), weekStartsOn = 1): { from: Date; to: Date } {
+  if (!Number.isInteger(weekStartsOn) || weekStartsOn < 0 || weekStartsOn > 6) {
+    throw new RangeError("weekStartsOn must be an integer between 0 and 6");
+  }
   const today = calendarDayKey(now, timeZone);
   const [year, month, day] = today.split("-").map(Number);
-  const weekday = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" }).format(now);
-  const sinceMonday = ((WEEKDAY_INDEX[weekday] ?? 0) + 6) % 7;
-  const monday = new Date(Date.UTC(year, month - 1, day));
-  monday.setUTCDate(monday.getUTCDate() - sinceMonday + weekOffset * 7);
-  const sunday = new Date(monday);
-  sunday.setUTCDate(monday.getUTCDate() + 6);
+  const sinceStart = (weekdayInZone(now, timeZone) - weekStartsOn + 7) % 7;
+  const first = new Date(Date.UTC(year, month - 1, day));
+  first.setUTCDate(first.getUTCDate() - sinceStart + weekOffset * 7);
+  const last = new Date(first);
+  last.setUTCDate(first.getUTCDate() + 6);
   return {
-    from: zonedDateTimeToUtc(monday.getUTCFullYear(), monday.getUTCMonth() + 1, monday.getUTCDate(), 0, 0, 0, 0, timeZone),
-    to: zonedDateTimeToUtc(sunday.getUTCFullYear(), sunday.getUTCMonth() + 1, sunday.getUTCDate(), 23, 59, 59, 999, timeZone),
+    from: zonedDateTimeToUtc(first.getUTCFullYear(), first.getUTCMonth() + 1, first.getUTCDate(), 0, 0, 0, 0, timeZone),
+    to: zonedDateTimeToUtc(last.getUTCFullYear(), last.getUTCMonth() + 1, last.getUTCDate(), 23, 59, 59, 999, timeZone),
   };
 }
 
@@ -175,7 +188,8 @@ function timeZoneOffsetMs(instant: Date, timeZone: string): number {
   return asUtc - instantUtc;
 }
 
-function zonedDateTimeToUtc(
+/** Convierte una hora de reloj local de la zona IANA en el instante UTC. */
+export function zonedDateTimeToUtc(
   year: number,
   month: number,
   day: number,

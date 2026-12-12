@@ -11,6 +11,7 @@
  */
 
 import { useState } from "react";
+import { useLanguage } from "@/lib/language-context";
 import {
   CheckCircle, XCircle, Clock, Camera, FileText, AlertTriangle,
   ChevronDown, ChevronUp, DollarSign, Eye, MessageSquare,
@@ -127,13 +128,13 @@ function EvidenceChecklist({ items, required }: { items?: EvidenceItem[]; requir
 function PaymentReadinessBar({ readiness }: { readiness?: PaymentReadiness }) {
   if (!readiness || readiness === "not_ready") return null;
   const colors = {
-    ready_to_release: "border-ok/40 bg-ok/10 text-ok",
+    ready_to_release: "border-warn/40 bg-warn/10 text-warn",
     released:         "border-ok/40 bg-ok/10 text-ok",
     held:             "border-warn/40 bg-warn/10 text-warn",
     disputed:         "border-error/40 bg-error/10 text-error",
   };
   const labels = {
-    ready_to_release: "✓ Pago listo para liberar",
+    ready_to_release: "Hito aprobado · Consulta el estado del pago",
     released:         "✓ Pago liberado",
     held:             "⚠ Pago retenido",
     disputed:         "⚠ Pago en disputa",
@@ -146,6 +147,7 @@ function PaymentReadinessBar({ readiness }: { readiness?: PaymentReadiness }) {
 }
 
 export function MilestoneTrackerCard({ milestone, role, onAction, className = "" }: Props) {
+  const { t } = useLanguage();
   // What actions are available based on role + status
   const inReview         = milestone.status === "SUBMITTED" || milestone.status === "AWAITING_REVIEW";
   const canSubmit        = role === "professional" && milestone.status === "DRAFT";
@@ -219,9 +221,6 @@ export function MilestoneTrackerCard({ milestone, role, onAction, className = ""
 
         <div className="flex-shrink-0 text-right">
           <div className="text-sm font-bold text-ink">{money(milestone.amount)}</div>
-          {milestone.paymentReadiness === "ready_to_release" && (
-            <div className="text-xs text-ok">Listo para pagar</div>
-          )}
         </div>
 
         {(hasEvidence || hasActions || milestone.clientNote) && (
@@ -281,7 +280,7 @@ export function MilestoneTrackerCard({ milestone, role, onAction, className = ""
                 ¿Aprobar «{milestone.title}» por {money(milestone.amount)}?
               </p>
               <p className="text-xs text-muted">
-                Confirmas que el trabajo de este hito está terminado. Con la aprobación, el pago queda habilitado para liberarse al profesional y no se puede deshacer desde aquí.
+                {t("clientMilestones.approvalConfirm")}
               </p>
               {hasEvidence && !evidenceComplete && (
                 <p className="text-xs font-semibold text-warn">Ojo: todavía falta evidencia obligatoria. Si tienes dudas, pide cambios en lugar de aprobar.</p>
