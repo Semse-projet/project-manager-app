@@ -7,6 +7,7 @@ import { ThrottlerModule } from "@nestjs/throttler";
 import { HealthController } from "./modules/health/health.controller.js";
 import { ForgeModule } from "./modules/forge/forge.module.js";
 import { AuthGuard } from "./common/auth.guard.js";
+import { TenantCapabilityGuard } from "./common/tenant-capability.guard.js";
 import { RbacGuard } from "./common/rbac.guard.js";
 import { SemseThrottlerGuard } from "./common/semse-throttler.guard.js";
 import { createThrottlerStorage } from "./common/redis-throttler.storage.js";
@@ -193,6 +194,8 @@ const repoRoot = path.resolve(apiDir, "..", "..");
     { provide: APP_GUARD, useClass: SemseThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: RbacGuard },
+    // T-02: solo deniega; sin efecto si SEMSE_CAPABILITY_RESTRICTED_TENANT_IDS está vacía.
+    { provide: APP_GUARD, useClass: TenantCapabilityGuard },
     ReadinessService
   ]
 })
