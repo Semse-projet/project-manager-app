@@ -5,7 +5,7 @@ import { applyDictationTranscript, dictationCopy, dictationLocale } from "@semse
 import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { messageNeedsProjectPicker, pickerJobs, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { continuePrompt, parsePrometeoHtml, prometeoReplyWasCutOff, type PrometeoHtmlNode } from "@semse/shared/prometeo-html";
-import { canonicalPrometeoMessage, prometeoCopyText, shouldFollowTranscript } from "@semse/shared/prometeo-message";
+import { canonicalPrometeoMessage, prometeoCopyText, prometeoJobIdFromHref, shouldFollowTranscript } from "@semse/shared/prometeo-message";
 import { buildPrometeoPdf, plainPrometeoText } from "@semse/shared/prometeo-pdf";
 import { groundingMarks } from "@semse/shared/prometeo-grounding";
 import { preferenceChangeFromMessage, preferenceSummary, type AssistantPreferencePatch } from "@semse/shared/prometeo-preferences";
@@ -128,9 +128,9 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     : { plain: "Copiar texto", markdown: "Copiar Markdown", whatsapp: "Copiar para WhatsApp", email: "Copiar para email", block: "Copiar", thinking: "Escribiendo…" };
   const shareCopy = (value: string) => { if (value.trim()) void Share.share({ message: value }); };
   const openHref = (href: string) => {
-    const job = href.match(/\/jobs\/([^/?#]+)/);
-    if (job?.[1]) {
-      navigation.getParent()?.navigate("Jobs", { screen: "JobDetail", params: { jobId: decodeURIComponent(job[1]) } });
+    const jobId = prometeoJobIdFromHref(href);
+    if (jobId) {
+      navigation.getParent()?.navigate("Jobs", { screen: "JobDetail", params: { jobId } });
       return;
     }
     if (/^https?:\/\//i.test(href)) void Linking.openURL(href);
@@ -287,12 +287,35 @@ function renderHtmlNode(node: PrometeoHtmlNode, key: number, styles: ReturnType<
     const plain = nodeText(node);
     return <View key={key}><Text style={styles.responseText}>{plain}</Text><Pressable accessibilityRole="button" accessibilityLabel={copyLabel} onPress={() => onCopy(plain)}><Text style={styles.link}>{copyLabel}</Text></Pressable></View>;
   }
-  if (node.tag === "table") {
-    return <View key={key}>{children}</View>;
-  }
-  if (node.tag === "tr") return <View key={key} style={styles.memoryRow}>{children}</View>;
+  if (node.tag === "table") return <View key={key}>{renderLabeledTable(node, styles)}</View>;
   if (node.tag === "h2" || node.tag === "strong") return <Text key={key} style={[styles.responseText, { fontWeight: "800" }]}>{children}</Text>;
   return <View key={key}>{children}</View>;
+}
+function renderLabeledTable(table: Extract<PrometeoHtmlNode, { type: "element" }>, styles: ReturnType<typeof buildStyles>): ReactNode {
+  const rows: PrometeoHtmlNode[][] = [];
+  const walk = (node: PrometeoHtmlNode) => {
+    if (node.type !== "element") return;
+    if (node.tag === "tr") {
+      rows.push(node.children.filter((child): child is Extract<PrometeoHtmlNode, { type: "element" }> => child.type === "element" && (child.tag === "th" || child.tag === "td")));
+      return;
+    }
+    node.children.forEach(walk);
+  };
+  walk(table);
+  const header = (rows[0] ?? []).map((cell) => nodeText(cell).replace(/\s+/g, " ").trim());
+  const body = rows.slice(1);
+  const lines = body.length === 0
+    ? [<Text key="head" style={styles.responseText}>{header.join(" · ")}</Text>]
+    : body.map((row, rowIndex) => (
+      <Text key={rowIndex} style={styles.responseText}>
+        {row.map((cell, cellIndex) => {
+          const value = nodeText(cell).replace(/\s+/g, " ").trim();
+          const label = header[cellIndex];
+          return `${cellIndex > 0 ? " · " : ""}${label ? `${label}: ` : ""}${value}`;
+        }).join("")}
+      </Text>
+    ));
+  return lines;
 }
 function nodeText(node: PrometeoHtmlNode): string {
   if (node.type === "text") return node.text;

@@ -874,7 +874,7 @@ export function AgentChatPanel() {
     el.scrollTop = el.scrollHeight;
   }, [messages]);
   useEffect(() => {
-    if (!revealing) return;
+    if (agentPanelMode !== "open" || !revealing) return;
     let frame = 0;
     const tick = () => {
       const el = transcriptRef.current;
@@ -883,7 +883,7 @@ export function AgentChatPanel() {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [revealing]);
+  }, [agentPanelMode, revealing]);
   function handleChatAction(action: ChatActionView, messageIndex: number) {
     const key = `${messages[messageIndex]?.id}:${action.id}`;
     if (usedChatActions.has(key)) return;

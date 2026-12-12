@@ -7,6 +7,7 @@ import {
   decoratePrometeoReply,
   nextStreamCursor,
   prometeoCopyText,
+  prometeoJobIdFromHref,
   shouldAnimateReply,
   shouldFollowTranscript,
   streamingPresent,
@@ -101,6 +102,18 @@ test("un stream corto cierra la tabla, la lista y el bloque de código sin corta
   assert.equal(shouldAnimateReply("x".repeat(81)), true);
 });
 
+test("una URL con jobId no anida otro enlace y no se abre como trabajo interno", () => {
+  const source = `Ver https://example.com/obra?jobId=${JOB} y el trabajo ${JOB}`;
+  const message = canonicalPrometeoMessage(source);
+  assert.equal((message.emailHtml.match(/<a\b/gi) ?? []).length, 2);
+  assert.equal(message.emailHtml.includes("<a href=\"<a"), false);
+  assert.match(message.emailHtml, new RegExp(`href="https://example.com/obra\\?jobId=${JOB}"`));
+  assert.match(message.emailHtml, new RegExp(`href="/jobs/${JOB}"`));
+  assert.equal(prometeoJobIdFromHref(`https://example.com/jobs/${JOB}`), null);
+  assert.equal(prometeoJobIdFromHref(`/jobs/${JOB}`), JOB);
+  assert.equal(prometeoJobIdFromHref(`/worker/jobs/${JOB}/evidence`), JOB);
+});
+
 test("el autoscroll no persigue a quien subió a leer", () => {
   assert.equal(shouldFollowTranscript(0), true);
   assert.equal(shouldFollowTranscript(72), true);
@@ -116,6 +129,9 @@ test("web y móvil reutilizan el formato, la continuación y no abren el chat so
   const jobs = readFileSync(new URL("apps/mobile/src/screens/worker/JobsListScreen.tsx", root), "utf8");
   assert.match(panel, /canonicalPrometeoMessage/);
   assert.match(panel, /shouldFollowTranscript/);
+  assert.match(panel, /agentPanelMode !== "open"/);
+  assert.match(mobile, /prometeoJobIdFromHref/);
+  assert.match(mobile, /renderLabeledTable/);
   assert.match(panel, /prometeo\.continuation\.continue/);
   assert.match(panel, /prometeo\.continuation\.regenerate/);
   assert.match(reply, /prometeo\.copy\.whatsapp/);

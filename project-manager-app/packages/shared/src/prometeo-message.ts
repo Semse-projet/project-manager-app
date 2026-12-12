@@ -104,6 +104,13 @@ export function shouldFollowTranscript(distanceFromBottom: number, threshold = 7
   return distanceFromBottom <= threshold;
 }
 
+/** Id de trabajo solo en una ruta interna. Una URL absoluta, aunque contenga `/jobs/`, no cuenta. */
+export function prometeoJobIdFromHref(href: string): string | null {
+  if (!href.startsWith("/") || href.startsWith("//")) return null;
+  const match = /^\/(?:client\/jobs|worker\/jobs|jobs)\/([^/?#]+)/.exec(href);
+  return match?.[1] ? decodeURIComponent(match[1]) : null;
+}
+
 function closeMarkdownPartial(source: string): string {
   const lines = source.split("\n");
   const last = lines[lines.length - 1] ?? "";
@@ -167,8 +174,13 @@ function linkifyPlain(text: string, mode: "html" | "md"): string {
     const linked = anchor(decoded, mode === "html" ? trimmed : decoded);
     return linked === decoded ? `${trimmed}${tail}` : `${linked}${tail}`;
   });
-  next = next.replace(JOB_MENTION, (_all, word: string, gap: string, id: string) => `${word}${gap}${anchor(`/jobs/${id}`, id)}`);
-  return next;
+  const generated: string[] = [];
+  const masked = next.replace(mode === "html" ? /<a\b[^>]*>[\s\S]*?<\/a>/gi : /\[[^\]]*\]\([^)\s]+\)/g, (token) => {
+    generated.push(token);
+    return `\u0001${generated.length - 1}\u0001`;
+  });
+  const mentioned = masked.replace(JOB_MENTION, (_all, word: string, gap: string, id: string) => `${word}${gap}${anchor(`/jobs/${id}`, id)}`);
+  return mentioned.replace(/\u0001(\d+)\u0001/g, (_all, index: string) => generated[Number(index)] ?? "");
 }
 
 function blocksFromHtml(nodes: PrometeoHtmlNode[]): Block[] {
