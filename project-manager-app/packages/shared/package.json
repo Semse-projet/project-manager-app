@@ -20,6 +20,11 @@
       "types": "./dist/prometeo-suggestions.d.ts",
       "import": "./dist/prometeo-suggestions.js",
       "default": "./dist/prometeo-suggestions.js"
+    },
+    "./prometeo-dictation": {
+      "types": "./dist/prometeo-dictation.d.ts",
+      "import": "./dist/prometeo-dictation.js",
+      "default": "./dist/prometeo-dictation.js"
     }
   },
   "scripts": {
