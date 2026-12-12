@@ -13,6 +13,8 @@ const REQUIRED = [
   "voice-dictation",
   "project-picker",
   "reply-continuation",
+  "session-recap",
+  "pdf-export",
 ];
 
 test("el manifiesto nombra las capacidades que ya existen y cabe en el presupuesto", () => {

@@ -17,7 +17,7 @@ export function chatWithPrometeo(input: PrometeoChatRequest): Promise<PrometeoCh
   return apiFetch<PrometeoChatResponse>("/v1/ai-models/prometeo/chat", { method: "POST", body: JSON.stringify({ ...input, deviceType: "mobile", attachments: [], selectedEntities: [] }) });
 }
 
-export type PrometeoMemory = { id: string; projectId: string | null; kind: string; text: string };
+export type PrometeoMemory = { id: string; projectId: string | null; kind: string; text: string; updatedAt?: string };
 
 export function listPrometeoMemories(): Promise<{ memories: PrometeoMemory[] }> {
   return apiFetch<{ memories: PrometeoMemory[] }>("/v1/ai-models/prometeo/memories");

@@ -2642,6 +2642,7 @@ export type PrometeoMemoryView = {
   projectId: string | null;
   kind: string;
   text: string;
+  updatedAt?: string;
 };
 
 export async function fetchPrometeoMemories(projectId?: string | null): Promise<{ memories: PrometeoMemoryView[] }> {

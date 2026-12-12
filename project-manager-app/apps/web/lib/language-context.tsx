@@ -44,6 +44,9 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "prometeo.continuation.incomplete": "Respuesta incompleta",
     "prometeo.continuation.continue": "Continuar",
     "prometeo.continuation.regenerate": "Regenerar",
+    "prometeo.recap.continue": "Sí, continuemos",
+    "prometeo.pdf.reply": "PDF de esta respuesta",
+    "prometeo.pdf.conversation": "Exportar PDF",
 
     // ── Capacidad activa (F10, selector de capacidad) ────────────────────────
     "capability.CLIENT": "Cliente",
@@ -1772,6 +1775,9 @@ const T: Record<LanguagePreference, Record<string, string>> = {
     "prometeo.continuation.incomplete": "Incomplete reply",
     "prometeo.continuation.continue": "Continue",
     "prometeo.continuation.regenerate": "Regenerate",
+    "prometeo.recap.continue": "Yes, let's continue",
+    "prometeo.pdf.reply": "PDF of this reply",
+    "prometeo.pdf.conversation": "Export PDF",
 
     // ── Active capability (F10, capability selector) ─────────────────────────
     "capability.CLIENT": "Client",

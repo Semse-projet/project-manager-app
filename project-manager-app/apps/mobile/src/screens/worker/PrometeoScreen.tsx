@@ -3,8 +3,12 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, Text
 import { WebView } from "react-native-webview";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import { applyDictationTranscript, dictationCopy, dictationLocale } from "@semse/shared/prometeo-dictation";
+import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { messageNeedsProjectPicker, pickerJobs, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { continuePrompt, presentPrometeoReply, prometeoHtmlToPlain, prometeoReplyDocument, prometeoReplyWasCutOff, shouldRenderPrometeoHtml } from "@semse/shared/prometeo-html";
+import { buildPrometeoPdf, plainPrometeoText } from "@semse/shared/prometeo-pdf";
+import { File, Paths } from "expo-file-system";
+import * as Sharing from "expo-sharing";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { chatWithPrometeo, deletePrometeoMemory, fetchPrometeoOperationalContext, invokePrometeoTool, listPrometeoMemories, submitPrometeoFeedback, type PrometeoChatAction, type PrometeoChatResponse, type PrometeoMemory } from "../../api/prometeo";
@@ -23,6 +27,7 @@ export default function PrometeoScreen({ navigation }: Props) {
   const [projectChoices, setProjectChoices] = useState<ChatJobOption[]>([]);
   const [jobOptions, setJobOptions] = useState<ChatJobOption[]>([]);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [sessionRecap, setSessionRecap] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const [dictationNotice, setDictationNotice] = useState<string | null>(null);
   const dictationBase = useRef("");
@@ -35,6 +40,13 @@ export default function PrometeoScreen({ navigation }: Props) {
   });
   useSpeechRecognitionEvent("end", () => setListening(false));
   useSpeechRecognitionEvent("error", () => { setListening(false); setDictationNotice(dictation.unavailable); });
+  const sharePdf = async (title: string, body: string) => {
+    const file = new File(Paths.cache, "prometeo-reporte.pdf");
+    if (file.exists) file.delete();
+    file.create();
+    file.write(buildPrometeoPdf({ title, body: plainPrometeoText(body) }));
+    await Sharing.shareAsync(file.uri, { mimeType: "application/pdf", UTI: "com.adobe.pdf" });
+  };
   const toggleDictation = async () => {
     if (listening) { ExpoSpeechRecognitionModule.stop(); setListening(false); return; }
     try {
@@ -61,6 +73,11 @@ export default function PrometeoScreen({ navigation }: Props) {
         setJobOptions(pickerJobs({ portfolio: ctx.jobs?.portfolio, recent: ctx.jobs?.recent }));
       })
       .catch(() => setChips(suggestionsFromContext({}, lang)));
+  }, [lang]);
+  useEffect(() => {
+    listPrometeoMemories()
+      .then((data) => setSessionRecap(formatSessionRecap(data.memories ?? [], lang)))
+      .catch(() => setSessionRecap(null));
   }, [lang]);
   const reloadMemories = async () => { try { const data = await listPrometeoMemories(); setMemories(data.memories ?? []); } catch { setMemories([]); } };
   const sendText = async (trimmed: string, projectId = activeProjectId) => {
@@ -89,6 +106,10 @@ export default function PrometeoScreen({ navigation }: Props) {
   return <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
     <View style={styles.hero}><Text style={styles.title}>Prometeo</Text><Text style={styles.subtitle}>Asistente de obra: cronograma de hitos, riesgos y mensajes al cliente. Las acciones sensibles siguen requiriendo tu aprobación.</Text></View>
     {!result && !loading ? <View style={styles.chips}>{chips.map((chip) => <Pressable key={chip} accessibilityRole="button" onPress={() => void sendText(chip)} style={styles.chip}><Text style={styles.chipText}>{chip}</Text></Pressable>)}</View> : null}
+    {sessionRecap ? <View style={styles.hero}>
+      <Text style={styles.responseText}>{sessionRecap}</Text>
+      <Pressable accessibilityRole="button" onPress={() => { void sendText(sessionRecap); setSessionRecap(null); }}><Text style={styles.link}>{lang === "en" ? "Yes, let's continue" : "Sí, continuemos"}</Text></Pressable>
+    </View> : null}
     {activeProjectId ? <Text style={styles.notice}>{jobOptions.find((job) => job.id === activeProjectId)?.title ?? activeProjectId}</Text> : null}
     {projectChoices.length > 0 ? <View style={styles.hero}>
       <Text style={styles.responseLabel}>{lang === "en" ? "Choose the job" : "Elige el trabajo"}</Text>
@@ -108,8 +129,10 @@ export default function PrometeoScreen({ navigation }: Props) {
           <Pressable accessibilityRole="button" onPress={() => void sendText(continuePrompt(lang))}><Text style={styles.link}>{lang === "en" ? "Continue" : "Continuar"}</Text></Pressable>
           <Pressable accessibilityRole="button" onPress={() => turn.prompt ? void sendText(turn.prompt) : undefined}><Text style={styles.link}>{lang === "en" ? "Regenerate" : "Regenerar"}</Text></Pressable>
         </View> : null}
+        <Pressable accessibilityRole="button" onPress={() => void sharePdf(lang === "en" ? "PDF of this reply" : "PDF de esta respuesta", turn.text)}><Text style={styles.link}>{lang === "en" ? "PDF of this reply" : "PDF de esta respuesta"}</Text></Pressable>
       </View>
     ))}
+    {turns.length > 0 ? <Pressable accessibilityRole="button" onPress={() => void sharePdf(lang === "en" ? "Export PDF" : "Exportar PDF", turns.map((turn) => `${turn.role === "user" ? "Usuario" : "Prometeo"}: ${turn.text}`).join("\n"))}><Text style={styles.link}>{lang === "en" ? "Export PDF" : "Exportar PDF"}</Text></Pressable> : null}
     {result?.proposedActions?.length ? <InlineActions actions={result.proposedActions} navigation={navigation} styles={styles} /> : null}
     {result && !thanks ? <View style={styles.hero}>
       <Pressable accessibilityRole="button" accessibilityLabel={feedbackCopy.up} onPress={() => void rate("up")}><Text style={styles.link}>{feedbackCopy.up}</Text></Pressable>
