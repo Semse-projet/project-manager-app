@@ -103,6 +103,14 @@ activación sigue limitada por flags y allowlists; no es rollout global.
   `afterJson`: `format`, `from`, `to`, `rows`, `sha256` (sin el contenido).
   Spec: `docs/specs/core/org-audit-export.spec.md`.
 
+### Política de capacidades por tenant (T-02)
+
+- `platform.capability.denied` — una petición o trabajo de un tenant listado en
+  `SEMSE_CAPABILITY_RESTRICTED_TENANT_IDS` pidió una capacidad fuera de la lista
+  del piloto. Se escribe como `AuditLog` (`entityType: "route"`, `entityId` =
+  método y ruta; `afterJson`: `surface`, `capability`, `roles`, `requestId`). Sin
+  cuerpo de la petición. Spec: `docs/specs/platform/tenant-capability-policy.spec.md`.
+
 ## Jobs & Bids Event Projection
 
 Reconciliación 2026-08-26 (ver
@@ -564,6 +572,28 @@ Spec: `docs/specs/labor/weekly-reconciliation.spec.md` (v0.24, §10.22.3). Está
 - `labor_reconciliation_case.stale`
 - `labor_hours.final_approved`
 - `labor_hours.client_confirmed`
+
+## Labor — confirmación del dueño por correo (`labor.owner-email-confirmation`, PROPUESTOS)
+
+Spec: `docs/specs/labor/owner-email-confirmation.spec.md` (DRAFT v0.1). **Propuestos, no emitidos, pendientes de aprobación.** Los nombres viven en `apps/api/src/modules/labor-engine/owner-review/owner-review.events.ts`; nadie los emite hasta que el spec se apruebe. Reutiliza `labor_hours.final_approved`. Ningún payload lleva tarifas, montos, ubicación, notas, motivos libres, correos ni EIN.
+
+- `owner_review.requested`
+- `owner_review.attested`
+- `owner_review.returned`
+- `owner_review.reminders_paused`
+- `owner_review.cycle_created` (auditoría del encargado)
+- `owner_review.sent` (auditoría del encargado)
+- `crew_work_plan.confirmed`
+- `crew_work_plan.changed`
+- `crew_work_plan.expired`
+- `owner_notice.published`
+- `owner_notice.acknowledged`
+- `owner_referral.sent`
+- `owner_referral.accepted`
+- `owner_referral.declined`
+- `org_authority.granted`
+- `business_identity.ein_submitted`
+- `business_identity.ein_checked`
 
 ## Business OS — cuadrillas y obras (BO-07)
 

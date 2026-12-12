@@ -1,8 +1,43 @@
 import { apiFetch } from "./client";
+import type { ChatJobOption } from "@semse/shared/prometeo-project-picker";
 
 export type PrometeoChatRequest = { message?: string; threadId?: string; projectId?: string; agentId?: string; requestedAction?: string };
-export type PrometeoChatResponse = { threadId: string; agentId: string; response: string; mode: string; timestamp: string; proposedActions?: Array<{ id: string; label: string; requiresApproval: boolean }> };
+export type PrometeoChatAction = { id: string; label: string; tool?: string; requiresApproval?: boolean; input?: Record<string, unknown> };
+export type PrometeoChatResponse = { threadId: string; agentId: string; response: string; mode: string; timestamp: string; proposedActions?: PrometeoChatAction[] };
+
+export function invokePrometeoTool(input: { namespace: string; name: string; input: Record<string, unknown> }): Promise<{ status: string }> {
+  return apiFetch<{ status: string }>("/v1/prometeo/tools/invoke", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function submitPrometeoFeedback(input: { rating: "up" | "down"; prompt: string; response: string; comment?: string; model?: string; contextSnapshot?: string }): Promise<{ feedback: { id: string } }> {
+  return apiFetch<{ feedback: { id: string } }>("/v1/ai-models/prometeo/feedback", { method: "POST", body: JSON.stringify(input) });
+}
 
 export function chatWithPrometeo(input: PrometeoChatRequest): Promise<PrometeoChatResponse> {
-  return apiFetch<PrometeoChatResponse>("/v1/ai-models/prometeo/chat", { method: "POST", body: JSON.stringify({ ...input, attachments: [], selectedEntities: [] }) });
+  return apiFetch<PrometeoChatResponse>("/v1/ai-models/prometeo/chat", { method: "POST", body: JSON.stringify({ ...input, deviceType: "mobile", attachments: [], selectedEntities: [] }) });
+}
+
+export type PrometeoMemory = { id: string; projectId: string | null; kind: string; text: string };
+
+export function listPrometeoMemories(): Promise<{ memories: PrometeoMemory[] }> {
+  return apiFetch<{ memories: PrometeoMemory[] }>("/v1/ai-models/prometeo/memories");
+}
+
+export function deletePrometeoMemory(id: string): Promise<{ deleted: boolean }> {
+  return apiFetch<{ deleted: boolean }>(`/v1/ai-models/prometeo/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export type PrometeoContextCounts = {
+  jobs?: {
+    waitingProposals?: number;
+    recent?: ChatJobOption[];
+    portfolio?: ChatJobOption[];
+  };
+  evidences?: { pendingReview?: number };
+  disputes?: { open?: number };
+  milestones?: { pendingApproval?: number };
+};
+
+export function fetchPrometeoOperationalContext(): Promise<PrometeoContextCounts> {
+  return apiFetch<PrometeoContextCounts>("/v1/ai-models/operational-context");
 }

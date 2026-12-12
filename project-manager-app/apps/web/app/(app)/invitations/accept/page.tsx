@@ -1,10 +1,10 @@
 "use client";
 
 import { Suspense, useEffect, useState, type FormEvent } from "react";
-import { useSearchParams } from "next/navigation";
 import { Building2, CheckCircle2, Loader2, UserPlus, XCircle } from "lucide-react";
 import { useLanguage } from "../../../../lib/language-context";
 import { acceptInvitation, previewInvitation } from "../../../semse-api";
+import { readInvitationToken } from "../../../../lib/invitation-link";
 import { Button, Field, PageHeader, PageStack, Panel, touchInputStyle } from "../../../../components/module-surface/ui";
 
 const COPY = {
@@ -40,10 +40,13 @@ const COPY = {
   }
 } as const;
 
+// Solo en memoria del recorrido vivo (sobrevive a remontajes/StrictMode); nunca en storage ni cookies.
+let capturedToken: string | null | undefined;
+
 function AcceptInvitation() {
   const { language } = useLanguage();
   const c = COPY[language];
-  const token = useSearchParams().get("token") ?? "";
+  const [token, setToken] = useState<string | null>(null);
   const [company, setCompany] = useState<string | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "invalid" | "done">("loading");
   const [hasSession, setHasSession] = useState(false);
@@ -55,11 +58,25 @@ function AcceptInvitation() {
     setHasSession(document.cookie.split("; ").some((entry) => entry.startsWith("semse_app_role=")));
   }, []);
 
+  // AC-12/AC-13: leer el token del fragmento una sola vez, guardarlo solo en memoria y limpiar
+  // la URL antes de cualquier petición. Un enlace antiguo con ?token= se rechaza sin usarlo.
   useEffect(() => {
-    if (token.length < 10) {
+    if (capturedToken === undefined) {
+      const read = readInvitationToken(window.location.search, window.location.hash);
+      capturedToken = read.kind === "token" ? read.token : null;
+      if (window.location.search || window.location.hash) {
+        window.history.replaceState(window.history.state, "", window.location.pathname);
+      }
+    }
+    if (!capturedToken) {
       setState("invalid");
       return;
     }
+    setToken(capturedToken);
+  }, []);
+
+  useEffect(() => {
+    if (!token) return;
     previewInvitation(token)
       .then((preview) => {
         setCompany(preview.companyName);
@@ -69,6 +86,7 @@ function AcceptInvitation() {
   }, [token]);
 
   async function accept() {
+    if (!token) return;
     try {
       await acceptInvitation(token);
       setState("done");
@@ -79,6 +97,7 @@ function AcceptInvitation() {
 
   async function createAccount(event: FormEvent) {
     event.preventDefault();
+    if (!token) return;
     setBusy(true);
     try {
       const response = await fetch("/api/semse/invitations/register", {

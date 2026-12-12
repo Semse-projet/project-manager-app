@@ -6,11 +6,13 @@ import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { parseWithSchema } from "../../common/zod-validation.js";
 import { OrganizationsService } from "./organizations.service.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 @Controller("v1/organizations")
 export class OrganizationsController {
   constructor(private readonly organizationsService: OrganizationsService) {}
 
+  @TenantCapability("org.membership")
   @Get()
   @RequirePermissions("org:read")
   async list(@Req() req: { headers?: Record<string, unknown> }) {
@@ -24,6 +26,7 @@ export class OrganizationsController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("org.membership")
   @Get(":orgId")
   @RequirePermissions("org:read")
   async detail(@Req() req: { headers?: Record<string, unknown> }, @Param("orgId") orgId: string) {
@@ -41,6 +44,7 @@ export class OrganizationsController {
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
+  @TenantCapability("org.membership")
   @Get(":orgId/members")
   @RequirePermissions("org:members:read")
   async members(@Req() req: { headers?: Record<string, unknown> }, @Param("orgId") orgId: string) {

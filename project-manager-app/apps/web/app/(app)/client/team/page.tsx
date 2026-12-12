@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Inbox, Mail, RotateCw, Send, Users, X } from "lucide-react";
 import { useLanguage } from "../../../../lib/language-context";
+import { invitationAcceptLink } from "../../../../lib/invitation-link";
 import {
   cancelOrgInvitation,
   createOrgInvitation,
@@ -79,7 +80,7 @@ export default function TeamInvitationsPage() {
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState(false);
 
-  const inviteLink = (token: string) => `${window.location.origin}/invitations/accept?token=${encodeURIComponent(token)}`;
+  const inviteLink = (token: string) => invitationAcceptLink(window.location.origin, token);
   const describe = useCallback(
     (error: unknown) => (error instanceof SemseApiError && error.status === 404 ? c.unavailable : String((error as Error).message)),
     [c.unavailable]
