@@ -52,6 +52,7 @@ import { deviceTypeContextLine, isTechnicalDrawingAttachment, presentPrometeoRep
 import { PrometeoFeedbackService } from "./feedback/prometeo-feedback.service.js";
 import { PrometeoMemoryService } from "./memory/prometeo-memory.service.js";
 import type { PrometeoMemoryKind } from "./memory/prometeo-memory.logic.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 type PrometeoChatMode = "runtime" | "report" | "context_only" | "fallback";
 
@@ -316,6 +317,7 @@ export class AiModelsController {
 
   @Get("operational-context")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   async getOperationalContext(
     @Req() req: { headers?: Record<string, unknown> },
     @Query("projectId") projectId?: string,
@@ -355,6 +357,7 @@ export class AiModelsController {
   // GET /v1/ai-models/prometeo/feedback
   @Post("prometeo/feedback")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   async createPrometeoFeedback(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const rid = resolveRequestId(req.headers ?? {});
@@ -379,6 +382,7 @@ export class AiModelsController {
   // DELETE /v1/ai-models/prometeo/memories/:id
   @Get("prometeo/memories")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   async listPrometeoMemories(
     @Req() req: { headers?: Record<string, unknown> },
     @Query("projectId") projectId?: string,
@@ -391,6 +395,7 @@ export class AiModelsController {
 
   @Post("prometeo/memories")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   async createPrometeoMemory(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const rid = resolveRequestId(req.headers ?? {});
@@ -410,6 +415,7 @@ export class AiModelsController {
 
   @Delete("prometeo/memories/:id")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   async deletePrometeoMemory(@Req() req: { headers?: Record<string, unknown> }, @Param("id") id: string) {
     const actor = resolveRequestContext(req);
     const rid = resolveRequestId(req.headers ?? {});
@@ -421,6 +427,7 @@ export class AiModelsController {
   @Post("prometeo/chat")
   @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   async prometeoChat(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const rid = resolveRequestId(req.headers ?? {});

@@ -11,6 +11,9 @@ import { ActorContextService } from "../dist/infrastructure/persistence/actor-co
 import { IS_PUBLIC_KEY } from "../dist/common/public.decorator.js";
 import { RESTRICTED_TENANTS_ENV, TENANT_CAPABILITY_DENIED_ACTION } from "../dist/common/tenant-capability.js";
 import { TenantCapabilityGuard } from "../dist/common/tenant-capability.guard.js";
+import { TENANT_CAPABILITY_KEY } from "../dist/common/tenant-capability.decorator.js";
+import { AiModelsController } from "../dist/modules/ai-models/ai-models.controller.js";
+import { OrgOwnerReviewController } from "../dist/modules/labor-engine/owner-review/owner-review.controller.js";
 import { AgentsController } from "../dist/modules/agents/agents.controller.js";
 import { PrometeoController } from "../dist/modules/prometeo/prometeo.controller.js";
 import { PrometeoCopilotController } from "../dist/modules/prometeo-copilot/prometeo-copilot.controller.js";
@@ -87,8 +90,20 @@ test("T-02 política de capacidades con Postgres real: IA denegada y auditada en
     for (const u of [worker, admin]) await db.user.create({ data: { id: u, email: u + "@example.invalid", status: "active" } });
     process.env[RESTRICTED_TENANTS_ENV] = tenant;
 
-    const handlers = AI_CONTROLLERS.flatMap((c) => routeHandlers(c).map((h) => [c, h] as const));
+    const allAiHandlers = AI_CONTROLLERS.flatMap((c) => routeHandlers(c).map((h) => [c, h] as const));
+    // Enmienda E-P2/E-P3 (PROPUESTA): las rutas de chat y herramientas de Prometeo con capacidad
+    // del piloto pasan; el resto de los controladores de IA sigue denegado (AC-01).
+    const amended = allAiHandlers.filter(([, h]) => Reflect.getMetadata(TENANT_CAPABILITY_KEY, h) !== undefined);
+    const handlers = allAiHandlers.filter(([, h]) => Reflect.getMetadata(TENANT_CAPABILITY_KEY, h) === undefined);
     assert.ok(handlers.length >= 20, `se esperaban muchas rutas de IA, hay ${handlers.length}`);
+    assert.deepEqual(
+      amended.map(([c, h]) => `${c.name}.${h.name}`).sort(),
+      [
+        "PrometeoController.approveToolInvocation", "PrometeoController.getToolExecution", "PrometeoController.invokeTool",
+        "PrometeoController.listToolExecutions", "PrometeoController.listTools", "PrometeoController.rejectToolInvocation",
+        "PrometeoCopilotController.detectContext", "PrometeoCopilotController.executeAction", "PrometeoCopilotController.message"
+      ]
+    );
 
     // AC-01 + AC-11: WORKER del tenant restringido.
     const workerActor = { userId: worker, tenantId: tenant, orgId: org, roles: ["WORKER", "CLIENT", "PRO"] };
@@ -118,6 +133,14 @@ test("T-02 política de capacidades con Postgres real: IA denegada y auditada en
       [LaborEngineController, LaborEngineController.prototype.updateTimerNotes]
     ] as const;
     for (const [c, h] of pilotRoutes) assert.equal(await guard.canActivate(ctx(c, h, workerActor)), true);
+    for (const [c, h] of amended) assert.equal(await guard.canActivate(ctx(c, h, workerActor)), true, `${c.name}.${h.name}`);
+    for (const h of [AiModelsController.prototype.prometeoChat, AiModelsController.prototype.listPrometeoMemories]) {
+      assert.equal(await guard.canActivate(ctx(AiModelsController, h, workerActor)), true);
+    }
+    assert.equal(await guard.canActivate(ctx(OrgOwnerReviewController, OrgOwnerReviewController.prototype.create, workerActor)), true);
+    // Fuera de la enmienda: generación libre del gateway y misiones.
+    await assert.rejects(guard.canActivate(ctx(AiModelsController, AiModelsController.prototype.generate, workerActor)), ForbiddenException);
+    await assert.rejects(guard.canActivate(ctx(PrometeoCopilotController, PrometeoCopilotController.prototype.createMission, workerActor)), ForbiddenException);
     // Cronos (chat IA del Labor Engine) queda fuera de la lista.
     await assert.rejects(guard.canActivate(ctx(LaborEngineController, LaborEngineController.prototype.chatWithCronos, workerActor)), ForbiddenException);
 
