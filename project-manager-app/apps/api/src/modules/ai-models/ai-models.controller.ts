@@ -53,6 +53,7 @@ import { PrometeoFeedbackService } from "./feedback/prometeo-feedback.service.js
 import { PrometeoMemoryService } from "./memory/prometeo-memory.service.js";
 import type { PrometeoMemoryKind } from "./memory/prometeo-memory.logic.js";
 import { TenantCapability } from "../../common/tenant-capability.decorator.js";
+import { isRestrictedTenant } from "../../common/tenant-capability.js";
 
 type PrometeoChatMode = "runtime" | "report" | "context_only" | "fallback";
 
@@ -441,6 +442,24 @@ export class AiModelsController {
     const threadId = typeof runtimeRequest.threadId === "string" && runtimeRequest.threadId.trim().length > 0
       ? runtimeRequest.threadId.trim()
       : randomUUID();
+
+    // AC-14: decide from the authenticated tenant before reading context or
+    // invoking the decision layer, tools, memory, or the normal model router.
+    if (isRestrictedTenant(actor.tenantId)) {
+      const plainText = runtimeRequest.message?.trim();
+      if (!plainText || runtimeRequest.attachments.length || runtimeRequest.requestedAction || runtimeRequest.selectedEntities.length) {
+        throw new BadRequestException("Prometeo del piloto solo admite conversación de texto.");
+      }
+      const result = await this.gateway.generatePilotLocalChat(
+        plainText, normalizeConversationHistory(runtimeRequest.history),
+      );
+      const response = prometeoResponseSchema.parse({ message: presentPrometeoReply(result.text) });
+      return ok(rid, {
+        ...response, threadId, agentId, response: response.message,
+        mode: "runtime", provider: "ollama", model: result.model, modelSlug: "ollama-local",
+        timestamp: new Date().toISOString(),
+      });
+    }
 
     // Acciones de chat: solo propuestas (con confirmación humana); `off` por defecto y nunca rompe el chat.
     const chatActionsOnly = await this.proposeChatActions(actor, message, rid, projectId);

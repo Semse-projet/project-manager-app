@@ -340,13 +340,16 @@ propuesta, también cuando el chat ejecuta una herramienta de lectura en proceso
   vigilados.
 - **AC-13.** Con T restringido, una herramienta fuera de `PILOT_PROMETEO_TOOLS`
   → 403 `tenant_capability_deny` (superficie `tool`), al invocar o al aprobar.
-- **AC-14 (precondición de activación, sin código en este PR).** Proveedor de IA
-  para T: hoy el chat no marca la petición como privada (`privacyCritical`,
-  `localOnly` o `privacyLevel`), así que el router puede enviar el contexto a
-  proveedores externos según la configuración (Anthropic, OpenAI, DeepSeek, Kimi,
-  GLM). El control de privacidad del gateway existe, pero solo actúa si la petición
-  viene marcada. Antes de activar, el propietario decide qué proveedores pueden
-  recibir datos del piloto (nombres, horas, notas) y se implementa esa regla.
+- **AC-14 (precondición de activación, decisión del 13-12-2026).** El chat del
+  piloto usa exclusivamente Ollama en loopback de la API, sin proveedor alternativo.
+  La regla se aplica al tenant autenticado antes de consultar el router, agentes,
+  memoria, herramientas o el contexto de obra. En este recorrido solo se acepta
+  texto y un historial acotado; no se añaden datos operativos, adjuntos ni acciones.
+  Si el modelo falta, está fuera de loopback o no responde, devolver 503
+  `pilot_local_model_unavailable` sin hacer otra inferencia. La validación en el
+  laboratorio debe demostrar un caso exitoso y otro sin Ollama, con modelo
+  descargado, funciones de nube de Ollama deshabilitadas y egreso externo bloqueado.
+  El alcance de AC-15 para otros endpoints y el aviso AC-16 siguen pendientes.
 - **AC-15 (precondición de activación).** El contexto operativo lee escrow,
   disputas y evidencias para el prompt. Circle 8 no usa escrow, así que hoy va
   vacío, pero para T esos bloques deben omitirse antes de activar.
