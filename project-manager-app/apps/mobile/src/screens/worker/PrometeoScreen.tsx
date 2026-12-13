@@ -23,7 +23,12 @@ type Props = NativeStackScreenProps<WorkerMoreStackParamList, "Prometeo">;
 export default function PrometeoScreen({ navigation, route }: Props) {
   const theme = useTheme(); const styles = buildStyles(theme);
   const [message, setMessage] = useState(""); const [prompt, setPrompt] = useState(""); const [result, setResult] = useState<PrometeoChatResponse | null>(null); const [error, setError] = useState<string | null>(null); const [loading, setLoading] = useState(false); const [thanks, setThanks] = useState(false); const [note, setNote] = useState("");
-  const [memories, setMemories] = useState<PrometeoMemory[]>([]);
+  const [memories, setMemories] = useState<PrometeoMemory[] | null>(null);
+  const [memoryLoading, setMemoryLoading] = useState(false);
+  const [memoryLoadError, setMemoryLoadError] = useState(false);
+  const [memoryDeleting, setMemoryDeleting] = useState(false);
+  const [memoryStatus, setMemoryStatus] = useState<"deleted" | "deleteError" | null>(null);
+  const recapVersion = useRef(0);
   const lang = deviceLang();
   const [chips, setChips] = useState<string[]>(() => suggestionsFromContext({}, lang));
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
@@ -80,9 +85,15 @@ export default function PrometeoScreen({ navigation, route }: Props) {
       .catch(() => setChips(suggestionsFromContext({}, lang)));
   }, [lang]);
   useEffect(() => {
+    const version = ++recapVersion.current;
     listPrometeoMemories()
-      .then((data) => setSessionRecap(formatSessionRecap(data.memories ?? [], lang)))
-      .catch(() => setSessionRecap(null));
+      .then((data) => {
+        if (recapVersion.current === version) setSessionRecap(formatSessionRecap(data.memories ?? [], lang));
+      })
+      .catch(() => {
+        if (recapVersion.current === version) setSessionRecap(null);
+      });
+    return () => { recapVersion.current++; };
   }, [lang]);
   useEffect(() => {
     const prompt = route.params?.prompt;
@@ -90,7 +101,34 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     setMessage(prompt);
     navigation.setParams({ prompt: undefined });
   }, [navigation, route.params?.prompt]);
-  const reloadMemories = async () => { try { const data = await listPrometeoMemories(); setMemories(data.memories ?? []); } catch { setMemories([]); } };
+  const reloadMemories = async () => {
+    setMemoryLoading(true);
+    setMemoryLoadError(false);
+    try {
+      setMemories((await listPrometeoMemories()).memories ?? []);
+    } catch {
+      setMemoryLoadError(true);
+    } finally {
+      setMemoryLoading(false);
+    }
+  };
+  const removeMemory = async (id: string) => {
+    setMemoryDeleting(true);
+    setMemoryStatus(null);
+    try {
+      const result = await deletePrometeoMemory(id);
+      if (!result.deleted) throw new Error("Memory not deleted");
+      recapVersion.current++;
+      setSessionRecap(null);
+      setMemories((current) => current?.filter((item) => item.id !== id) ?? null);
+      setMemoryStatus("deleted");
+      await reloadMemories();
+    } catch {
+      setMemoryStatus("deleteError");
+    } finally {
+      setMemoryDeleting(false);
+    }
+  };
   const sendText = async (trimmed: string, projectId = activeProjectId) => {
     if (!trimmed || loading) return;
     if (preferenceChangeFromMessage(trimmed)) {
@@ -139,6 +177,21 @@ export default function PrometeoScreen({ navigation, route }: Props) {
       <Text style={styles.subtitle}>{lang === "en" ? "A job is needed to continue. The conversation stays here." : "Hace falta un trabajo para seguir. La conversación se queda aquí."}</Text>
       {projectChoices.map((job) => <Pressable key={job.id} accessibilityRole="button" accessibilityLabel={job.title} onPress={() => chooseProject(job)} style={styles.chip}><Text style={styles.chipText}>{job.title}</Text></Pressable>)}
     </View> : null}
+    <View style={styles.hero}>
+      <Text style={styles.responseLabel}>{memoryCopy.title}</Text>
+      <Text style={styles.subtitle}>{memoryCopy.privacy}</Text>
+      <Pressable accessibilityRole="button" disabled={memoryLoading || memoryDeleting} onPress={() => void reloadMemories()}><Text style={styles.link}>{memoryCopy.show}</Text></Pressable>
+      {memoryLoading ? <ActivityIndicator /> : null}
+      {memoryLoadError ? <Text accessibilityRole="alert" style={styles.error}>{memoryCopy.loadError}</Text> : null}
+      {memoryStatus ? <Text accessibilityLiveRegion="polite" style={memoryStatus === "deleteError" ? styles.error : styles.subtitle}>{memoryCopy[memoryStatus]}</Text> : null}
+      {!memoryLoading && !memoryLoadError && memories?.length === 0 ? <Text style={styles.subtitle}>{memoryCopy.empty}</Text> : null}
+      {memories?.map((memory) => (
+        <View key={memory.id} style={styles.memoryRow}>
+          <Text style={styles.responseText}>{memory.text}</Text>
+          <Pressable accessibilityRole="button" disabled={memoryLoading || memoryDeleting} onPress={() => void removeMemory(memory.id)}><Text style={styles.link}>{memoryCopy.delete}</Text></Pressable>
+        </View>
+      ))}
+    </View>
     <TextInput accessibilityLabel="Mensaje para Prometeo" multiline value={message} onChangeText={setMessage} placeholder="Ej. Proyecto nuevo de pintura, inicio 16/03/2026, 3 semanas, monto 8500 USD" placeholderTextColor={theme.colors.muted} style={styles.input} />
     <Pressable accessibilityRole="button" accessibilityLabel={listening ? dictation.stop : dictation.start} accessibilityState={{ selected: listening }} onPress={() => void toggleDictation()} style={styles.button}><Text style={styles.buttonText}>{listening ? dictation.stop : dictation.start}</Text></Pressable>
     {dictationNotice ? <Text style={styles.notice}>{dictationNotice}</Text> : null}
@@ -164,17 +217,6 @@ export default function PrometeoScreen({ navigation, route }: Props) {
       <TextInput accessibilityLabel={feedbackCopy.comment} value={note} onChangeText={setNote} placeholder={feedbackCopy.comment} placeholderTextColor={theme.colors.muted} style={styles.input} />
     </View> : null}
     {thanks ? <Text style={styles.notice}>{feedbackCopy.thanks}</Text> : null}
-    <View style={styles.hero}>
-      <Text style={styles.responseLabel}>{memoryCopy.title}</Text>
-      <Text style={styles.subtitle}>{memoryCopy.hint}</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel={memoryCopy.show} onPress={() => void reloadMemories()}><Text style={styles.link}>{memoryCopy.show}</Text></Pressable>
-      {memories.length === 0 ? <Text style={styles.subtitle}>{memoryCopy.empty}</Text> : memories.map((memory) => (
-        <View key={memory.id} style={styles.memoryRow}>
-          <Text style={styles.responseText}>{memory.text}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={memoryCopy.delete} onPress={() => void deletePrometeoMemory(memory.id).then(() => setMemories((current) => current.filter((item) => item.id !== memory.id)))}><Text style={styles.link}>{memoryCopy.delete}</Text></Pressable>
-        </View>
-      ))}
-    </View>
   </ScrollView>;
 }
 function InlineActions({ actions, navigation, styles }: { actions: PrometeoChatAction[]; navigation: Props["navigation"]; styles: ReturnType<typeof buildStyles> }) {
@@ -253,7 +295,7 @@ function deviceLang(): "es" | "en" {
   }
 }
 const MEMORY_COPY = {
-  es: { title: "Memoria", hint: "Hechos de esta cuenta. No se comparten con otros usuarios.", show: "Ver memoria", empty: "Prometeo aún no guardó datos de esta cuenta.", delete: "Borrar" },
-  en: { title: "Memory", hint: "Facts for this account. They are not shared with other users.", show: "View memory", empty: "Prometeo has not saved anything for this account yet.", delete: "Delete" },
+  es: { title: "Memoria", privacy: "Prometeo puede guardar recuerdos en tu cuenta. Si envías una valoración, se guardan la pregunta y la respuesta, además del comentario si lo añades. Borrar un recuerdo no borra conversaciones ni valoraciones.", loadError: "No se pudo cargar la memoria.", deleteError: "No se pudo borrar el recuerdo. Inténtalo de nuevo.", deleted: "Recuerdo borrado.", show: "Ver memoria", empty: "Prometeo aún no guardó datos de esta cuenta.", delete: "Borrar" },
+  en: { title: "Memory", privacy: "Prometeo can save memories to your account. If you submit a rating, your question and the reply are saved, along with any comment you add. Deleting a memory does not delete conversations or ratings.", loadError: "Could not load saved memories.", deleteError: "Could not delete the memory. Try again.", deleted: "Memory deleted.", show: "View memory", empty: "Prometeo has not saved anything for this account yet.", delete: "Delete" },
 } as const;
 function buildStyles(theme: ReturnType<typeof useTheme>) { return StyleSheet.create({ container: { padding: theme.spacing.lg, gap: theme.spacing.md }, hero: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border }, title: { color: theme.colors.ink, fontSize: 24, fontWeight: "800" }, subtitle: { color: theme.colors.muted, lineHeight: 20, marginTop: theme.spacing.xs }, input: { minHeight: 110, borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.radius.md, padding: theme.spacing.md, color: theme.colors.ink, backgroundColor: theme.colors.surface, textAlignVertical: "top" }, button: { backgroundColor: theme.colors.brand, borderRadius: theme.radius.md, minHeight: 48, alignItems: "center", justifyContent: "center", paddingHorizontal: theme.spacing.lg }, disabled: { opacity: 0.5 }, buttonText: { color: "#ffffff", fontWeight: "800" }, error: { color: theme.colors.error }, response: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border }, responseLabel: { color: theme.colors.muted, fontSize: 12, fontWeight: "700", textTransform: "uppercase" }, responseText: { color: theme.colors.ink, lineHeight: 22, marginTop: theme.spacing.sm }, web: { height: 560, marginTop: theme.spacing.sm, backgroundColor: "transparent" }, notice: { color: theme.colors.warn, marginTop: theme.spacing.md, fontWeight: "700" }, link: { color: theme.colors.brand, fontWeight: "700", marginTop: theme.spacing.sm }, memoryRow: { marginTop: theme.spacing.sm, gap: 4 }, chips: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing.sm }, chip: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 99, paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.sm, backgroundColor: theme.colors.surface }, chipText: { color: theme.colors.ink, fontSize: 13, fontWeight: "700" } }); }

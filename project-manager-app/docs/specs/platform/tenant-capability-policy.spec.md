@@ -358,10 +358,19 @@ propuesta, también cuando el chat ejecuta una herramienta de lectura en proceso
   El chat del piloto no usa esta proyección para construir el prompt. El
   endpoint de snapshots y la suscripción SSE no se abren para el piloto.
   Acotar o denegar el contexto no cambia los endpoints de negocio.
-- **AC-16 (precondición de activación).** El chat guarda memoria por usuario
-  (`PrometeoUserMemory`) y las valoraciones guardan pregunta y respuesta. La
-  cuadrilla debe saberlo (aviso en JUR-PILOT-01) y poder borrar su memoria (la
-  ruta DELETE ya existe).
+- **AC-16 (precondición de activación).** La memoria guardada
+  (`PrometeoUserMemory`) pertenece al usuario dentro del tenant. AC-14 no
+  captura memoria automáticamente en el chat restringido. Una valoración
+  voluntaria guarda la pregunta, la respuesta y el comentario, si lo hay.
+  La API no guarda un snapshot del contexto operativo al valorar en el piloto.
+  Web y móvil muestran un aviso ES/EN antes de enviar mensajes, permiten
+  borrar recuerdos propios y limpian el resumen visible tras confirmar el
+  borrado. No se borran el historial de chat ni las valoraciones mediante este
+  control. Para cerrar AC-16, comprobar con una sesión ficticia del piloto
+  que el recuerdo ya no aparece al recargar, que otra cuenta conserva sus
+  recuerdos y que se informa si falla el borrado. El aviso de JUR-PILOT-01
+  y su comunicación a la cuadrilla siguen siendo precondiciones separadas;
+  este cambio no autoriza enviarlo ni activar el piloto.
 
 ### 13.5 Sin cambios
 

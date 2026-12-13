@@ -366,7 +366,10 @@ export class AiModelsController {
     const actor = resolveRequestContext(req);
     const rid = resolveRequestId(req.headers ?? {});
     if (!this.replyFeedback) throw new BadRequestException("feedback unavailable");
-    const feedback = await this.replyFeedback.create(actor.tenantId, actor.userId, body);
+    const input = isRestrictedTenant(actor.tenantId) && body && typeof body === "object"
+      ? { ...body, contextSnapshot: undefined }
+      : body;
+    const feedback = await this.replyFeedback.create(actor.tenantId, actor.userId, input);
     if (!feedback) throw new BadRequestException("rating, prompt and response are required");
     return ok(rid, { feedback });
   }
