@@ -53,7 +53,7 @@ El sistema de pagos de SEMSE opera bajo el principio de **Payment Governance**:
 ningún dinero se mueve sin que se cumplan condiciones de negocio verificadas.
 
 El flujo canónico:
-1. **Fondear** — si lo requiere el [flujo firmado](../payments/job-start-payment-flows.spec.md), CLIENT deposita en escrow antes de que comience el trabajo. Este paso describe el flujo con prepago, no todos los contratos.
+1. **Fondear** — CLIENT deposita dinero en escrow antes de que el trabajo comience
 2. **Retener** — El dinero queda retenido (HELD) mientras los milestones se ejecutan
 3. **Liberar** — Tras `milestone.approve`, PaymentGovernanceService valida y autoriza el release
 4. **Pagar** — El PRO recibe el pago vía su método de cobro configurado
