@@ -151,3 +151,36 @@ test("AC-W-12: con la cadena caída el chequeo global cuenta fallos sin lanzar",
   assert.equal(result.failed, 1);
   assert.equal(getUpserts().length, 0);
 });
+
+test("weather integrity: an existing alert is refreshed with the actual provider and intensity", async () => {
+  const { prisma } = makeFakePrisma();
+  const updates: Array<Record<string, unknown>> = [];
+  prisma.weatherAlert.upsert = async (args) => {
+    updates.push((args as unknown as { update: Record<string, unknown> }).update);
+    return { id: "existing", ...args.create };
+  };
+  const chain = {
+    async getWeatherForecast() {
+      return { hourly: [rainyHour()], daily: [], fetchedAt: new Date(), provider: "google" };
+    },
+  };
+  await new WeatherService(prisma as never, chain as never).checkProjectWeather("proj_1");
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].source, "google");
+  assert.equal(updates[0].maxIntensity, 20);
+});
+
+test("weather integrity: active alert query excludes expired time windows", async () => {
+  const { prisma } = makeFakePrisma();
+  let query: unknown;
+  prisma.weatherAlert.findMany = async (args?: unknown) => {
+    query = args;
+    return [];
+  };
+  const before = Date.now();
+  await new WeatherService(prisma as never, makeFakeWeatherClient([]) as never).listActiveAlerts("proj_1");
+  const where = (query as { where: { projectId: string; endTime: { gt: Date } } }).where;
+  assert.equal(where.projectId, "proj_1");
+  assert.ok(where.endTime.gt instanceof Date);
+  assert.ok(where.endTime.gt.getTime() >= before && where.endTime.gt.getTime() <= Date.now());
+});
