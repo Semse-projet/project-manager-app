@@ -325,14 +325,17 @@ export class AiModelsController {
   ) {
     const actor = resolveRequestContext(req);
     const rid = resolveRequestId(req.headers ?? {});
-    const ctx = await this.operationalContext.buildContext({
+    const contextInput = {
       tenantId: actor.tenantId,
       orgId: actor.orgId,
       userId: actor.userId,
       role: actor.roles[0] ?? "CLIENT",
       roles: actor.roles,
       projectId,
-    });
+    };
+    const ctx = isRestrictedTenant(actor.tenantId)
+      ? await this.operationalContext.buildPilotContext(contextInput)
+      : await this.operationalContext.buildContext(contextInput);
     return ok(rid, ctx);
   }
 

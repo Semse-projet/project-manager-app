@@ -349,10 +349,15 @@ propuesta, también cuando el chat ejecuta una herramienta de lectura en proceso
   `pilot_local_model_unavailable` sin hacer otra inferencia. La validación en el
   laboratorio debe demostrar un caso exitoso y otro sin Ollama, con modelo
   descargado, funciones de nube de Ollama deshabilitadas y egreso externo bloqueado.
-  El alcance de AC-15 para otros endpoints y el aviso AC-16 siguen pendientes.
-- **AC-15 (precondición de activación).** El contexto operativo lee escrow,
-  disputas y evidencias para el prompt. Circle 8 no usa escrow, así que hoy va
-  vacío, pero para T esos bloques deben omitirse antes de activar.
+- **AC-15 (precondición de activación).** El contexto del piloto usa una
+  proyección independiente que consulta solo el resumen de obras visibles
+  y, si procede, el proyecto validado por tenant y participación.
+  No consulta ni representa como cero fondos, disputas ni evidencias.
+  Tampoco consulta servicios derivados de finanzas, riesgo o 5D, ni carga
+  cuerpos de notificaciones. No persiste snapshots ni lee la caché general.
+  El chat del piloto no usa esta proyección para construir el prompt. El
+  endpoint de snapshots y la suscripción SSE no se abren para el piloto.
+  Acotar o denegar el contexto no cambia los endpoints de negocio.
 - **AC-16 (precondición de activación).** El chat guarda memoria por usuario
   (`PrometeoUserMemory`) y las valoraciones guardan pregunta y respuesta. La
   cuadrilla debe saberlo (aviso en JUR-PILOT-01) y poder borrar su memoria (la

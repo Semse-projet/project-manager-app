@@ -1108,10 +1108,10 @@ export function AgentChatPanel() {
   }, [messages, effectiveProjectId, thinking, liveContext]);
   const suggestions = activeAgent === "assistant" && liveContext
     ? suggestionsFromContext({
-      pendingEvidence: liveContext.evidences.pendingReview,
+      pendingEvidence: liveContext.evidences?.pendingReview,
       waitingJobs: liveContext.jobs.waitingProposals,
-      openDisputes: liveContext.disputes.open,
-      pendingMilestones: liveContext.milestones.pendingApproval,
+      openDisputes: liveContext.disputes?.open,
+      pendingMilestones: liveContext.milestones?.pendingApproval,
     }, language)
     : SUGGESTIONS[activeAgent] ?? SUGGESTIONS.assistant;
   const routeLabel = pathname?.split("/").filter(Boolean).slice(-2).join(" / ") || "Inicio";
