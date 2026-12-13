@@ -7,7 +7,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ConflictException, UnprocessableEntityException } from "@nestjs/common";
+import { ConflictException, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { JobsService, assertNotReservationFlowTransition } from "../dist/modules/jobs/jobs.service.js";
 
 function service(from: string, contract: { signedClientAt: Date | null; signedProAt: Date | null } | null, activeDisputes = 0) {
@@ -16,7 +16,11 @@ function service(from: string, contract: { signedClientAt: Date | null; signedPr
   const repository = {
     async findById() { return job(from); },
     async getTransitionAccess() { return { clientOrgId: "org_client_1", professionalOrgId: "org_pro_1" }; },
-    async updateStatus(input: { status: string }) { updates.push(input.status); return job(input.status); },
+    async updateStatus(input: { status: string; beforeWrite?: (tx: typeof prisma) => Promise<void> }) {
+      await input.beforeWrite?.(prisma);
+      updates.push(input.status);
+      return job(input.status);
+    },
   };
   const prisma = {
     contract: { async findFirst() { return contract; } },
@@ -27,7 +31,9 @@ function service(from: string, contract: { signedClientAt: Date | null; signedPr
   const svc = new JobsService(repository as never, noop as never, noop as never, noop as never, prisma as never, undefined);
   const transition = (targetStatus: string, roles: string[], orgId: string) =>
     svc.transitionJob({ tenantId: "tenant_1", orgId, userId: "usr_1", roles, jobId: "job_1", targetStatus: targetStatus as never, requestId: "req_1" });
-  return { transition, updates };
+  const readiness = (roles: string[], orgId: string) =>
+    svc.startReadiness({ tenantId: "tenant_1", orgId, userId: "usr_1", roles, jobId: "job_1" });
+  return { transition, updates, readiness };
 }
 
 const signed = { signedClientAt: new Date(), signedProAt: new Date() };
@@ -65,6 +71,17 @@ test("work starts once both parties signed, and rework from review needs no new 
   assert.equal((await started.transition("in_progress", ["PRO"], "org_pro_1")).status, "in_progress");
   const rework = service("review", null);
   assert.equal((await rework.transition("in_progress", ["CLIENT"], "org_client_1")).status, "in_progress");
+});
+
+test("same start indicator for assigned PRO, client and Ops; DTO never includes financial data", async () => {
+  const scenario = service("accepted", signed);
+  for (const [role, orgId] of [["PRO", "org_pro_1"], ["CLIENT", "org_client_1"], ["OPS_ADMIN", "org_ops_1"]]) {
+    assert.deepEqual(await scenario.readiness([role], orgId), { canStartJob: true });
+  }
+  assert.deepEqual(await service("accepted", null).readiness(["PRO"], "org_pro_1"), { canStartJob: false });
+  assert.deepEqual(await scenario.readiness(["WORKER"], "org_pro_1"), { canStartJob: false });
+  await assert.rejects(scenario.readiness(["PRO"], "org_other"), NotFoundException);
+  assert.deepEqual(scenario.updates, []);
 });
 
 test("a job moves to dispute only when an active dispute exists for it", async () => {

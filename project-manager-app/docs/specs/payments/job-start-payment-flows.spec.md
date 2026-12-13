@@ -7,7 +7,7 @@ version: "0.2"
 status: "APPROVED"
 owner: "semse-core"
 risk: "high"
-code_status: "NOT_STARTED"
+code_status: "IN_PROGRESS"
 ci_status: "NOT_RUN"
 merge_status: "UNMERGED"
 deploy_status: "NOT_DEPLOYED"
@@ -29,7 +29,10 @@ related_files:
   - "apps/web/components/projects/ProjectLifecycleProjectionPanel.tsx"
   - "apps/web/components/semse/EvidenceChecklistCard.tsx"
   - "packages/schemas/src/project.schema.ts"
-related_tests: []
+related_tests:
+  - "apps/api/test/job-start-readiness.test.ts"
+  - "apps/api/test/job-transition-prerequisites.test.ts"
+  - "tests/unit/worker-job-start-readiness.test.ts"
 related_endpoints:
   - "GET /v1/jobs/:jobId/start-readiness"
   - "POST /v1/jobs/:jobId/transition"
@@ -42,7 +45,7 @@ last_verified: "2026-12-12"
 
 # Spec: Flujos de pago por proyecto y regla de inicio del trabajo
 
-> SDD 2.0 aprobado por Samuel (2026-12-12, hora local). Autorizó implementar solo la Fase A. La Fase B y las extensiones están definidas o mapeadas, no autorizadas para implementación ni activación en este cambio.
+> SDD 2.0 aprobado por Samuel (2026-12-12, hora local). Autorizó implementar solo la Fase A. La Fase B y las extensiones están definidas o mapeadas, no autorizadas para implementación ni activación en este cambio. La Fase A en esta rama solo evalúa el contrato existente y no consulta balances ni introduce campos de Fase B.
 
 **Pedido del owner (2026-12-12):** el negocio debe soportar distintos flujos de
 pago según el proyecto y lo que acuerden cliente y profesional. Reglas pedidas
@@ -231,8 +234,7 @@ primer motivo, así la vista y la escritura no pueden divergir. Reemplaza a
 
 ### 5.3 Endpoint `GET /v1/jobs/:jobId/start-readiness`
 
-`@RequirePermissions("jobs:read")`, más el alcance del §3 y `@RateLimitTier`
-estándar. Respuesta (envoltorio `ok()`):
+`@RequirePermissions("jobs:read")`, más el alcance del §3 y el límite global estándar de API. Respuesta (envoltorio `ok()`):
 
 ```json
 {

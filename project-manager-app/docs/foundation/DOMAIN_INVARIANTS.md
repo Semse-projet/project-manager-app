@@ -123,6 +123,7 @@ Reglas:
 - `Job` no debe llegar a `CANCELLED` si existe ejecucion/escrow incompatible sin politica de cierre
 - `RESERVED` debe ser temporal
 - `ACCEPTED` implica asignacion valida y base contractual
+- El inicio usa una única decisión del backend sin exponer fondos al PRO. El contrato firmado fija el flujo; solo los prepagos definidos en la [política de inicio](../specs/payments/job-start-payment-flows.spec.md) requieren fondeo cuando se active la Fase B.
 
 ## Invariantes de Project
 
