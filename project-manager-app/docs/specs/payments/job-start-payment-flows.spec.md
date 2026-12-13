@@ -3,8 +3,8 @@ id: "payments.job-start-payment-flows"
 title: "Flujos de pago por proyecto y regla de inicio del trabajo (canStartJob)"
 domain: "payments"
 sdd_version: "2.0"
-version: "0.1"
-status: "REVIEW"
+version: "0.2"
+status: "APPROVED"
 owner: "semse-core"
 risk: "high"
 code_status: "NOT_STARTED"
@@ -42,10 +42,7 @@ last_verified: "2026-12-12"
 
 # Spec: Flujos de pago por proyecto y regla de inicio del trabajo
 
-> Contrato ejecutable SDD 2.0 en **REVIEW**: es la propuesta de diseño que el
-> owner pidió ("propón el diseño técnico antes de implementar"). No hay código.
-> Tras su aprobación se generan plan, tareas y checklist. Código, CI, merge,
-> deploy y activación se registran por separado.
+> SDD 2.0 aprobado por Samuel (2026-12-12, hora local). Autorizó implementar solo la Fase A. La Fase B y las extensiones están definidas o mapeadas, no autorizadas para implementación ni activación en este cambio.
 
 **Pedido del owner (2026-12-12):** el negocio debe soportar distintos flujos de
 pago según el proyecto y lo que acuerden cliente y profesional. Reglas pedidas
@@ -94,8 +91,7 @@ También aprobó incluir aquí dos arreglos de robustez de la auditoría 2D
 - Cada contrato declara un flujo de pago, acordado al firmar.
 - El backend calcula una sola respuesta "¿se puede iniciar?" y la aplica en la
   transición y en la vista.
-- El PRO ve el motivo en palabras ("falta tu firma", "esperando el fondeo
-  inicial del cliente"), nunca montos.
+- El PRO recibe únicamente `canStartJob: boolean`; la UI muestra una guía general sin inferir el motivo ni el estado financiero.
 - El cliente sigue viendo sus montos como hoy.
 
 ## 2. Alcance
@@ -121,7 +117,7 @@ También aprobó incluir aquí dos arreglos de robustez de la auditoría 2D
 **Fase B: flujos de pago, con migración aditiva.**
 
 - Enum `PaymentFlowType` y campos en `Contract` (§5.1).
-- El cliente elige el flujo al crear el contrato. Queda en `termsJson.paymentTerms`,
+- El cliente propone el flujo al crear el contrato, o el PRO lo propone en su cotización. Queda en `termsJson.paymentTerms`,
   así que aparece en el PDF canónico, y el PRO lo acepta al firmar.
 - La transición `ACCEPTED/AWARDED → IN_PROGRESS` aplica el fondeo inicial según
   el flujo, detrás de `JOB_START_FUNDING_GATE_ENABLED`.
@@ -146,71 +142,73 @@ También aprobó incluir aquí dos arreglos de robustez de la auditoría 2D
 
 | Actor | Permiso backend | Alcance | Puede | No puede |
 |---|---|---|---|---|
-| PRO de la org asignada | `jobs:read` + scope del recurso (org profesional del contrato o `Project.assignedProOrgId`) | Su trabajo | Leer `start-readiness` (booleanos y motivos); iniciar si `canStartJob` | Ver montos, saldos, porcentajes ni el escrow (sigue 403) |
+| PRO de la org asignada | `jobs:read` + scope del recurso (org profesional del contrato o `Project.assignedProOrgId`) | Su trabajo | Leer solo `canStartJob`; iniciar si `canStartJob` | Ver montos, saldos, porcentajes ni el escrow (sigue 403) |
 | Cliente (org del job) | `jobs:read`, `contracts:write` | Sus trabajos | Leer `start-readiness`; elegir el flujo al crear el contrato; ver montos por los endpoints de escrow existentes | Cambiar el flujo tras una firma |
 | OPS_ADMIN | existentes | Tenant | Leer todo | Saltarse el gate (sin override en v1) |
 | Otros | — | — | Nada: 404/403 como hoy | — |
 
 - **Tenant boundary:** todas las consultas filtran por `tenantId` de la sesión.
 - **Política de recurso:** `start-readiness` reutiliza la misma comprobación
-  de alcance que la transición del job (`assertTransitionAuthorized`/ownership).
+  de tenant y recurso que el job y distingue lectura de permiso para iniciar. El cliente y Ops del alcance pueden consultar el indicador; el inicio conserva las restricciones por actor existentes.
   Un PRO de otra org recibe 404 y no se filtra si el job existe.
 - **`privacyCritical`:** no. Los montos nunca salen hacia el PRO.
 
-## 4. Decisiones que pide al owner
+## 4. D1–D7 aprobadas
 
-| # | Decisión | Recomendación |
-|---|---|---|
-| D1 | Contratos existentes sin flujo (`paymentFlowType = null`) | Tratarlos como **solo contrato firmado**, la regla actual de la API. Exigir fondeo bloquearía todos los trabajos en curso: `payments.escrow-release-command` registraba `totalDeposited = 0` en producción (2026-10-12); hay que confirmarlo antes de activar. |
-| D2 | Quién fija el flujo | El **cliente** al crear el contrato (ya es quien lo crea). El PRO lo acepta al firmar porque el flujo va en los términos firmados. |
-| D3 | Requisito de inicio en `MILESTONE_FUNDED` | Fondeado el **primer hito** (menor `sequence`). |
-| D4 | Anticipo de `DEPOSIT_THEN_BALANCE` | **Monto fijo** guardado en el contrato; en la UI del cliente puede ayudarse con un %. |
-| D5 | Depósitos pendientes (3DS) | **No cuentan**: solo `DEPOSIT` con estado `SUCCEEDED`, menos débitos comprometidos (misma regla que `classifyMilestoneFunding`). |
-| D6 | Override de OPS_ADMIN | **No en v1.** Si hace falta, otro spec con auditoría y doble aprobación. |
-| D7 | Nombres de los flujos | Los de §5.1. Se aceptan otros si el negocio usa otros términos. |
+| Decisión | Regla |
+|---|---|
+| D1 | Contratos vigentes sin flujo: solo contrato activo firmado por ambas partes para iniciar; sin backfill, exigencia retroactiva ni bloqueo de trabajos en curso. |
+| D2 | Propone el cliente al crear el contrato, o el PRO en su cotización. Se incorpora a los términos firmados; no se altera tras la primera firma y ambas lo sellan. Un cambio contractual exige nueva versión y firmas, no sobrescribir el pacto. |
+| D3 | Hitos uno a uno: el primero por secuencia se fondea antes de iniciar. Hitos con fondeo integral: 100 % del total inicial y liberación parcial por hito bajo su política de liberación. |
+| D4 | Anticipo fijo o porcentual (p. ej. 40/60); al crear el contrato se valida y persiste el importe calculado en centavos junto al tipo/valor pactados. El arranque consume ese importe firmado, no recalcula sobre totales mutables. |
+| D5 | Solo fondos confirmados por el proveedor, conciliados y asignados al contrato, netos de débitos comprometidos. Pendiente, autorización de tarjeta, comprobante ACH/Wire o aprobación del reclamo no cuentan. |
+| D6 | Sin excepción de Operaciones, ni desde UI ni desde la transición. No cambia quién puede hacer otras transiciones. |
+| D7 | Los cinco flujos base cubren los casos 1–6. Las extensiones 7–9 componen el contrato y 10–15 definen un medio, fuente o plazo; no se convierten todos en valores de `PaymentFlowType`. |
+
+### Catálogo D7 y fase
+
+| # | Escenario | Mapeo y condición inicial | Fase |
+|---|---|---|---|
+| 1 | 100 % adelantado | `FULL_UPFRONT_ESCROW`: total firmado confirmado antes de iniciar. | B |
+| 2 | Anticipo de materiales + saldo | `DEPOSIT_THEN_BALANCE`: anticipo fijo o porcentual en centavos; saldo contra entrega. | B |
+| 3 | Hitos fondeados uno a uno | `MILESTONE_FUNDED / FIRST_MILESTONE`: primer hito. | B |
+| 4 | Hitos con fondeo total | `MILESTONE_FUNDED / FULL_CONTRACT`: 100 %; liberación parcial gobernada por hito. | B |
+| 5 | Contra entrega | `PAY_ON_DELIVERY`: firmas sin fondeo previo. | B |
+| 6 | Horas/jornadas | `TIME_BASED`: firmas sin fondeo previo; cortes semanales/quincenales. Conciliar horas no ordena un pago. | B; conciliación por su propio spec |
+| 7 | Retención de garantía | Modificador del flujo base: p. ej. 90 % al entregar y 10 % retenido 15–30 días. Reglas de liberación, disputas y vencimiento separadas; no altera el inicio por sí solo. | Extensión contractual/ledger |
+| 8 | Iguala mensual | `RECURRING_RETAINER` como modalidad futura: ciclo, renovación, cancelación y eventual prepago por acuerdo. | Extensión recurrente |
+| 9 | Órdenes de cambio | Adenda aprobada y trazable con importe/scope adicional. No reescribe firmas, no libera escrow y no vuelve a bloquear una obra ya iniciada. | Extensión Change Orders |
+| 10 | Tarjeta Stripe | Medio de confirmación rápida tras captura/confirmación y asignación verificada; no confundir con abono bancario inmediato. | Integraciones |
+| 11 | ACH | Medio asíncrono: no cuenta hasta liquidación confirmada y asignada. | Integraciones |
+| 12 | Wire | Medio asíncrono para obras de alto valor; confirma el banco/proveedor y se concilia. | Integraciones |
+| 13 | BNPL | Fuente financiada por un tercero: cliente paga a plazos; el fondeo requiere confirmar el total pactado y asignarlo al escrow, sujeto a elegibilidad del proveedor. | Integraciones/crédito |
+| 14 | Reclamo de aseguradora | Fuente condicionada a desembolso: aprobación del reclamo no equivale a recepción/conciliación. | Integraciones/seguros |
+| 15 | Net-15 / Net-30 | `CORPORATE_NET_TERMS`, plazo para empresas verificadas. Contrato firmado permite iniciar sin fondeo y se liquida según factura; no equivale a escrow financiado. | Crédito corporativo/facturación |
 
 ## 5. Contratos
 
 ### 5.1 Modelo de datos (Fase B, migración aditiva)
 
-```prisma
-enum PaymentFlowType {
-  FULL_UPFRONT_ESCROW   // 100 % fondeado en escrow antes de iniciar
-  DEPOSIT_THEN_BALANCE  // anticipo (materiales) antes de iniciar; saldo contra entrega
-  MILESTONE_FUNDED      // cada hito se fondea antes de trabajarlo; para iniciar, el primero
-  PAY_ON_DELIVERY       // sin fondeo previo; pago contra entrega
-  TIME_BASED            // por horas / corte semanal; sin fondeo previo
-}
-
-model Contract {
-  // … campos actuales …
-  paymentFlowType       PaymentFlowType?             // null = contrato anterior a este spec (D1)
-  initialFundingAmount  Decimal?  @db.Decimal(12, 2) // solo DEPOSIT_THEN_BALANCE (D4)
-}
-```
-
-- Las columnas son nullable, sin backfill y sin cambio en las filas existentes.
-- Se escriben al crear el contrato y se copian a `termsJson.paymentTerms`, así
-  que entran en el PDF canónico.
-- El repositorio rechaza cambiarlas si `signedClientAt` o `signedProAt` no son null.
-- Validación (Zod en `packages/schemas`):
-  - `initialFundingAmount` es obligatorio y > 0 solo con `DEPOSIT_THEN_BALANCE`,
-    y no puede superar `termsJson.totalAmount`;
-  - en los demás flujos debe ser null.
-- Sugerencia de UI, nunca automática: `budgetType` hourly o TIME_AND_MATERIALS
-  propone `TIME_BASED`.
+Mantener los cinco flujos base del catálogo. Propuesta de campos aditivos nullable:
+`paymentFlowType`, `milestoneFundingMode` (solo en hitos), y
+`initialFundingAmountCents` (solo para anticipo). Conservar la modalidad fija/porcentual
+y el valor pactado dentro de `termsJson.paymentTerms` firmado. En anticipo, validar
+entero positivo, no superior al total firmado, y redondeo monetario explícito en el plan
+de Fase B. No inferir el flujo de `budgetType`; solo puede sugerirlo el formulario.
+No activar requisitos para registros anteriores sin flujo.
 
 ### 5.2 Regla única: `computeJobStartReadiness` (pura, en `apps/api/src/modules/jobs/`)
 
 Entrada: estado del job, firmas del contrato, `paymentFlowType`,
-`initialFundingAmount`, total del contrato, monto del primer hito y sumas en
+`initialFundingAmountCents`, modo de fondeo por hitos, total del contrato, monto del primer hito y sumas en
 centavos de depósitos confirmados y débitos comprometidos.
 
 | Flujo | Fondeo inicial exigido (centavos) |
 |---|---|
 | `FULL_UPFRONT_ESCROW` | `termsJson.totalAmount` |
-| `DEPOSIT_THEN_BALANCE` | `initialFundingAmount` |
-| `MILESTONE_FUNDED` | monto del hito de menor `sequence` |
+| `DEPOSIT_THEN_BALANCE` | `initialFundingAmountCents` |
+| `MILESTONE_FUNDED / FIRST_MILESTONE` | monto del hito de menor `sequence` |
+| `MILESTONE_FUNDED / FULL_CONTRACT` | total firmado |
 | `PAY_ON_DELIVERY`, `TIME_BASED`, `null` | 0 (no exige) |
 
 - `contractSigned` = `signedClientAt` y `signedProAt` no nulos.
@@ -238,19 +236,15 @@ estándar. Respuesta (envoltorio `ok()`):
 
 ```json
 {
-  "canStartJob": false,
-  "contractSigned": true,
-  "paymentFlowType": "DEPOSIT_THEN_BALANCE",
-  "initialFundingRequired": true,
-  "isInitialFundingMet": false,
-  "blockers": ["initial_funding_pending"]
+  "canStartJob": false
 }
 ```
 
-- Sin montos, saldos, porcentajes ni IDs de transacción, para ningún rol.
-  El cliente ve montos por los endpoints de escrow de siempre.
-- Hay un test que recorre la respuesta y falla si aparece cualquier número
-  distinto de booleano o enum.
+- DTO cerrado: solo el booleano, incluyendo para PRO. Sin flujo, montos,
+  saldo, porcentajes, IDs de transacción ni motivo financiero. El cliente
+  mantiene sus endpoints financieros ya autorizados.
+- Los motivos internos quedan en el backend; un rechazo de inicio usa 409
+  sin información financiera protegida. No se amplía acceso a `/escrow`.
 - BFF: `apps/web/app/api/semse/jobs/[jobId]/start-readiness/route.ts` con
   `fetchSemseDataForAuthenticatedRequest` (exige sesión firmada).
 
@@ -263,14 +257,11 @@ En `/worker/jobs/[jobId]`:
 
 | Estado | Mensaje al PRO | Botón |
 |---|---|---|
-| `canStartJob` | "Todo listo: puedes iniciar el trabajo" | "Iniciar trabajo" |
-| `contract_unsigned` | "Falta la firma del contrato" + enlace al contrato | deshabilitado |
-| `initial_funding_pending` | "Esperando el fondeo inicial del cliente" (sin montos) | deshabilitado |
-| `funding_unverified` | "No pudimos verificar el fondeo; reintenta en unos minutos" | deshabilitado |
-| error al cargar | "No pudimos comprobar si puedes iniciar" + "Reintentar" | deshabilitado |
+| `canStartJob: true` | Todo listo: puedes iniciar el trabajo. | Habilitado |
+| `canStartJob: false` | El trabajo aún no está listo. Revisa el contrato y vuelve a comprobar. | Deshabilitado |
+| error al cargar | No pudimos comprobar si puedes iniciar. | Deshabilitado; reintentar |
 
-- Si la transición devuelve 409 (carrera), se muestra el motivo y se recarga
-  `start-readiness`.
+- Ante un 409 se vuelve a consultar `start-readiness`; no se deduce una causa financiera.
 
 Pantalla del cliente (Fase B): el flujo en palabras y, si falta fondeo, el
 monto pendiente, que el cliente sí puede ver.
@@ -296,7 +287,7 @@ monto pendiente, que el cliente sí puede ver.
 ## 7. Datos y migración
 
 - **Fase A:** sin migración.
-- **Fase B:** una migración aditiva (enum + 2 columnas nullable en `Contract`),
+- **Fase B:** una migración aditiva (enum y columnas nullable en `Contract`),
   siguiendo el flujo de 4 pasos de `semse-prisma-workflow`. Rollback: las
   columnas se ignoran con el flag apagado; no se borran datos.
 
@@ -325,16 +316,16 @@ monto pendiente, que el cliente sí puede ver.
   - `null` tratado como solo contrato (D1).
 - **API:**
   - `start-readiness` para PRO, cliente, OPS y org ajena (404);
-  - la respuesta no contiene números;
-  - la transición devuelve 409 con el mismo motivo que la vista;
+  - la respuesta contiene solo `canStartJob`;
+  - la transición devuelve 409 cuando el indicador indica que no puede iniciar (revalida al escribir);
   - el PRO sigue recibiendo 403 en `/escrow`.
 - **Contrato (Fase B):**
-  - validación de `initialFundingAmount` por flujo;
+  - validación de `initialFundingAmountCents` por flujo;
   - rechazo de cambio de flujo tras una firma;
   - el flujo aparece en `termsJson.paymentTerms`.
 - **Web:**
   - la página del trabajador no referencia `fetchJobEscrow`;
-  - cada motivo muestra su mensaje;
+  - false, carga/error y respuesta inválida dejan el botón deshabilitado;
   - el panel de proyección y la tarjeta de checklist degradan con una forma
     inválida (`data: []`, `required` ausente) sin romper la página.
 
@@ -358,11 +349,24 @@ monto pendiente, que el cliente sí puede ver.
 
 ## 11. Investigación externa
 
-No aplica: la regla es interna y sale de los datos propios del contrato y del escrow.
+La Fase A no conecta proveedores. Para Fase B/Integraciones, contrastar [ACH](https://docs.stripe.com/payments/ach-direct-debit), [transferencias](https://docs.stripe.com/payments/bank-transfers), [BNPL](https://docs.stripe.com/payments/buy-now-pay-later) y [payouts manuales](https://docs.stripe.com/connect/manual-payouts). Stripe no presta un servicio jurídico de escrow; no confundir su confirmación con liquidación bancaria o cumplimiento legal.
 
 ## 12. Gates de cierre
 
-- [ ] Spec `APPROVED` por el owner, con D1–D7 resueltas.
-- [ ] Plan, tareas y checklist.
+- [x] Spec `APPROVED` por el owner, con D1–D7 resueltas.
+- [x] Plan, tareas y checklist.
 - [ ] Fase A: tests en rojo y luego en verde, CI verde, merge y deploy con autorización.
 - [ ] Fase B: migración planificada aprobada, tests, CI, merge, deploy; activación del flag por el owner.
+
+## 13. Distribución en SEMSE
+
+| Superficie | Enlace y responsabilidad |
+|---|---|
+| Contratos, PDF y cotizaciones | [Contracts](../api/contracts.spec.md): mostrar flujo, modo, fechas y anticipo en términos firmados; origen cliente/PRO. |
+| BuildOps, Worker web/móvil, Cliente y Command Center | [FSM](../../foundation/STATE_MACHINES.md) y [proyección](../operations/project-lifecycle-projection.spec.md): consumir un único gate backend; Worker sin datos financieros. |
+| Escrow, conciliación, cobranzas y soporte | [Payments](../api/payments.spec.md), [límites de dominio](../../foundation/ESCROW_PAYMENTS_EVIDENCE_BOUNDARIES.md) y [escrow release](escrow-release-command.spec.md): inicio, fondeo y liberación son decisiones independientes. |
+| Time Tracker | [Conciliación](../labor/weekly-reconciliation.spec.md): horas/cortes son entradas del contrato; no activan Plan 13 ni G6. |
+| Marketplace, BuildOps y cambios de alcance | [Change Orders](../api/change-orders.spec.md): conservar la oferta y el contrato firmados; manejar diferencias como adendas. |
+| Prometeo, agentes y notificaciones | Consumir solo decisiones permitidas por rol; no deducir saldos, iniciar, aprobar o liberar por consejo del agente. Revisar la guía `seguimiento-pagos` antes de ampliar su alcance. |
+| Portal público, soporte y guías comerciales | Mencionar solo modalidades verificadas en la versión activa; diferenciar claramente ejemplos, capacidades futuras y fondos no confirmados. |
+| Drive, ChatGPT, Planes y SDD | Enlazar este spec desde el mapa de destinos/índices de Escrow, BuildOps y Time Tracker; no duplicar el contrato ni compartir permisos. |
