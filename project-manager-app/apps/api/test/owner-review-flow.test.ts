@@ -712,3 +712,16 @@ test("invitación: si el dueño pidió no recibir más, el siguiente ciclo no lo
   const requested = (store.ledger.get(next) as AnyRecord[]).find((row) => row.eventName === "owner_review.requested") as AnyRecord;
   assert.equal(requested.payload.invitation, "OPTED_OUT");
 });
+
+test("nota de bienvenida: solo en el primer correo, después del saludo; el recordatorio no la repite", async () => {
+  const { store, sent, deps } = setup();
+  const cycleId = store.addCycle(CYCLE, beforeEmail);
+  (store.cycles.get(cycleId) as AnyRecord).welcomeNote = "Gracias por sumarte al piloto.";
+  await sendCycleEmail(deps, cycleId, atEmail);
+  const first = sent[0].text as string;
+  assert.ok(first.startsWith("Hola Alex,\n\nGracias por sumarte al piloto.\n"));
+  assert.match(sent[0].html as string, /<p>Gracias por sumarte al piloto\.<\/p>/);
+  await sendCycleEmail(deps, cycleId, new Date("2026-12-17T21:00:00.000Z"));
+  assert.ok(!(sent[1].text as string).includes("Gracias por sumarte"));
+  assert.ok(!(sent[1].html as string).includes("Gracias por sumarte"));
+});

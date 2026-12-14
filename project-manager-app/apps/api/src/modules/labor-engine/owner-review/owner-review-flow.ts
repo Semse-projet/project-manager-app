@@ -71,6 +71,8 @@ export type CycleSnapshot = {
   nextSendAt: Date | null;
   createdByUserId: string;
   invitation: CycleInvitation | null;
+  /** Nota de bienvenida del encargado; solo viaja en el primer correo del ciclo. */
+  welcomeNote?: string | null;
 };
 
 export type StoredLink = OwnerLinkRecord & { id: string };
@@ -487,6 +489,7 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
     ownerFirstName: cycle.ownerFirstName,
     orgName: cycle.orgName,
     managerName: cycle.managerName,
+    welcomeNote: kind === "weekly" ? cycle.welcomeNote?.trim() || null : null,
     previousPending,
     timesheet: pending.timesheetDays.length > 0 ? timesheetSection(deps.webBaseUrl, def, manifest, issued, pending.overdue) : null,
     planDays,

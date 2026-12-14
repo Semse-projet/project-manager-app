@@ -104,6 +104,7 @@ export type OwnerCycleDetail = Omit<OwnerCycleSummary, "paused" | "timesheet" | 
   pending: { timesheetDays: string[]; planDays: string[]; expiredPlanDays: string[]; overdue: boolean };
   manifestSha256: string | null;
   returnReason: string | null;
+  welcomeNote?: string | null;
   ledger: {
     entries: Array<{ seq: number; eventName: string; actor: "system" | "owner_link" | "manager"; occurredAt: string }>;
     integrity: { ok: boolean } & Record<string, unknown>;
@@ -171,6 +172,8 @@ export const prepareOwnerBusinessIdentity = (
   cycleId: string,
   input: { ein: string; declaredLegalName: string; documentLegalName: string | null; documentKind: "IRS_CP575" | "IRS_147C" | "OTHER" | null }
 ) => post<OwnerBusinessIdentity>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/business-identity`, input);
+export const setOwnerCycleWelcomeNote = (orgId: string, cycleId: string, note: string | null) =>
+  post<{ cycleId: string; hasNote: boolean }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/welcome-note`, { note });
 export const setOwnerCycleInvitation = (orgId: string, cycleId: string, workerUserId: string | null) =>
   post<{ cycleId: string; workerUserId: string | null; keyConfigured: boolean }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/invitation`, { workerUserId });
 

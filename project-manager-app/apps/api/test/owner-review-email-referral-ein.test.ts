@@ -137,3 +137,21 @@ test("el adjunto de texto va a Resend como bytes UTF-8 idénticos", async () => 
   assert.equal(createHash("sha256").update(converted.content).digest("hex"), createHash("sha256").update(text, "utf8").digest("hex"));
   assert.equal(converted.contentType, "application/x-ndjson");
 });
+
+test("correo: la nota de bienvenida va justo después del saludo, escapada, y nunca en un recordatorio", () => {
+  const note = "Gracias por ser la primera empresa <piloto>.\nAl final te haremos unas preguntas.";
+  const weekly = buildOwnerReviewEmail({ ...baseEmail, welcomeNote: note });
+  const lines = weekly.text.split("\n");
+  assert.equal(lines[0], "Hola Alex,");
+  assert.equal(lines[2], "Gracias por ser la primera empresa <piloto>.");
+  assert.ok(weekly.text.indexOf("Al final te haremos") < weekly.text.indexOf("Encargado te envía"));
+  assert.ok(weekly.html.includes("<p>Gracias por ser la primera empresa &lt;piloto&gt;.<br>Al final te haremos unas preguntas.</p>"));
+  assert.ok(weekly.html.indexOf("Hola Alex") < weekly.html.indexOf("Gracias por ser"));
+
+  const reminder = buildOwnerReviewEmail({ ...baseEmail, kind: "reminder", sendSeq: 1, welcomeNote: note });
+  assert.ok(!reminder.text.includes("Gracias por ser"));
+  assert.ok(!reminder.html.includes("Gracias por ser"));
+
+  const blank = buildOwnerReviewEmail({ ...baseEmail, welcomeNote: "   " });
+  assert.equal(blank.text.split("\n")[2], "Encargado te envía la planilla y el plan de la cuadrilla de Cuadrilla Demo.");
+});
