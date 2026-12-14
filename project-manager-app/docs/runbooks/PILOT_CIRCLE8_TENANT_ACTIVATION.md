@@ -64,7 +64,12 @@ Salida: informe con conteos por tabla, revisado por Yoni antes de seguir.
 ## Paso 2 — 🔒 Crear el tenant del piloto
 
 Una fila `Tenant` normal (por ejemplo `id = tenant_pilot_circle8`, nombre visible
-«Piloto Circle 8», `status = active`). Sin migración de esquema.
+«Piloto Circle 8», `status = active`). La migración aditiva de AC-14 crea
+un campo de enrolamiento en la organización, apagado por defecto; no mueve
+ni enrola datos por sí sola. Con un OK separado, registrar la organización en
+ese campo antes de exponer el piloto o mover su tenant. Mantener
+`SEMSE_PROMETEO_LOCAL_CHAT_ENABLED_ORG_ID` sin valor. El enrolamiento persiste
+durante la reversión; no se quita para apagar el chat.
 
 ## Paso 3 — 🔒 Mover la organización y sus datos
 

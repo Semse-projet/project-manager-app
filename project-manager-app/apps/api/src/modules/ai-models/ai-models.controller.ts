@@ -1,3 +1,4 @@
+import { PrometeoPilotChatBoundary } from "./prometeo-pilot-chat.guard.js";
 import { randomUUID } from "node:crypto";
 import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Optional, Param, Post, Query, Req } from "@nestjs/common";
 import {
@@ -162,6 +163,7 @@ export class AiModelsController {
   // Capability routing (which SEMSE capability handles a request). Distinct
   // from POST /route below, which selects the *model* via AiModelRouterService.
   @Post("agent-route")
+  @PrometeoPilotChatBoundary("general-model")
   @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async routeRequest(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
@@ -256,6 +258,7 @@ export class AiModelsController {
   }
 
   @Post("generate")
+  @PrometeoPilotChatBoundary("general-model")
   @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async generate(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
@@ -276,6 +279,7 @@ export class AiModelsController {
   }
 
   @Post("route")
+  @PrometeoPilotChatBoundary("general-model")
   @RequirePermissions("agents:run:create")
   selectRoute(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const rid = resolveRequestId(req.headers ?? {});
@@ -432,6 +436,7 @@ export class AiModelsController {
   }
 
   @Post("prometeo/chat")
+  @PrometeoPilotChatBoundary("local-chat")
   @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   @TenantCapability("prometeo.chat")

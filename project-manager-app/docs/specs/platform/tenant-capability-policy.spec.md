@@ -353,7 +353,9 @@ propuesta, también cuando el chat ejecuta una herramienta de lectura en proceso
   aplica a la organización del piloto con una identificación que no depende de
   la lista de tenants restringidos y se preserva durante cambios de tenant y
   reversión. Si la política local no está activa o falta configuración, el chat
-  no se ofrece ni realiza llamadas de inferencia. Nunca vuelve al router general
+  no realiza llamadas de inferencia. El servidor verifica el enrolamiento persistente
+  de la organización autenticada y una autorización explícita para esa misma
+  organización, además de la restricción del tenant. Nunca vuelve al router general
   por ausencia de la restricción. Esto no bloquea las horas ni la revisión del
   dueño. Antes de permitir acceso real, verificar también con un Worker ficticio
   que el chat apagado, la configuración incompleta y la reversión no realizan
