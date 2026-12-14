@@ -349,6 +349,17 @@ propuesta, también cuando el chat ejecuta una herramienta de lectura en proceso
   `pilot_local_model_unavailable` sin hacer otra inferencia. La validación en el
   laboratorio debe demostrar un caso exitoso y otro sin Ollama, con modelo
   descargado, funciones de nube de Ollama deshabilitadas y egreso externo bloqueado.
+  Para el piloto, el chat queda apagado por defecto. El bloqueo del servidor se
+  aplica a la organización del piloto con una identificación que no depende de
+  la lista de tenants restringidos y se preserva durante cambios de tenant y
+  reversión. Si la política local no está activa o falta configuración, el chat
+  no se ofrece ni realiza llamadas de inferencia. Nunca vuelve al router general
+  por ausencia de la restricción. Esto no bloquea las horas ni la revisión del
+  dueño. Antes de permitir acceso real, verificar también con un Worker ficticio
+  que el chat apagado, la configuración incompleta y la reversión no realizan
+  llamadas a ningún modelo; el caso con Ollama no disponible puede intentar
+  únicamente el loopback. La prueba en Windows no acredita el egreso ni el
+  despliegue en el entorno de destino.
 - **AC-15 (precondición de activación).** El contexto del piloto usa una
   proyección independiente que consulta solo el resumen de obras visibles
   y, si procede, el proyecto validado por tenant y participación.
@@ -375,4 +386,6 @@ propuesta, también cuando el chat ejecuta una herramienta de lectura en proceso
 ### 13.5 Sin cambios
 
 Regla de decisión 3.1, respuestas 3.3, AC-02 y AC-04 a AC-12, ausencia de
-migración, reversión (vaciar la variable y redesplegar) y la puerta G6.
+migración de datos en esta enmienda y la puerta G6. La reversión de capacidades
+mantiene su mecanismo; para el piloto requiere primero un bloqueo de chat
+independiente y verificado (ver runbook).
