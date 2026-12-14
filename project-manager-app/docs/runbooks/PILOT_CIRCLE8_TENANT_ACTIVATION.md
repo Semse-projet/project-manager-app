@@ -36,6 +36,12 @@ E-P en revisión, sección 13). Rollout general del piloto:
 3. Puerta G6 en GO. Este plan no cambia G6 ni sus requisitos.
 4. Copia de seguridad reciente de la base de producción y ventana acordada con
    Yoni (la cuadrilla deberá volver a iniciar sesión).
+5. 🔒 Prometeo permanece **apagado para Circle 8** hasta que se implemente y
+   verifique un bloqueo del servidor independiente de la lista de capacidades.
+   El bloqueo debe seguir a la organización antes, durante y después del cambio
+   de tenant, incluso con una configuración incompleta. Si no puede garantizarse,
+   **no ejecutar este runbook**. El bloqueo no debe desactivar el registro de
+   horas ni la revisión del dueño.
 
 ## Paso 1 — Inventario, solo lectura
 
@@ -79,26 +85,43 @@ Una fila `Tenant` normal (por ejemplo `id = tenant_pilot_circle8`, nombre visibl
 Reversión del paso 3: el mismo script en sentido inverso con la lista guardada del
 dry-run.
 
-## Paso 4 — Verificación con la variable aún vacía
+## Paso 4 — Validar en un laboratorio desechable
 
-Con `SEMSE_CAPABILITY_RESTRICTED_TENANT_IDS` vacía, el recorrido G0 completo de
-Circle 8 (invitar → cuadrilla → tarea → horas → nota → parte → revisión del dueño)
-y el chat de Prometeo funcionan igual que antes. Cero 404 nuevos en logs.
+No abrir chat con cuentas de Circle 8 ni introducir datos reales. Con un Worker
+ficticio de una organización de prueba, verificar:
 
-## Paso 5 — 🔒 Poner el id en la variable
+| Condición | Resultado exigido |
+| --- | --- |
+| Chat apagado, lista vacía o configuración incompleta | Chat no disponible; cero llamadas a Ollama o a proveedores externos. |
+| Chat encendido, política restrictiva activa y Ollama inaccesible | Error controlado de modelo no disponible; cero llamadas a proveedores externos. |
+| Chat encendido, política restrictiva activa y Ollama disponible | Respuesta solo mediante el Ollama en loopback de la API, con nube deshabilitada y sin egreso externo. |
+| Chat apagado y luego se retira la restricción | Chat sigue no disponible; cero llamadas a cualquier proveedor. |
 
-1. Valor: solo el id del tenant del piloto en
+Comprobar también que las horas y la revisión del dueño siguen funcionando con
+el chat apagado, y que la política no cambia el comportamiento de otra
+organización. Registrar commit, entorno y resultados sin guardar mensajes,
+credenciales ni datos de usuarios. La prueba autenticada local en Windows
+demostró respuesta y error controlado al apagar Ollama; no verifica egreso a
+nivel del sistema, reversión ni topología alojada. Un servicio separado en la
+red privada de Railway no satisface el requisito de loopback de la API.
+
+## Paso 5 — 🔒 Aplicar la restricción con chat apagado
+
+1. Confirmar que el bloqueo de chat de la organización está efectivo y no
+   depende de la lista. No usar el chat real como verificación.
+2. Valor: solo el id del tenant del piloto en
    `SEMSE_CAPABILITY_RESTRICTED_TENANT_IDS`, en el servicio API y en el worker.
-2. Despliegue por el workflow Railway Deploy (sin redeploy manual), con Health Gate.
-3. Verificar:
-   - recorrido G0 y chat de Prometeo en el tenant del piloto, sin 403;
-   - una ruta fuera de la lista (por ejemplo visión o misiones) → 403 y una fila
-     `platform.capability.denied`;
-   - una herramienta fuera de `PILOT_PROMETEO_TOOLS` → 403 (AC-13);
-   - un usuario de otro tenant no ve cambios.
+3. Despliegue por el workflow Railway Deploy (sin redeploy manual), con Health Gate.
+4. Verificar por separado el recorrido G0 de horas y revisión; la denegación de
+   capacidades excluidas (AC-13) solo con el ensayo y las cuentas autorizadas.
+   Chat sigue apagado. Encenderlo requiere su propia autorización y evidencia
+   de la frontera local en el entorno previsto, no solo del laboratorio Windows.
 
-Reversión: vaciar la variable y redesplegar por el workflow. No hay datos que
-deshacer.
+**Reversión:** apagar primero el chat de la organización y comprobar el
+bloqueo efectivo; solo entonces cambiar la lista o revertir el despliegue. No
+revertir a un artefacto que pierda el bloqueo mientras exista acceso al chat
+del piloto. Si no se puede preservar el bloqueo, detener la reversión prevista
+y escalar; nunca vaciar la lista como primera acción.
 
 ## Fuera de este plan
 
