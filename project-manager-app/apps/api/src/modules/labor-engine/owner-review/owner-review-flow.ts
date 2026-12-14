@@ -596,8 +596,8 @@ export type LinkPreview =
       orgName: string;
       ownerFirstName: string;
       cycleDate: string;
-      timesheet: { periodLabel: string; workerCount: number; totalHoursLabel: string; complete: boolean; manifestSha256: string; overdue: boolean } | null;
-      planDay: { day: string; dayLabel: string; startLabel: string } | null;
+      timesheet: { periodLabel: string; periodStart: string; periodEnd: string; workerCount: number; totalHoursLabel: string; totalHours: number; complete: boolean; manifestSha256: string; overdue: boolean } | null;
+      planDay: { day: string; dayLabel: string; startLabel: string; startTime: string | null } | null;
       startOptions: string[] | null;
       /** Aviso del encargado (notice.acknowledge) o límites del aviso del dueño (notice.post). */
       notice: { body: string; from: string; acknowledged: boolean } | { maxLength: number } | null;
@@ -647,7 +647,10 @@ export async function previewOwnerLink(deps: Pick<FlowDeps, "store">, token: str
       isTimesheet && manifest
         ? {
             periodLabel: `${dayLabel(def.timesheetDays[0])} a ${dayLabel(def.timesheetDays[def.timesheetDays.length - 1])}`,
+            periodStart: def.timesheetDays[0],
+            periodEnd: def.timesheetDays[def.timesheetDays.length - 1],
             workerCount: workerCount(manifest.jsonl),
+            totalHours: Number((manifest.header.totalWorkedSeconds / 3600).toFixed(1)),
             totalHoursLabel: hoursLabel(manifest.header.totalWorkedSeconds),
             complete: manifest.header.complete,
             manifestSha256: manifest.sha256,
@@ -655,7 +658,7 @@ export async function previewOwnerLink(deps: Pick<FlowDeps, "store">, token: str
           }
         : null,
     planDay: planRow
-      ? { day: planRow.day, dayLabel: dayLabel(planRow.day), startLabel: planRow.plannedStart ? formatClock(planRow.plannedStart) : "por confirmar" }
+      ? { day: planRow.day, dayLabel: dayLabel(planRow.day), startLabel: planRow.plannedStart ? formatClock(planRow.plannedStart) : "por confirmar", startTime: planRow.plannedStart ? formatClock(planRow.plannedStart) : null }
       : null,
     startOptions: stored.action === "plan.change_start" ? [...START_OPTIONS] : null,
     notice,

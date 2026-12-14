@@ -304,6 +304,9 @@ test("vista previa no gasta el enlace; aprobar lo gasta y queda como declarada (
   assert.equal(preview.action, "timesheet.approve");
   assert.equal(preview.timesheet.workerCount, 2);
   assert.equal(preview.timesheet.totalHoursLabel, "15.5 horas");
+  assert.equal(preview.timesheet.totalHours, 15.5);
+  assert.equal(preview.timesheet.periodStart, "2026-12-10");
+  assert.equal(preview.timesheet.periodEnd, "2026-12-16");
   assert.equal((await previewOwnerLink(deps, token, later) as AnyRecord).valid, true, "verla dos veces no la gasta");
 
   const acted = (await actOnOwnerLink(deps, { token }, later)) as AnyRecord;
