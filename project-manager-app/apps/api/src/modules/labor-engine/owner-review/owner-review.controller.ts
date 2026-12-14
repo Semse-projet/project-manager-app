@@ -22,6 +22,7 @@ const createCycleSchema = z.object({
   owner: z.object({
     email: z.string().trim().email().max(254),
     firstName: z.string().trim().min(1).max(60),
+    language: z.enum(["es", "en"]).optional(),
   }),
   plan: z.array(z.object({ day: dayKey, start: clock })).max(7),
 });

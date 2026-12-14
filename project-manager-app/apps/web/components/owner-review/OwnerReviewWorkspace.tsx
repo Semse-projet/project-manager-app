@@ -473,7 +473,7 @@ function CreateCyclePanel({
 }: {
   crews: Crew[];
   busy: boolean;
-  onCreate: (input: { crewId: string; cycleDate: string; timeZone: string; owner: { email: string; firstName: string }; plan: Array<{ day: string; start: string }> }) => void;
+  onCreate: (input: { crewId: string; cycleDate: string; timeZone: string; owner: { email: string; firstName: string; language: "es" | "en" }; plan: Array<{ day: string; start: string }> }) => void;
 }) {
   const [timeZone, setTimeZone] = useState(defaultZone);
   const thursdays = useMemo(() => upcomingThursdays(timeZone), [timeZone]);
@@ -481,6 +481,7 @@ function CreateCyclePanel({
   const [cycleDate, setCycleDate] = useState("");
   const [firstName, setFirstName] = useState("");
   const [email, setEmail] = useState("");
+  const [ownerLanguage, setOwnerLanguage] = useState<"es" | "en">("es");
   // Plan days are Friday … next Thursday. Weekdays start checked; the weekend does not.
   const [plan, setPlan] = useState<Record<number, { on: boolean; start: string }>>(() =>
     Object.fromEntries(Array.from({ length: 7 }, (_, i) => [i, { on: i !== 1 && i !== 2, start: DEFAULT_START }]))
@@ -493,7 +494,7 @@ function CreateCyclePanel({
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const ready = Boolean(crewId) && firstName.trim().length > 0 && emailOk;
   const zoneLabel = TIME_ZONES.find((z) => z.id === timeZone)?.label ?? timeZone;
-  const input = { crewId, cycleDate: date, timeZone, owner: { email: email.trim(), firstName: firstName.trim() }, plan: chosen };
+  const input = { crewId, cycleDate: date, timeZone, owner: { email: email.trim(), firstName: firstName.trim(), language: ownerLanguage }, plan: chosen };
 
   return (
     <Panel title="Nuevo ciclo" icon={Plus}>
@@ -540,6 +541,12 @@ function CreateCyclePanel({
           </Field>
           <Field label="Correo del dueño" hint="No necesita cuenta: responde desde el correo.">
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} required style={inputStyle} placeholder="dueno@empresa.com" autoComplete="off" />
+          </Field>
+          <Field label="Idioma del correo del dueño">
+            <select value={ownerLanguage} onChange={(e) => setOwnerLanguage(e.target.value === "en" ? "en" : "es")} style={inputStyle}>
+              <option value="es">Español</option>
+              <option value="en">English</option>
+            </select>
           </Field>
         </div>
 

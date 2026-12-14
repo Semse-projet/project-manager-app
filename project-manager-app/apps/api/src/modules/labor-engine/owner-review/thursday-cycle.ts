@@ -138,6 +138,8 @@ export type TimesheetDayState = "PENDING" | "APPROVED" | "RETURNED";
 export type PlanDayState = "PROPOSED" | "CONFIRMED" | "DECLINED" | "EXPIRED";
 
 export type CycleProgress = {
+  /** Preferred language for this cycle’s owner mail and reminders. */
+  ownerLanguage?: "es" | "en";
   timesheet: Array<{ day: string; state: TimesheetDayState }>;
   plan: Array<{ day: string; state: PlanDayState; plannedStart?: ClockTime | null }>;
   /** El encargado pausó los recordatorios. */

@@ -155,3 +155,23 @@ test("correo: la nota de bienvenida va justo después del saludo, escapada, y nu
   const blank = buildOwnerReviewEmail({ ...baseEmail, welcomeNote: "   " });
   assert.equal(blank.text.split("\n")[2], "Encargado te envía la planilla y el plan de la cuadrilla de Cuadrilla Demo.");
 });
+
+test("English weekly and reminder email preserve links and attachments", () => {
+  const timesheet = { ...sheet(false), workerCount: 1, periodLabel: "Thursday, Dec 10 to Wednesday, Dec 16",
+    complete: false, totalHoursLabel: "1.0 hour", approve: link("Approve weekly hours"), returnLink: link("Send back") };
+  const input = { ...baseEmail, language: "en" as const, timesheet };
+  const weekly = buildOwnerReviewEmail(input);
+  assert.match(weekly.subject, /^Timesheet and work plan for /);
+  assert.match(weekly.html, /<html lang="en">/);
+  assert.match(weekly.text, /1 worker, 1.0 hour/);
+  assert.match(weekly.text, /Unclosed or inconsistent entries/);
+  assert.match(weekly.html, /Traer &lt;casco&gt;/);
+  assert.ok(weekly.html.includes(timesheet.approve.url));
+  const legacy = buildOwnerReviewEmail({ ...baseEmail, timesheet });
+  assert.deepEqual(weekly.attachments, legacy.attachments);
+  assert.equal(weekly.idempotencyKey, legacy.idempotencyKey);
+  const reminder = buildOwnerReviewEmail({ ...input, kind: "reminder", sendSeq: 1, timesheet: { ...timesheet, overdue: true } });
+  assert.match(reminder.subject, /^Reminder \(overdue timesheet\):/);
+  assert.match(reminder.text, /Links from earlier emails no longer work/);
+  assert.match(reminder.text, /Overdue: still open until you approve it or send it back/);
+});

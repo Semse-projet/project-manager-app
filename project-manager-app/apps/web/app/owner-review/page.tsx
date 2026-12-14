@@ -199,7 +199,9 @@ function OwnerReview() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    const needsEnglish = /(?:^#|&)lang=en(?:&|$)/.test(window.location.hash);
     const value = readToken();
+    if (needsEnglish) setLanguage("en");
     setToken(value);
     if (value.length < 20) {
       setState({ kind: "error", reason: "invalid" });
@@ -213,6 +215,8 @@ function OwnerReview() {
         setState({ kind: "ready", preview: data });
       })
       .catch(() => setState({ kind: "error", reason: "network" }));
+    // Read the link once; changing language must not read or submit the token again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function submit(event: FormEvent) {
