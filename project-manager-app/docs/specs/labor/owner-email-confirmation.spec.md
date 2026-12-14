@@ -199,3 +199,11 @@ Propuestos, **no emitidos** (sección nueva en `EVENT_CATALOG.md`): ver `owner-r
 - **API**: `POST v1/organizations/:orgId/owner-review/cycles/:cycleId/business-identity` (encargado, flag del dueño). Exige `SEMSE_BUSINESS_IDENTITY_HASH_KEY` de 32 caracteres o más; sin ella responde `KEY_MISSING` y no guarda nada. Guarda en `BusinessIdentityCheck` la huella HMAC, los últimos 4 dígitos, los nombres y el informe. El EIN completo no se guarda, no va a auditoría ni a eventos. El detalle del ciclo devuelve el último informe.
 - **Pantalla**: sección «Empresa del dueño (EIN)» en el detalle del ciclo, con el formulario, el veredicto y cada comprobación. El campo del EIN se vacía al terminar.
 - **No incluye la firma**: el botón de firmar no existe aún porque faltan el aviso al dueño con enlace para anular y la copia para el revisor externo (controles 2 y 3).
+
+## 11. v0.6: nota de bienvenida en el primer correo
+
+- Columna opcional `OwnerReviewCycle.welcomeNote` (migración `20261214110000_owner_review_welcome_note`, solo agrega la columna).
+- El encargado la pone o la quita con `POST v1/organizations/:orgId/owner-review/cycles/:cycleId/welcome-note` (`{ note: string | null }`, hasta 1000 caracteres), solo mientras el ciclo no ha enviado ningún correo; después responde `ALREADY_SENT`.
+- Va solo en el primer correo semanal del ciclo (`kind = weekly`, `sentCount = 0`), justo después del saludo, como texto escapado; los saltos de línea pasan a `<br>`. Los recordatorios no la repiten.
+- La auditoría `owner_review.welcome_note_set` guarda si hay nota y su largo, nunca el texto.
+- Pantalla: sección «Nota de bienvenida» en el detalle del ciclo.
