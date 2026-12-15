@@ -725,3 +725,37 @@ test("nota de bienvenida: solo en el primer correo, después del saludo; el reco
   assert.ok(!(sent[1].text as string).includes("Gracias por sumarte"));
   assert.ok(!(sent[1].html as string).includes("Gracias por sumarte"));
 });
+
+test("idioma inglés: el correo, los enlaces y la vista previa salen en inglés; la nota no se traduce", async () => {
+  const { store, sent, deps } = setup();
+  const cycleId = store.addCycle(CYCLE, beforeEmail);
+  const row = store.cycles.get(cycleId) as AnyRecord;
+  row.locale = "en";
+  row.welcomeNote = "Thanks for joining the pilot.";
+  await sendCycleEmail(deps, cycleId, atEmail);
+  const text = sent[0].text as string;
+  assert.ok(text.startsWith("Hi Alex,\n\nThanks for joining the pilot.\n"));
+  assert.match(sent[0].subject as string, /Timesheet and plan for .+, week of 2026-12-17$/);
+  assert.ok(text.includes("This week's timesheet"));
+  assert.ok(text.includes("Work plan (Friday to Thursday)"));
+  assert.ok(text.includes("Friday, Dec 18, start 7:00 AM"));
+  assert.ok(text.includes("15.5 hours"));
+  assert.ok(text.includes("nothing is approved unless you tap a button"));
+  assert.equal(/[áéíóúñ¿]|Planilla|planilla|Hola/.test(`${sent[0].subject}\n${text}`), false, "sin restos en español");
+  assert.deepEqual((sent[0].attachments as AnyRecord[]).map((file) => file.filename), ["timesheet-2026-12-17.jsonl"]);
+
+  const token = tokenFor(sent[0].html, "Approve the timesheet");
+  const preview = (await previewOwnerLink(deps, token, new Date("2026-12-17T18:00:00.000Z"))) as AnyRecord;
+  assert.equal(preview.locale, "en");
+  assert.equal(preview.timesheet.totalHoursLabel, "15.5 hours");
+  assert.match(preview.timesheet.periodLabel, / to /);
+});
+
+test("idioma por defecto: sin idioma el ciclo sigue en español y la vista previa lo dice", async () => {
+  const { store, sent, deps } = setup();
+  const cycleId = store.addCycle(CYCLE, beforeEmail);
+  await sendCycleEmail(deps, cycleId, atEmail);
+  const token = tokenFor(sent[0].html, "Aprobar la planilla");
+  const preview = (await previewOwnerLink(deps, token, new Date("2026-12-17T18:00:00.000Z"))) as AnyRecord;
+  assert.equal(preview.locale, "es");
+});

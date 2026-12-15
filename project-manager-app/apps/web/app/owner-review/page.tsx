@@ -10,9 +10,13 @@
 
 import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
 
+type Locale = "es" | "en";
+
 type Preview = {
   valid: true;
   action: string;
+  /** Idioma que el encargado eligió para el correo; la página habla el mismo. */
+  locale?: Locale;
   orgName: string;
   ownerFirstName: string;
   cycleDate: string;
@@ -28,22 +32,133 @@ type State =
   | { kind: "done"; message: string }
   | { kind: "error"; message: string };
 
-const COPY = {
-  invalid: "Este enlace ya se usó, venció o fue reemplazado por uno más nuevo. Usa el correo más reciente.",
-  superseded: "Las horas cambiaron desde que se envió este correo. Te enviaremos uno nuevo con los datos al día.",
-  busy: "Hubo demasiados intentos. Espera un minuto y vuelve a intentarlo.",
-  network: "No pudimos conectar. Revisa tu conexión y vuelve a intentarlo.",
-  done: {
-    "timesheet.approve": "Listo. Aprobaste las horas de la semana.",
-    "timesheet.return": "Listo. Devolviste las horas al encargado con tu comentario.",
-    "plan.confirm_day": "Listo. Confirmaste el día de trabajo.",
-    "plan.decline_day": "Listo. Marcaste que ese día no se trabaja.",
-    "plan.change_start": "Listo. Cambiaste la hora de entrada.",
-    "plan.confirm_all": "Listo. Confirmaste el plan de la semana.",
-    "notice.acknowledge": "Listo. Marcaste el aviso como leído.",
-    "notice.post": "Listo. Tu aviso ya les llegó a la cuadrilla y al encargado."
-  } as Record<string, string>
+type Copy = {
+  invalid: string;
+  superseded: string;
+  busy: string;
+  network: string;
+  checking: string;
+  cannotUse: string;
+  closePage: string;
+  week: string;
+  workers: string;
+  hours: string;
+  incomplete: string;
+  overdue: string;
+  start: string;
+  noticeFrom: (name: string) => string;
+  postPrompt: string;
+  returnPrompt: string;
+  newStart: string;
+  sending: string;
+  footer: string;
+  day: string;
+  titles: Record<string, (dayLabel: string) => string>;
+  done: Record<string, string>;
 };
+
+const COPY: Record<Locale, Copy> = {
+  es: {
+    invalid: "Este enlace ya se usó, venció o fue reemplazado por uno más nuevo. Usa el correo más reciente.",
+    superseded: "Las horas cambiaron desde que se envió este correo. Te enviaremos uno nuevo con los datos al día.",
+    busy: "Hubo demasiados intentos. Espera un minuto y vuelve a intentarlo.",
+    network: "No pudimos conectar. Revisa tu conexión y vuelve a intentarlo.",
+    checking: "Revisando el enlace…",
+    cannotUse: "No se pudo usar este enlace",
+    closePage: "Ya puedes cerrar esta página.",
+    week: "Semana",
+    workers: "Trabajadores",
+    hours: "Horas",
+    incomplete: "Faltan registros de algún día; revisa antes de aprobar.",
+    overdue: "Ya pasó la hora pedida para responder, pero todavía puedes hacerlo.",
+    start: "entrada",
+    noticeFrom: (name) => `Aviso de ${name}`,
+    postPrompt: "¿Qué quieres decirle a la cuadrilla? Les llega a todos y al encargado a la vez.",
+    returnPrompt: "¿Qué hay que corregir?",
+    newStart: "Nueva hora de entrada",
+    sending: "Enviando…",
+    footer: "Abrir esta página no cambia nada: solo cuenta cuando tocas el botón.",
+    day: "día",
+    titles: {
+      "timesheet.approve": () => "Aprobar las horas de la semana",
+      "timesheet.return": () => "Devolver las horas al encargado",
+      "plan.confirm_day": (day) => `Confirmar el ${day}`,
+      "plan.decline_day": (day) => `No trabajar el ${day}`,
+      "plan.change_start": (day) => `Cambiar la hora de entrada del ${day}`,
+      "plan.confirm_all": () => "Confirmar el plan de la semana",
+      "notice.acknowledge": () => "Marcar el aviso como leído",
+      "notice.post": () => "Dejar un aviso a la cuadrilla",
+      default: () => "Revisión semanal"
+    },
+    done: {
+      "timesheet.approve": "Listo. Aprobaste las horas de la semana.",
+      "timesheet.return": "Listo. Devolviste las horas al encargado con tu comentario.",
+      "plan.confirm_day": "Listo. Confirmaste el día de trabajo.",
+      "plan.decline_day": "Listo. Marcaste que ese día no se trabaja.",
+      "plan.change_start": "Listo. Cambiaste la hora de entrada.",
+      "plan.confirm_all": "Listo. Confirmaste el plan de la semana.",
+      "notice.acknowledge": "Listo. Marcaste el aviso como leído.",
+      "notice.post": "Listo. Tu aviso ya les llegó a la cuadrilla y al encargado."
+    }
+  },
+  en: {
+    invalid: "This link was already used, expired, or was replaced by a newer one. Please use the most recent email.",
+    superseded: "The hours changed after this email was sent. We'll send you a new one with up-to-date information.",
+    busy: "Too many attempts. Please wait a minute and try again.",
+    network: "We couldn't connect. Check your connection and try again.",
+    checking: "Checking the link…",
+    cannotUse: "This link can't be used",
+    closePage: "You can close this page now.",
+    week: "Week",
+    workers: "Workers",
+    hours: "Hours",
+    incomplete: "Some days are missing entries; please review before approving.",
+    overdue: "The requested reply time has passed, but you can still answer.",
+    start: "start",
+    noticeFrom: (name) => `Notice from ${name}`,
+    postPrompt: "What would you like to tell the crew? Everyone on the crew and the manager get it at the same time.",
+    returnPrompt: "What needs to be corrected?",
+    newStart: "New start time",
+    sending: "Sending…",
+    footer: "Opening this page doesn't change anything: it only counts when you tap the button.",
+    day: "the day",
+    titles: {
+      "timesheet.approve": () => "Approve the week's hours",
+      "timesheet.return": () => "Send the hours back to the manager",
+      "plan.confirm_day": (day) => `Confirm ${day}`,
+      "plan.decline_day": (day) => `No work on ${day}`,
+      "plan.change_start": (day) => `Change the start time for ${day}`,
+      "plan.confirm_all": () => "Confirm the week's plan",
+      "notice.acknowledge": () => "Mark the notice as read",
+      "notice.post": () => "Leave a notice for the crew",
+      default: () => "Weekly review"
+    },
+    done: {
+      "timesheet.approve": "Done. You approved the week's hours.",
+      "timesheet.return": "Done. You sent the hours back to the manager with your comment.",
+      "plan.confirm_day": "Done. You confirmed the work day.",
+      "plan.decline_day": "Done. You marked that there's no work that day.",
+      "plan.change_start": "Done. You changed the start time.",
+      "plan.confirm_all": "Done. You confirmed the week's plan.",
+      "notice.acknowledge": "Done. You marked the notice as read.",
+      "notice.post": "Done. Your notice reached the crew and the manager."
+    }
+  }
+};
+
+/** Antes de leer el enlace no sabemos el idioma del correo: se usa el del navegador. */
+function browserLocale(): Locale {
+  if (typeof navigator === "undefined") return "es";
+  return navigator.language?.toLowerCase().startsWith("en") ? "en" : "es";
+}
+
+/** "07:30" → "7:30 AM" en inglés; en español se deja igual. */
+function clockLabel(value: string, locale: Locale): string {
+  if (locale !== "en") return value;
+  const [hour, minute] = value.split(":").map(Number);
+  if (!Number.isFinite(hour) || !Number.isFinite(minute)) return value;
+  return `${hour % 12 === 0 ? 12 : hour % 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+}
 
 const card: CSSProperties = {
   background: "var(--panel, #fff)",
@@ -84,32 +199,16 @@ async function post<T>(path: "preview" | "act", body: Record<string, unknown>): 
   return { status: response.status, data: response.ok && payload.data ? payload.data : null };
 }
 
-function actionTitle(preview: Preview): string {
-  switch (preview.action) {
-    case "timesheet.approve":
-      return "Aprobar las horas de la semana";
-    case "timesheet.return":
-      return "Devolver las horas al encargado";
-    case "plan.confirm_day":
-      return `Confirmar el ${preview.planDay?.dayLabel ?? "día"}`;
-    case "plan.decline_day":
-      return `No trabajar el ${preview.planDay?.dayLabel ?? "día"}`;
-    case "plan.change_start":
-      return `Cambiar la hora de entrada del ${preview.planDay?.dayLabel ?? "día"}`;
-    case "plan.confirm_all":
-      return "Confirmar el plan de la semana";
-    case "notice.acknowledge":
-      return "Marcar el aviso como leído";
-    case "notice.post":
-      return "Dejar un aviso a la cuadrilla";
-    default:
-      return "Revisión semanal";
-  }
+function actionTitle(preview: Preview, copy: Copy): string {
+  const title = copy.titles[preview.action] ?? copy.titles.default;
+  return title(preview.planDay?.dayLabel ?? copy.day);
 }
 
 export default function OwnerReviewPage() {
   const [token, setToken] = useState("");
   const [state, setState] = useState<State>({ kind: "loading" });
+  const [locale, setLocale] = useState<Locale>("es");
+  const copy = COPY[locale];
   const [reason, setReason] = useState("");
   const [start, setStart] = useState("");
   const [message, setMessage] = useState("");
@@ -117,19 +216,22 @@ export default function OwnerReviewPage() {
 
   useEffect(() => {
     const value = readToken();
+    const fallback = COPY[browserLocale()];
+    setLocale(browserLocale());
     setToken(value);
     if (value.length < 20) {
-      setState({ kind: "error", message: COPY.invalid });
+      setState({ kind: "error", message: fallback.invalid });
       return;
     }
     post<Preview | { valid: false }>("preview", { token: value })
       .then(({ status, data }) => {
-        if (status === 429) return setState({ kind: "error", message: COPY.busy });
-        if (!data || !data.valid) return setState({ kind: "error", message: COPY.invalid });
+        if (status === 429) return setState({ kind: "error", message: fallback.busy });
+        if (!data || !data.valid) return setState({ kind: "error", message: fallback.invalid });
+        setLocale(data.locale === "en" ? "en" : "es");
         setStart(data.startOptions?.[0] ?? "");
         setState({ kind: "ready", preview: data });
       })
-      .catch(() => setState({ kind: "error", message: COPY.network }));
+      .catch(() => setState({ kind: "error", message: fallback.network }));
   }, []);
 
   async function submit(event: FormEvent) {
@@ -142,13 +244,13 @@ export default function OwnerReviewPage() {
       if (state.preview.action === "plan.change_start") body.start = start;
       if (state.preview.action === "notice.post") body.message = message.trim();
       const { status, data } = await post<{ ok: boolean; reason?: string; action?: string }>("act", body);
-      if (status === 429) return setState({ kind: "error", message: COPY.busy });
+      if (status === 429) return setState({ kind: "error", message: copy.busy });
       if (!data || !data.ok) {
-        return setState({ kind: "error", message: data?.reason === "SUPERSEDED_MANIFEST" ? COPY.superseded : COPY.invalid });
+        return setState({ kind: "error", message: data?.reason === "SUPERSEDED_MANIFEST" ? copy.superseded : copy.invalid });
       }
-      setState({ kind: "done", message: COPY.done[state.preview.action] ?? COPY.done["plan.confirm_all"] });
+      setState({ kind: "done", message: copy.done[state.preview.action] ?? copy.done["plan.confirm_all"] });
     } catch {
-      setState({ kind: "error", message: COPY.network });
+      setState({ kind: "error", message: copy.network });
     } finally {
       setBusy(false);
     }
@@ -156,53 +258,53 @@ export default function OwnerReviewPage() {
 
   return (
     <main style={{ maxWidth: 520, margin: "0 auto", padding: "32px 16px", display: "grid", gap: 16 }}>
-      {state.kind === "loading" ? <p style={{ color: "var(--muted)" }}>Revisando el enlace…</p> : null}
+      {state.kind === "loading" ? <p style={{ color: "var(--muted)" }}>{copy.checking}</p> : null}
       {state.kind === "error" ? (
         <section role="alert" style={card}>
-          <strong style={{ fontSize: 16 }}>No se pudo usar este enlace</strong>
+          <strong style={{ fontSize: 16 }}>{copy.cannotUse}</strong>
           <span style={{ color: "var(--muted)" }}>{state.message}</span>
         </section>
       ) : null}
       {state.kind === "done" ? (
         <section role="status" style={card}>
           <strong style={{ fontSize: 16 }}>{state.message}</strong>
-          <span style={{ color: "var(--muted)" }}>Ya puedes cerrar esta página.</span>
+          <span style={{ color: "var(--muted)" }}>{copy.closePage}</span>
         </section>
       ) : null}
       {state.kind === "ready" ? (
-        <form onSubmit={(event) => void submit(event)} style={card}>
+        <form onSubmit={(event) => void submit(event)} style={card} lang={locale}>
           <span style={{ color: "var(--muted)", fontSize: 13 }}>{state.preview.orgName}</span>
-          <h1 style={{ margin: 0, fontSize: 20 }}>{actionTitle(state.preview)}</h1>
+          <h1 style={{ margin: 0, fontSize: 20 }}>{actionTitle(state.preview, copy)}</h1>
           {state.preview.timesheet ? (
             <dl style={{ margin: 0, display: "grid", gridTemplateColumns: "auto 1fr", gap: "6px 12px", fontSize: 14 }}>
-              <dt style={{ color: "var(--muted)" }}>Semana</dt>
+              <dt style={{ color: "var(--muted)" }}>{copy.week}</dt>
               <dd style={{ margin: 0 }}>{state.preview.timesheet.periodLabel}</dd>
-              <dt style={{ color: "var(--muted)" }}>Trabajadores</dt>
+              <dt style={{ color: "var(--muted)" }}>{copy.workers}</dt>
               <dd style={{ margin: 0 }}>{state.preview.timesheet.workerCount}</dd>
-              <dt style={{ color: "var(--muted)" }}>Horas</dt>
+              <dt style={{ color: "var(--muted)" }}>{copy.hours}</dt>
               <dd style={{ margin: 0 }}>{state.preview.timesheet.totalHoursLabel}</dd>
             </dl>
           ) : null}
           {state.preview.timesheet && !state.preview.timesheet.complete ? (
-            <span style={{ fontSize: 13, color: "var(--warn, #b45309)" }}>Faltan registros de algún día; revisa antes de aprobar.</span>
+            <span style={{ fontSize: 13, color: "var(--warn, #b45309)" }}>{copy.incomplete}</span>
           ) : null}
           {state.preview.timesheet?.overdue ? (
-            <span style={{ fontSize: 13, color: "var(--muted)" }}>Ya pasó la hora pedida para responder, pero todavía puedes hacerlo.</span>
+            <span style={{ fontSize: 13, color: "var(--muted)" }}>{copy.overdue}</span>
           ) : null}
           {state.preview.planDay ? (
             <span style={{ fontSize: 14 }}>
-              {state.preview.planDay.dayLabel}: entrada {state.preview.planDay.startLabel}
+              {state.preview.planDay.dayLabel}: {copy.start} {state.preview.planDay.startLabel}
             </span>
           ) : null}
           {state.preview.notice && "body" in state.preview.notice ? (
             <blockquote style={{ margin: 0, padding: "10px 12px", borderLeft: "3px solid var(--accent, #2563eb)", background: "var(--soft, #f8fafc)", fontSize: 15 }}>
-              <span style={{ display: "block", color: "var(--muted)", fontSize: 13, marginBottom: 4 }}>Aviso de {state.preview.notice.from}</span>
+              <span style={{ display: "block", color: "var(--muted)", fontSize: 13, marginBottom: 4 }}>{copy.noticeFrom(state.preview.notice.from)}</span>
               {state.preview.notice.body}
             </blockquote>
           ) : null}
           {state.preview.action === "notice.post" ? (
             <label style={{ display: "grid", gap: 6, fontSize: 14 }}>
-              ¿Qué quieres decirle a la cuadrilla? Les llega a todos y al encargado a la vez.
+              {copy.postPrompt}
               <textarea
                 required
                 minLength={3}
@@ -216,7 +318,7 @@ export default function OwnerReviewPage() {
           ) : null}
           {state.preview.action === "timesheet.return" ? (
             <label style={{ display: "grid", gap: 6, fontSize: 14 }}>
-              ¿Qué hay que corregir?
+              {copy.returnPrompt}
               <textarea
                 required
                 minLength={3}
@@ -230,7 +332,7 @@ export default function OwnerReviewPage() {
           ) : null}
           {state.preview.startOptions ? (
             <label style={{ display: "grid", gap: 6, fontSize: 14 }}>
-              Nueva hora de entrada
+              {copy.newStart}
               <select
                 value={start}
                 onChange={(event) => setStart(event.target.value)}
@@ -238,17 +340,17 @@ export default function OwnerReviewPage() {
               >
                 {state.preview.startOptions.map((option) => (
                   <option key={option} value={option}>
-                    {option}
+                    {clockLabel(option, locale)}
                   </option>
                 ))}
               </select>
             </label>
           ) : null}
           <button type="submit" disabled={busy} style={button(true)}>
-            {busy ? "Enviando…" : actionTitle(state.preview)}
+            {busy ? copy.sending : actionTitle(state.preview, copy)}
           </button>
           <span style={{ fontSize: 12, color: "var(--muted)", textAlign: "center" }}>
-            Abrir esta página no cambia nada: solo cuenta cuando tocas el botón.
+            {copy.footer}
           </span>
         </form>
       ) : null}

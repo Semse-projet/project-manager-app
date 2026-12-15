@@ -14,6 +14,7 @@ import {
   prepareOwnerBusinessIdentity,
   sendOwnerCycleNow,
   setOwnerCycleInvitation,
+  setOwnerCycleEmailLocale,
   setOwnerCycleWelcomeNote,
   type Crew,
   type OrgSummary,
@@ -625,7 +626,7 @@ function CycleDetail({
   const [noticeDraft, setNoticeDraft] = useState("");
   const [inviteWorker, setInviteWorker] = useState("");
   const [welcomeDraft, setWelcomeDraft] = useState("");
-  const [localBusy, setLocalBusy] = useState<"notice" | "invite" | "welcome" | "ein" | null>(null);
+  const [localBusy, setLocalBusy] = useState<"notice" | "invite" | "welcome" | "locale" | "ein" | null>(null);
   const [einDraft, setEinDraft] = useState({ ein: "", declaredLegalName: "", documentLegalName: "", documentKind: "" });
   const [note, setNote] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -658,6 +659,21 @@ function CycleDetail({
       setReloadKey((key) => key + 1);
     } catch (e) {
       setError(explain(e, "No se pudo guardar el aviso"));
+    } finally {
+      setLocalBusy(null);
+    }
+  }
+
+  async function saveEmailLocale(locale: "es" | "en") {
+    if (localBusy || !cycle || (cycle.emailLocale ?? "es") === locale) return;
+    setLocalBusy("locale");
+    setNote(null);
+    try {
+      await setOwnerCycleEmailLocale(orgId, cycleId, locale);
+      setNote(locale === "en" ? "Los correos al dueño y la página de sus botones saldrán en inglés." : "Los correos al dueño y la página de sus botones saldrán en español.");
+      setReloadKey((key) => key + 1);
+    } catch (e) {
+      setError(explain(e, "No se pudo cambiar el idioma"));
     } finally {
       setLocalBusy(null);
     }
@@ -822,6 +838,22 @@ function CycleDetail({
                   </div>
                 </div>
               )}
+            </section>
+            <section>
+              <h3 style={{ ...sectionTitle, display: "flex", alignItems: "center", gap: 6 }}>
+                <Mail size={14} aria-hidden /> Idioma del correo
+              </h3>
+              <Field label="Idioma del correo al dueño y de la página de sus botones (la nota y los avisos van tal como los escribes)">
+                <select
+                  value={cycle.emailLocale ?? "es"}
+                  onChange={(event) => void saveEmailLocale(event.target.value === "en" ? "en" : "es")}
+                  disabled={localBusy !== null}
+                  style={inputStyle}
+                >
+                  <option value="es">Español</option>
+                  <option value="en">English</option>
+                </select>
+              </Field>
             </section>
             <section>
               <h3 style={{ ...sectionTitle, display: "flex", alignItems: "center", gap: 6 }}>
