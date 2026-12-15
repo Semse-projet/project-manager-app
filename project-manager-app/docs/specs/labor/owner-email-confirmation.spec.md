@@ -64,11 +64,13 @@ related_tests:
   - apps/api/test/owner-review-email-referral-ein.test.ts
   - apps/api/test/owner-review-flow.test.ts
   - apps/api/test/owner-review-routes.test.ts
+  - apps/api/test/owner-review-scope.test.ts
   - apps/api/test/owner-review-business-identity.test.ts
   - tests/unit/web-bff-auth-policy.test.ts
 related_endpoints:
   - POST /v1/organizations/:orgId/owner-review/cycles
   - GET /v1/organizations/:orgId/owner-review/cycles
+  - GET /v1/organizations/:orgId/owner-review/scopes
   - GET /v1/organizations/:orgId/owner-review/cycles/:cycleId
   - POST /v1/organizations/:orgId/owner-review/cycles/:cycleId/send
   - POST /v1/organizations/:orgId/owner-review/cycles/:cycleId/pause-reminders
