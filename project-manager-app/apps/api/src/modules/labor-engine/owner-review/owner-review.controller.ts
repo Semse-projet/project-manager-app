@@ -34,6 +34,8 @@ const actSchema = z.object({
 });
 const noticeSchema = z.object({ body: z.string().trim().min(3).max(500) });
 const invitationSchema = z.object({ workerUserId: idSchema.nullable() });
+export const WELCOME_NOTE_MAX_LENGTH = 1000;
+const welcomeNoteSchema = z.object({ note: z.string().trim().max(WELCOME_NOTE_MAX_LENGTH).nullable() });
 const businessIdentitySchema = z.object({
   ein: z.string().trim().min(9).max(12),
   declaredLegalName: z.string().trim().min(2).max(200),
@@ -108,6 +110,17 @@ export class OrgOwnerReviewController {
     const input = parseWithSchema(invitationSchema, body);
     const requestId = resolveRequestId(req.headers ?? {});
     const data = await this.ownerReview.setInvitation(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input.workerUserId, requestId);
+    return ok(requestId, data);
+  }
+
+  @Post("cycles/:cycleId/welcome-note")
+  @HttpCode(200)
+  @RequirePermissions("org:labor:manage")
+  async welcomeNote(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(welcomeNoteSchema, body);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.setWelcomeNote(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input.note || null, requestId);
     return ok(requestId, data);
   }
 

@@ -118,6 +118,7 @@ export class OwnerReviewRepository implements OwnerReviewStore {
         lastSentAt: true,
         nextSendAt: true,
         returnReason: true,
+        welcomeNote: true,
         createdAt: true,
       },
     });
@@ -177,6 +178,7 @@ export class OwnerReviewRepository implements OwnerReviewStore {
       invitation: row.invitationWorkerUserId
         ? { workerUserId: row.invitationWorkerUserId, workerName: worker?.displayName?.trim() || "Un trabajador de tu cuadrilla" }
         : null,
+      welcomeNote: row.welcomeNote,
     };
   }
 
@@ -528,6 +530,13 @@ export class OwnerReviewRepository implements OwnerReviewStore {
   }
 
   /** Activa o quita la invitación. Solo antes del primer correo: después ya no viajaría. */
+  /** La nota solo se puede cambiar mientras no haya salido el primer correo. */
+  /** Sube `version` para que un envío ya en preparación con la nota anterior choque y se reintente. */
+  async setWelcomeNote(cycleId: string, note: string | null): Promise<"OK" | "ALREADY_SENT"> {
+    const updated = await this.prisma.ownerReviewCycle.updateMany({ where: { id: cycleId, sentCount: 0 }, data: { welcomeNote: note, version: { increment: 1 } } });
+    return updated.count === 1 ? "OK" : "ALREADY_SENT";
+  }
+
   async setInvitationWorker(cycleId: string, workerUserId: string | null): Promise<"OK" | "ALREADY_SENT"> {
     const updated = await this.prisma.ownerReviewCycle.updateMany({ where: { id: cycleId, sentCount: 0 }, data: { invitationWorkerUserId: workerUserId } });
     return updated.count === 1 ? "OK" : "ALREADY_SENT";

@@ -56,6 +56,8 @@ export type OwnerReviewEmailInput = {
   ownerFirstName: string;
   orgName: string;
   managerName: string;
+  /** Nota de bienvenida: va justo después del saludo. El flujo solo la pasa en el primer correo. */
+  welcomeNote?: string | null;
   previousPending: PreviousTimesheet[];
   timesheet: TimesheetSection | null;
   planDays: PlanDaySection[];
@@ -118,6 +120,11 @@ export function buildOwnerReviewEmail(input: OwnerReviewEmailInput): OwnerReview
   if (input.kind === "reminder" && input.sendSeq < 1) throw new Error("a reminder needs sendSeq >= 1");
   const text: string[] = [`Hola ${input.ownerFirstName},`, ""];
   const html: string[] = [`<p>Hola ${escapeHtml(input.ownerFirstName)},</p>`];
+  const welcomeNote = input.kind === "weekly" ? input.welcomeNote?.trim() : "";
+  if (welcomeNote) {
+    text.push(welcomeNote, "");
+    html.push(`<p>${escapeHtml(welcomeNote).replace(/\r?\n/g, "<br>")}</p>`);
+  }
   const intro =
     input.kind === "weekly"
       ? `${input.managerName} te envía la planilla y el plan de la cuadrilla de ${input.orgName}.`

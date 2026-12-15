@@ -212,6 +212,7 @@ export class OwnerReviewService {
       lastSentAt: view.row.lastSentAt,
       nextSendAt: view.row.nextSendAt,
       returnReason: view.row.returnReason,
+      welcomeNote: view.row.welcomeNote,
       notices: extras?.notices ?? [],
       invitation: extras?.invitation ?? { workerUserId: null, referral: null },
       crewMembers: extras?.crewMembers ?? [],
@@ -267,6 +268,16 @@ export class OwnerReviewService {
     // El texto del aviso no va a la auditoría.
     await this.record(actor, orgId, "owner_review.notice_posted", cycleId, requestId, { noticeId: outcome.noticeId });
     return { cycleId, noticeId: outcome.noticeId };
+  }
+
+  /** Pone o quita la nota de bienvenida del primer correo. El texto no va a la auditoría. */
+  async setWelcomeNote(actor: OwnerReviewActor, orgId: string, cycleId: string, note: string | null, requestId: string) {
+    this.assertEnabled();
+    await this.requireCycle(actor, orgId, cycleId);
+    const result = await this.repository.setWelcomeNote(cycleId, note);
+    if (result === "ALREADY_SENT") throw new UnprocessableEntityException("ALREADY_SENT");
+    await this.record(actor, orgId, "owner_review.welcome_note_set", cycleId, requestId, { hasNote: note !== null, length: note?.length ?? 0 });
+    return { cycleId, hasNote: note !== null };
   }
 
   /** Activa (con un trabajador de la cuadrilla) o quita la invitación del primer correo. */

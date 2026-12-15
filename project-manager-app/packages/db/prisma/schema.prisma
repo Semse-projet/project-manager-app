@@ -328,6 +328,9 @@ model OwnerReviewCycle {
   /// Trabajador de la cuadrilla en cuyo nombre el encargado invita al dueño a crear su cuenta.
   /// La invitación viaja en el primer correo del ciclo; null = sin invitación.
   invitationWorkerUserId String?
+  /// Nota de bienvenida del encargado para el dueño. Va solo en el primer correo del ciclo,
+  /// justo después del saludo; null = sin nota.
+  welcomeNote            String?
   createdAt              DateTime                 @default(now())
   updatedAt              DateTime                 @updatedAt
   org                    Org                      @relation(fields: [orgId], references: [id], onDelete: Cascade)
