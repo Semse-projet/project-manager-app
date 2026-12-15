@@ -620,7 +620,7 @@ function CreateCyclePanel({
           onCreate(input);
         }}
       >
-        El jueves {dayLabel(date, true)} a las 12:00 ({zoneLabel}) le llegará a {input.owner.email} un correo con las horas de la cuadrilla y{" "}
+        El jueves {dayLabel(date, true)} a las 12:00 ({zoneLabel}) le llegará a {input.owner.email} un correo con las horas de {scopes.find((scope) => scope.bindingId === scopeId)?.label ?? "la obra elegida"} y{" "}
         {chosen.length === 0 ? "ningún día de plan" : chosen.length === 1 ? "1 día de plan" : `${chosen.length} días de plan`}. Si no responde, recibe
         recordatorios hasta que conteste o los pauses.
       </ConfirmDialog>
