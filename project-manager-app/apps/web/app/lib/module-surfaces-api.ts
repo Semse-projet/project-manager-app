@@ -105,6 +105,8 @@ export type OwnerCycleDetail = Omit<OwnerCycleSummary, "paused" | "timesheet" | 
   manifestSha256: string | null;
   returnReason: string | null;
   welcomeNote?: string | null;
+  /** Idioma del correo al dueño y de la página de sus enlaces. */
+  emailLocale?: "es" | "en";
   ledger: {
     entries: Array<{ seq: number; eventName: string; actor: "system" | "owner_link" | "manager"; occurredAt: string }>;
     integrity: { ok: boolean } & Record<string, unknown>;
@@ -174,6 +176,8 @@ export const prepareOwnerBusinessIdentity = (
 ) => post<OwnerBusinessIdentity>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/business-identity`, input);
 export const setOwnerCycleWelcomeNote = (orgId: string, cycleId: string, note: string | null) =>
   post<{ cycleId: string; hasNote: boolean }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/welcome-note`, { note });
+export const setOwnerCycleEmailLocale = (orgId: string, cycleId: string, locale: "es" | "en") =>
+  post<{ cycleId: string; locale: "es" | "en" }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/email-locale`, { locale });
 export const setOwnerCycleInvitation = (orgId: string, cycleId: string, workerUserId: string | null) =>
   post<{ cycleId: string; workerUserId: string | null; keyConfigured: boolean }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/invitation`, { workerUserId });
 

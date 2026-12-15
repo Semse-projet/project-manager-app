@@ -207,3 +207,14 @@ Propuestos, **no emitidos** (sección nueva en `EVENT_CATALOG.md`): ver `owner-r
 - Va solo en el primer correo semanal del ciclo (`kind = weekly`, `sentCount = 0`), justo después del saludo, como texto escapado; los saltos de línea pasan a `<br>`. Los recordatorios no la repiten.
 - La auditoría `owner_review.welcome_note_set` guarda si hay nota y su largo, nunca el texto.
 - Pantalla: sección «Nota de bienvenida» en el detalle del ciclo.
+
+## 12. v0.7: idioma del correo al dueño
+
+- Columna `OwnerReviewCycle.emailLocale` (`"es"` por defecto, o `"en"`; migración `20261215060000_owner_review_email_locale`). Los ciclos existentes siguen en español y su texto no cambia.
+- El encargado lo cambia con `POST v1/organizations/:orgId/owner-review/cycles/:cycleId/email-locale` (`{ locale: "es" | "en" }`) en cualquier momento; vale para el siguiente correo y los recordatorios. Sube `version`, así que un envío ya en preparación choca y se rehace con el idioma nuevo.
+- Afecta asunto, saludo, encabezados, estados, botones, pasos de la invitación, nombres de los días, horas y pie del correo, y el nombre del adjunto (`timesheet-<fecha>.jsonl` en inglés). En inglés la hora sale como `7:00 AM`.
+- La página del enlace (`/owner-review`) recibe `locale` en la vista previa y habla el mismo idioma; antes de leer el enlace usa el idioma del navegador.
+- No se traduce lo que escribe el encargado (nota de bienvenida, avisos) ni el nombre de la cuadrilla.
+- La auditoría `owner_review.email_locale_set` guarda solo el idioma.
+- Pantalla: sección «Idioma del correo» en el detalle del ciclo.
+- Pendiente: la página de la invitación (`/owner-invitation`) sigue en español.

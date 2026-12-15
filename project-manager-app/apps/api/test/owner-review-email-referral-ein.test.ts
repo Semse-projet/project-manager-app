@@ -155,3 +155,31 @@ test("correo: la nota de bienvenida va justo después del saludo, escapada, y nu
   const blank = buildOwnerReviewEmail({ ...baseEmail, welcomeNote: "   " });
   assert.equal(blank.text.split("\n")[2], "Encargado te envía la planilla y el plan de la cuadrilla de Cuadrilla Demo.");
 });
+
+test("correo en inglés: mismo orden, textos en inglés, y sin repetir el nombre cuando el encargado es la empresa", () => {
+  const email = buildOwnerReviewEmail({
+    ...baseEmail,
+    locale: "en",
+    managerName: "Cuadrilla Demo",
+    previousPending: [{ cycleDate: "2026-12-10", section: sheet(true), manifestJsonl: "{}\n" }],
+    invitation: { invitedByName: "Sam", steps: ["Open it."], accept: link("View") },
+  });
+  assert.equal(email.text.split("\n")[0], "Hi Alex,");
+  assert.ok(email.text.includes("Here are the timesheet and the work plan for the Cuadrilla Demo crew."));
+  assert.ok(email.text.indexOf("Earlier timesheet still pending (week of 2026-12-10)") < email.text.indexOf("This week's timesheet"));
+  assert.ok(email.text.includes("4 workers"));
+  assert.ok(email.text.includes("Sam invites you to use SEMSEproject"));
+  assert.match(email.subject, /^Pending: Timesheet and plan for Cuadrilla Demo, week of 2026-12-17$/);
+  assert.deepEqual(email.attachments.map((file) => file.filename), ["timesheet-2026-12-10.jsonl", "timesheet-2026-12-17.jsonl"]);
+  const reminder = buildOwnerReviewEmail({ ...baseEmail, locale: "en", kind: "reminder", sendSeq: 1 });
+  assert.match(reminder.subject, /^Reminder: Cuadrilla Demo, week of 2026-12-17$/);
+  assert.ok(reminder.text.includes("Reminder from Encargado: some items"));
+});
+
+test("correo en español: igual que antes cuando no se elige idioma", () => {
+  const implicit = buildOwnerReviewEmail(baseEmail);
+  const explicit = buildOwnerReviewEmail({ ...baseEmail, locale: "es" });
+  assert.equal(implicit.text, explicit.text);
+  assert.equal(implicit.bodySha256, explicit.bodySha256);
+  assert.ok(implicit.text.includes("4 trabajadores"));
+});

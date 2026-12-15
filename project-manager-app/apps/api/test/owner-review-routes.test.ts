@@ -38,7 +38,7 @@ test("rutas del dueño: públicas (la autorización es el token), en el nivel de
 
 test("rutas del encargado: todas exigen org:labor:manage y ninguna es pública", () => {
   const routes = handlers(OrgOwnerReviewController as Ctor).sort();
-  assert.deepEqual(routes, ["businessIdentity", "create", "get", "invitation", "list", "notice", "pause", "send", "welcomeNote"]);
+  assert.deepEqual(routes, ["businessIdentity", "create", "emailLocale", "get", "invitation", "list", "notice", "pause", "send", "welcomeNote"]);
   for (const handler of routes) {
     assert.deepEqual(meta(OrgOwnerReviewController as Ctor, handler, REQUIRED_PERMISSIONS_KEY), ["org:labor:manage"], handler);
     assert.notEqual(meta(OrgOwnerReviewController as Ctor, handler, IS_PUBLIC_KEY), true, handler);
