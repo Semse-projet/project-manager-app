@@ -34,6 +34,7 @@ import { pendingAt, type CycleProgress } from "./thursday-cycle.js";
 import { cycleDefinition } from "./owner-review-flow.js";
 import { prepareBusinessIdentity, resolveBusinessIdentityHashKey } from "./business-identity.js";
 import type { EinDocumentKind } from "@semse/agents/business-identity";
+import { MAX_BACKDATE_DAYS, normalizeRosterName, parseManualHours, type ManualHoursInput } from "./crew-manual-hours.js";
 
 export type OwnerReviewActor = { tenantId: string; userId: string };
 
@@ -253,6 +254,104 @@ export class OwnerReviewService {
     }
     await this.record(actor, orgId, "owner_review.reminders_paused", cycleId, requestId, {});
     return { cycleId, paused: true };
+  }
+
+  // ── Horas registradas por el encargado (§13) ─────────────────────────────
+
+  private async cycleForHours(actor: OwnerReviewActor, orgId: string, cycleId: string) {
+    this.assertEnabled();
+    await this.requireCycle(actor, orgId, cycleId);
+    const cycle = await this.repository.getCycle(cycleId);
+    if (!cycle) throw new NotFoundException();
+    return cycle;
+  }
+
+  /** Trabajadores sin cuenta de la cuadrilla y horas registradas por el encargado en los últimos 60 días. */
+  async getManualHours(actor: OwnerReviewActor, orgId: string, cycleId: string) {
+    const cycle = await this.cycleForHours(actor, orgId, cycleId);
+    const now = new Date();
+    const from = new Date(now.getTime() - (MAX_BACKDATE_DAYS + 1) * 24 * 60 * 60 * 1000);
+    const [roster, entries, approved] = await Promise.all([
+      this.repository.listRoster(cycle.tenantId, cycle.orgId, cycle.crewId),
+      this.repository.listManualHours(cycle.tenantId, cycle.orgId, cycle.crewId, from, new Date(now.getTime() + 1)),
+      this.repository.approvedTimesheetDays(cycle.tenantId, cycle.orgId, cycle.crewId),
+    ]);
+    return {
+      cycleId,
+      crewId: cycle.crewId,
+      timeZone: cycle.timeZone,
+      roster,
+      entries: entries.map((entry) => ({
+        id: entry.id,
+        rosterWorkerId: entry.rosterWorkerId,
+        workerName: entry.workerName,
+        dayKey: entry.dayKey,
+        startedAt: entry.startedAt,
+        endedAt: entry.endedAt,
+        breakMinutes: entry.breakMinutes,
+        workedMinutes: Math.round((entry.endedAt.getTime() - entry.startedAt.getTime()) / 60_000) - entry.breakMinutes,
+        locked: approved.has(entry.dayKey),
+      })),
+    };
+  }
+
+  async addRosterWorker(actor: OwnerReviewActor, orgId: string, cycleId: string, displayName: string, requestId: string) {
+    const cycle = await this.cycleForHours(actor, orgId, cycleId);
+    const name = normalizeRosterName(displayName);
+    if (!name) throw new UnprocessableEntityException("INVALID_NAME");
+    const result = await this.repository.addRosterWorker({ tenantId: cycle.tenantId, orgId: cycle.orgId, crewId: cycle.crewId, displayName: name, addedBy: actor.userId });
+    if (!result.ok) throw new ConflictException(result.reason);
+    await this.record(actor, orgId, "owner_review.roster_worker_added", cycleId, requestId, { crewId: cycle.crewId, rosterWorkerId: result.id });
+    return { rosterWorkerId: result.id, displayName: name };
+  }
+
+  async removeRosterWorker(actor: OwnerReviewActor, orgId: string, cycleId: string, rosterWorkerId: string, requestId: string) {
+    const cycle = await this.cycleForHours(actor, orgId, cycleId);
+    const removed = await this.repository.removeRosterWorker(cycle.tenantId, cycle.orgId, cycle.crewId, rosterWorkerId, actor.userId);
+    if (!removed) throw new NotFoundException("WORKER_NOT_FOUND");
+    await this.record(actor, orgId, "owner_review.roster_worker_removed", cycleId, requestId, { crewId: cycle.crewId, rosterWorkerId });
+    return { rosterWorkerId, removed: true };
+  }
+
+  /** Una misma jornada para uno o varios trabajadores; horas netas, en la zona del ciclo. */
+  async recordManualHours(actor: OwnerReviewActor, orgId: string, cycleId: string, input: ManualHoursInput & { rosterWorkerIds: string[] }, requestId: string) {
+    const cycle = await this.cycleForHours(actor, orgId, cycleId);
+    const parsed = parseManualHours(input, cycle.timeZone, new Date());
+    if (!parsed.ok) throw new UnprocessableEntityException(parsed.error);
+    const ids = [...new Set(input.rosterWorkerIds)];
+    const active = await this.repository.activeRosterWorkerIds(cycle.tenantId, cycle.orgId, cycle.crewId, ids);
+    if (ids.some((id) => !active.has(id))) throw new UnprocessableEntityException("WORKER_NOT_IN_CREW");
+    const approved = await this.repository.approvedTimesheetDays(cycle.tenantId, cycle.orgId, cycle.crewId);
+    if (approved.has(parsed.value.dayKey)) throw new UnprocessableEntityException("DAY_ALREADY_APPROVED");
+    const result = await this.repository.recordManualHours({
+      tenantId: cycle.tenantId,
+      orgId: cycle.orgId,
+      crewId: cycle.crewId,
+      rosterWorkerIds: ids,
+      shift: parsed.value,
+      enteredBy: actor.userId,
+    });
+    if (!result.ok) throw new ConflictException({ message: "OVERLAP", rosterWorkerId: result.rosterWorkerId });
+    await this.record(actor, orgId, "owner_review.manual_hours_recorded", cycleId, requestId, {
+      crewId: cycle.crewId,
+      dayKey: parsed.value.dayKey,
+      workers: ids.length,
+      workedMinutes: parsed.value.workedMinutes,
+      entryIds: result.ids,
+    });
+    return { entryIds: result.ids, dayKey: parsed.value.dayKey, workedMinutes: parsed.value.workedMinutes, workers: ids.length };
+  }
+
+  async voidManualHours(actor: OwnerReviewActor, orgId: string, cycleId: string, entryId: string, reason: string, requestId: string) {
+    const cycle = await this.cycleForHours(actor, orgId, cycleId);
+    const entry = await this.repository.findManualHours(cycle.tenantId, cycle.orgId, cycle.crewId, entryId);
+    if (!entry) throw new NotFoundException("ENTRY_NOT_FOUND");
+    const approved = await this.repository.approvedTimesheetDays(cycle.tenantId, cycle.orgId, cycle.crewId);
+    if (approved.has(entry.dayKey)) throw new UnprocessableEntityException("DAY_ALREADY_APPROVED");
+    const voided = await this.repository.voidManualHours(cycle.tenantId, cycle.orgId, cycle.crewId, entryId, actor.userId, reason);
+    if (!voided) throw new NotFoundException("ENTRY_NOT_FOUND");
+    await this.record(actor, orgId, "owner_review.manual_hours_voided", cycleId, requestId, { crewId: cycle.crewId, entryId, dayKey: entry.dayKey });
+    return { entryId, voided: true };
   }
 
   /** Aviso del encargado para el dueño; sale en el siguiente correo con su botón "Enterado". */

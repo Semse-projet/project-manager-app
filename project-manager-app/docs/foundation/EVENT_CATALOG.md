@@ -593,6 +593,8 @@ Spec: `docs/specs/labor/owner-email-confirmation.spec.md` (DRAFT v0.1). **Propue
 - `owner_review.cycle_created` (auditoría del encargado)
 - `owner_review.sent` (auditoría del encargado)
 - `owner_review.welcome_note_set` (auditoría del encargado; solo `hasNote` y `length`, nunca el texto)
+- `owner_review.roster_worker_added` / `owner_review.roster_worker_removed` (auditoría del encargado; solo ids, nunca el nombre)
+- `owner_review.manual_hours_recorded` / `owner_review.manual_hours_voided` (auditoría del encargado; día, trabajadores, minutos netos e ids)
 - `crew_work_plan.confirmed`
 - `crew_work_plan.changed`
 - `crew_work_plan.expired`

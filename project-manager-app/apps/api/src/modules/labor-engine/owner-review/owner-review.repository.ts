@@ -20,10 +20,17 @@ import {
 import type { OwnerReferral, ReferralStatus } from "./owner-referral.js";
 import type { BusinessIdentityReport } from "@semse/agents/business-identity";
 import type { BusinessIdentityStore, StoredBusinessIdentityCheck } from "./business-identity.js";
+import { manualHoursToManifestEntry, shiftsOverlap, type ParsedManualHours } from "./crew-manual-hours.js";
 
 type Tx = Prisma.TransactionClient;
 
 class WriteConflict extends Error {}
+
+class ShiftOverlap extends Error {
+  constructor(readonly rosterWorkerId: string) {
+    super("SHIFT_OVERLAP");
+  }
+}
 
 const DEFAULT_MANAGER_NAME = "Tu encargado";
 
@@ -232,7 +239,15 @@ export class OwnerReviewRepository implements OwnerReviewStore {
         lt: new Date(Math.min(to.getTime(), (member.removedAt ?? to).getTime())),
       }))
       .filter((window) => window.gte.getTime() < window.lt.getTime());
-    if (windows.length === 0) return [];
+    // Horas que el encargado registró por trabajadores de la cuadrilla (con o sin cuenta).
+    const manual = (
+      await this.prisma.crewManualHours.findMany({
+        where: { tenantId: cycle.tenantId, orgId: cycle.orgId, crewId: cycle.crewId, status: "RECORDED", startedAt: { gte: from, lt: to } },
+        orderBy: [{ startedAt: "asc" }, { id: "asc" }],
+        select: { id: true, rosterWorkerId: true, dayKey: true, startedAt: true, endedAt: true, breakMinutes: true },
+      })
+    ).map((row) => manualHoursToManifestEntry(row));
+    if (windows.length === 0) return manual;
     const entries = await this.prisma.timeEntry.findMany({
       where: {
         tenantId: cycle.tenantId,
@@ -263,7 +278,7 @@ export class OwnerReviewRepository implements OwnerReviewStore {
         })
       ).map((row) => row.timeEntryId),
     );
-    return entries.map((entry) => ({
+    const tracked: ManifestSourceEntry[] = entries.map((entry) => ({
       timeEntryId: entry.id,
       workerRef: entry.createdBy,
       jobRef: entry.jobId,
@@ -278,6 +293,138 @@ export class OwnerReviewRepository implements OwnerReviewStore {
       revision: null,
       dayKey: calendarDayKey(entry.startedAt, cycle.timeZone),
     }));
+    return [...tracked, ...manual];
+  }
+
+  // ── Horas registradas por el encargado (§13) ─────────────────────────────
+
+  async listRoster(tenantId: string, orgId: string, crewId: string) {
+    return this.prisma.crewRosterWorker.findMany({
+      where: { tenantId, orgId, crewId, status: "ACTIVE" },
+      orderBy: [{ addedAt: "asc" }, { id: "asc" }],
+      select: { id: true, displayName: true, addedAt: true },
+      take: 100,
+    });
+  }
+
+  async addRosterWorker(input: { tenantId: string; orgId: string; crewId: string; displayName: string; addedBy: string }): Promise<{ ok: true; id: string } | { ok: false; reason: "DUPLICATE_NAME" }> {
+    const existing = await this.prisma.crewRosterWorker.findMany({
+      where: { tenantId: input.tenantId, orgId: input.orgId, crewId: input.crewId, status: "ACTIVE" },
+      select: { displayName: true },
+    });
+    if (existing.some((row) => row.displayName.toLocaleLowerCase() === input.displayName.toLocaleLowerCase())) return { ok: false, reason: "DUPLICATE_NAME" };
+    const row = await this.prisma.crewRosterWorker.create({ data: input, select: { id: true } });
+    return { ok: true, id: row.id };
+  }
+
+  async removeRosterWorker(tenantId: string, orgId: string, crewId: string, workerId: string, removedBy: string): Promise<boolean> {
+    const updated = await this.prisma.crewRosterWorker.updateMany({
+      where: { id: workerId, tenantId, orgId, crewId, status: "ACTIVE" },
+      data: { status: "REMOVED", removedAt: new Date(), removedBy },
+    });
+    return updated.count === 1;
+  }
+
+  async activeRosterWorkerIds(tenantId: string, orgId: string, crewId: string, ids: string[]): Promise<Set<string>> {
+    const rows = await this.prisma.crewRosterWorker.findMany({ where: { tenantId, orgId, crewId, status: "ACTIVE", id: { in: ids } }, select: { id: true } });
+    return new Set(rows.map((row) => row.id));
+  }
+
+  async listManualHours(tenantId: string, orgId: string, crewId: string, from: Date, to: Date) {
+    const rows = await this.prisma.crewManualHours.findMany({
+      where: { tenantId, orgId, crewId, status: "RECORDED", startedAt: { gte: from, lt: to } },
+      orderBy: [{ startedAt: "asc" }, { id: "asc" }],
+      select: { id: true, rosterWorkerId: true, dayKey: true, startedAt: true, endedAt: true, breakMinutes: true, enteredBy: true, createdAt: true },
+      take: 500,
+    });
+    const workers = await this.prisma.crewRosterWorker.findMany({
+      where: { id: { in: [...new Set(rows.map((row) => row.rosterWorkerId))] } },
+      select: { id: true, displayName: true },
+    });
+    const names = new Map(workers.map((worker) => [worker.id, worker.displayName]));
+    return rows.map((row) => ({ ...row, workerName: names.get(row.rosterWorkerId) ?? null }));
+  }
+
+  /** Registra una jornada por cada trabajador, todas o ninguna; rechaza si alguna pisa otra ya registrada. */
+  async recordManualHours(input: {
+    tenantId: string;
+    orgId: string;
+    crewId: string;
+    rosterWorkerIds: string[];
+    shift: ParsedManualHours;
+    enteredBy: string;
+  }): Promise<{ ok: true; ids: string[] } | { ok: false; reason: "OVERLAP"; rosterWorkerId: string }> {
+    const { shift } = input;
+    try {
+      const ids = await this.prisma.$transaction(
+        async (tx) => {
+          const existing = await tx.crewManualHours.findMany({
+            where: {
+              tenantId: input.tenantId,
+              orgId: input.orgId,
+              crewId: input.crewId,
+              rosterWorkerId: { in: input.rosterWorkerIds },
+              status: "RECORDED",
+              startedAt: { lt: shift.endedAt },
+              endedAt: { gt: shift.startedAt },
+            },
+            select: { rosterWorkerId: true, startedAt: true, endedAt: true },
+          });
+          const clash = existing.find((row) => shiftsOverlap(row, shift));
+          if (clash) throw new ShiftOverlap(clash.rosterWorkerId);
+          const created: string[] = [];
+          for (const rosterWorkerId of input.rosterWorkerIds) {
+            const row = await tx.crewManualHours.create({
+              data: {
+                tenantId: input.tenantId,
+                orgId: input.orgId,
+                crewId: input.crewId,
+                rosterWorkerId,
+                dayKey: shift.dayKey,
+                startedAt: shift.startedAt,
+                endedAt: shift.endedAt,
+                breakMinutes: shift.breakMinutes,
+                enteredBy: input.enteredBy,
+              },
+              select: { id: true },
+            });
+            created.push(row.id);
+          }
+          return created;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+      return { ok: true, ids };
+    } catch (error) {
+      if (error instanceof ShiftOverlap) return { ok: false, reason: "OVERLAP", rosterWorkerId: error.rosterWorkerId };
+      throw error;
+    }
+  }
+
+  async findManualHours(tenantId: string, orgId: string, crewId: string, id: string) {
+    return this.prisma.crewManualHours.findFirst({
+      where: { id, tenantId, orgId, crewId, status: "RECORDED" },
+      select: { id: true, rosterWorkerId: true, dayKey: true },
+    });
+  }
+
+  async voidManualHours(tenantId: string, orgId: string, crewId: string, id: string, voidedBy: string, reason: string): Promise<boolean> {
+    const updated = await this.prisma.crewManualHours.updateMany({
+      where: { id, tenantId, orgId, crewId, status: "RECORDED" },
+      data: { status: "VOIDED", voidedAt: new Date(), voidedBy, voidReason: reason },
+    });
+    return updated.count === 1;
+  }
+
+  /** Días de planilla que el dueño ya aprobó en algún ciclo de la cuadrilla: ahí ya no se registran horas. */
+  async approvedTimesheetDays(tenantId: string, orgId: string, crewId: string): Promise<Set<string>> {
+    const cycles = await this.prisma.ownerReviewCycle.findMany({ where: { tenantId, orgId, crewId }, select: { progressJson: true } });
+    const days = new Set<string>();
+    for (const cycle of cycles) {
+      const progress = cycle.progressJson as unknown as CycleProgress | null;
+      for (const day of progress?.timesheet ?? []) if (day.state === "APPROVED") days.add(day.day);
+    }
+    return days;
   }
 
   /** K4: en el piloto todavía no hay permisos firmados; toda aprobación por correo queda como `owner_review.attested`. */
