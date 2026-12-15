@@ -18,17 +18,25 @@ const cycle = {
 
 test("weekly hours query filters the selected target and preserves organization and membership limits", async () => {
   const queries: Array<Record<string, unknown>> = [];
+  let manualQueries = 0;
   const addedAt = new Date("2026-12-11T05:00:00.000Z");
   const removedAt = new Date("2026-12-16T05:00:00.000Z");
   const repository = new OwnerReviewRepository({
     crewMember: { findMany: async () => [{ userId: "fictional-worker", addedAt, removedAt }] },
     timeEntry: { findMany: async ({ where }: { where: Record<string, unknown> }) => { queries.push(where); return []; } },
     laborTimeCorrection: { findMany: async () => [] },
+    crewManualHours: { findMany: async () => {
+      manualQueries++;
+      return [{ id: "manual-one", rosterWorkerId: "roster-one", dayKey: "2026-12-12", startedAt: from, endedAt: new Date(from.getTime() + 3600000), breakMinutes: 0 }];
+    } },
   } as never);
 
   await repository.loadTimesheetEntries({ ...cycle, scope: { kind: "FREE_PROJECT", ref: "site-a", label: "Site A" } } as never, from, to);
   await repository.loadTimesheetEntries({ ...cycle, scope: { kind: "JOB", ref: "job-b", label: "Site B" } } as never, from, to);
-  await repository.loadTimesheetEntries(cycle as never, from, to);
+  assert.equal(manualQueries, 0);
+  const legacy = await repository.loadTimesheetEntries(cycle as never, from, to);
+  assert.equal(manualQueries, 1);
+  assert.equal(legacy.length, 1);
 
   const base = {
     tenantId, orgId,
@@ -75,4 +83,17 @@ test("even an empty manifest binds its scope to its verification hash without al
   assert.notEqual(a.contentSha256, b.contentSha256);
   assert.notEqual(a.contentSha256, legacy.contentSha256);
   assert.equal("scope" in legacy.header, false);
+});
+
+test("approval of a job cut does not close manual crew hours for the same day", async () => {
+  const queries: Array<Record<string, unknown>> = [];
+  const repository = new OwnerReviewRepository({
+    ownerReviewCycle: { findMany: async ({ where }: { where: Record<string, unknown> }) => {
+      queries.push(where);
+      return [{ progressJson: { timesheet: [{ day: "2026-12-11", state: "APPROVED" }] } }];
+    } },
+  } as never);
+  const closed = await repository.approvedTimesheetDays(tenantId, orgId, cycle.crewId);
+  assert.deepEqual(queries, [{ tenantId, orgId, crewId: cycle.crewId, scopeKind: null }]);
+  assert.deepEqual([...closed], ["2026-12-11"]);
 });

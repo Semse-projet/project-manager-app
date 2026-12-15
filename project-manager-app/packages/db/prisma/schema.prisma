@@ -348,6 +348,48 @@ model OwnerReviewCycle {
   @@index([status, nextSendAt])
 }
 
+// Trabajador de una cuadrilla que no tiene cuenta en SEMSE. El encargado lo agrega por su nombre
+// visible para poder registrar sus horas; no es un usuario y no inicia sesión.
+model CrewRosterWorker {
+  id          String    @id @default(cuid())
+  tenantId    String
+  orgId       String
+  crewId      String
+  displayName String
+  status      String    @default("ACTIVE") // ACTIVE | REMOVED
+  addedBy     String
+  addedAt     DateTime  @default(now())
+  removedAt   DateTime?
+  removedBy   String?
+
+  @@index([tenantId, orgId, crewId, status])
+}
+
+// Horas que el encargado registra por un trabajador de la cuadrilla. Son netas y no se editan:
+// una corrección anula la fila (VOIDED) y registra otra. Entran en la planilla del correo del dueño
+// como "registradas por el encargado".
+model CrewManualHours {
+  id             String    @id @default(cuid())
+  tenantId       String
+  orgId          String
+  crewId         String
+  rosterWorkerId String
+  /// Día de calendario de inicio, YYYY-MM-DD en la zona del ciclo.
+  dayKey         String
+  startedAt      DateTime
+  endedAt        DateTime
+  breakMinutes   Int       @default(0)
+  enteredBy      String
+  status         String    @default("RECORDED") // RECORDED | VOIDED
+  voidedAt       DateTime?
+  voidedBy       String?
+  voidReason     String?
+  createdAt      DateTime  @default(now())
+
+  @@index([tenantId, orgId, crewId, status, startedAt])
+  @@index([rosterWorkerId, status, startedAt])
+}
+
 // Enlace de un solo uso del correo del dueño. Solo se guarda el hash del token.
 model OwnerApprovalLink {
   id             String           @id @default(cuid())

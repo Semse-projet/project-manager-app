@@ -40,6 +40,7 @@ import {
   inputStyle,
   type Tone
 } from "../module-surface/ui";
+import { CrewManualHoursSection } from "./CrewManualHoursSection";
 
 /**
  * Manager side of the owner's weekly email confirmation.
@@ -535,7 +536,7 @@ function CreateCyclePanel({
             ))}
           </select>
         </Field>
-        <Field label="Obra" hint={scopeState === "error" ? "No se pudieron cargar las obras." : scopeState === "loading" ? "Cargando obras…" : scopeState === "ready" && !scopes.length ? "La cuadrilla no tiene una obra vinculada." : "El informe incluirá solo las horas de esta obra."}>
+        <Field label="Obra" hint={scopeState === "error" ? "No se pudieron cargar las obras." : scopeState === "loading" ? "Cargando obras…" : scopeState === "ready" && !scopes.length ? "La cuadrilla no tiene una obra vinculada." : "El informe incluye solo las horas vinculadas a esta obra. Las horas manuales sin obra siguen en la planilla de cuadrilla."}>
           <select value={scopeId} onChange={(e) => setScopeId(e.target.value)} disabled={!scopes.length} required style={inputStyle}>
             <option value="">Selecciona una obra.</option>
             {scopes.map((scope) => <option key={scope.bindingId} value={scope.bindingId}>{scope.label}</option>)}
@@ -865,6 +866,7 @@ function CycleDetail({
                 </div>
               )}
             </section>
+            <CrewManualHoursSection orgId={orgId} cycleId={cycleId} timesheetDays={(cycle.progress?.timesheet ?? []).map((day) => day.day)} />
             <section>
               <h3 style={{ ...sectionTitle, display: "flex", alignItems: "center", gap: 6 }}>
                 <Mail size={14} aria-hidden /> Idioma del correo
