@@ -19,6 +19,12 @@ test("negrita, cursiva, código y enlaces https en línea", () => {
   ]);
 });
 
+test("un trabajo interno sigue siendo un enlace y javascript: no", () => {
+  assert.deepEqual(parseInline("[obra](/jobs/clh3g6k0a0000qzrmn3k5h7x1)"), [
+    { type: "link", text: "obra", href: "/jobs/clh3g6k0a0000qzrmn3k5h7x1" },
+  ]);
+});
+
 test("un enlace javascript: o con HTML nunca se vuelve enlace", () => {
   for (const href of ["javascript:alert(1)", "data:text/html,<b>x</b>", "//evil.com", "vbscript:x"]) {
     const parts = parseInline(`[clic](${href})`);
