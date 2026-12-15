@@ -16,7 +16,7 @@ function renderInline(parts: Inline[]): ReactNode[] {
         );
       case "link":
         return (
-          <a key={index} href={part.href} target="_blank" rel="noopener noreferrer" style={{ color: "#818cf8", textDecoration: "underline" }}>
+          <a key={index} href={part.href} {...(part.href.startsWith("/") ? {} : { target: "_blank", rel: "noopener noreferrer" })} style={{ color: "#818cf8", textDecoration: "underline" }}>
             {part.text}
           </a>
         );
@@ -28,7 +28,7 @@ function renderInline(parts: Inline[]): ReactNode[] {
 
 const cell: CSSProperties = { padding: "6px 10px", borderBottom: "1px solid var(--border, rgba(127,127,127,0.25))", textAlign: "left", verticalAlign: "top" };
 
-function renderBlock(block: Block, index: number): ReactNode {
+function renderBlock(block: Block, index: number, onCopyCode?: (text: string) => void, copyLabel?: string): ReactNode {
   switch (block.type) {
     case "heading": {
       const size = block.level <= 2 ? 15 : 14;
@@ -79,9 +79,16 @@ function renderBlock(block: Block, index: number): ReactNode {
       );
     case "code":
       return (
-        <pre key={index} style={{ margin: "8px 0", padding: 10, borderRadius: 8, background: "rgba(127,127,127,0.15)", overflowX: "auto", fontSize: "0.9em", whiteSpace: "pre" }}>
-          <code>{block.text}</code>
-        </pre>
+        <div key={index} style={{ display: "grid", gap: 6 }}>
+          <pre style={{ margin: "8px 0", padding: 10, borderRadius: 8, background: "rgba(127,127,127,0.15)", overflowX: "auto", fontSize: "0.9em", whiteSpace: "pre" }}>
+            <code>{block.text}</code>
+          </pre>
+          {onCopyCode ? (
+            <button type="button" onClick={() => onCopyCode(block.text)} style={{ border: "1px solid rgba(127,127,127,0.35)", background: "transparent", color: "inherit", borderRadius: 99, padding: "4px 10px", fontWeight: 700, fontSize: 12, cursor: "pointer", width: "fit-content" }}>
+              {copyLabel}
+            </button>
+          ) : null}
+        </div>
       );
     case "rule":
       return <hr key={index} style={{ border: 0, borderTop: "1px solid var(--border, rgba(127,127,127,0.3))", margin: "10px 0" }} />;
@@ -95,6 +102,6 @@ function renderBlock(block: Block, index: number): ReactNode {
 }
 
 /** Respuesta del copiloto con formato (negritas, listas, tablas…), pintada con elementos React: sin `innerHTML`. */
-export function MarkdownLite({ text }: { text: string }) {
-  return <div>{parseMarkdown(text).map(renderBlock)}</div>;
+export function MarkdownLite({ text, onCopyCode, copyLabel }: { text: string; onCopyCode?: (text: string) => void; copyLabel?: string }) {
+  return <div>{parseMarkdown(text).map((block, index) => renderBlock(block, index, onCopyCode, copyLabel))}</div>;
 }
