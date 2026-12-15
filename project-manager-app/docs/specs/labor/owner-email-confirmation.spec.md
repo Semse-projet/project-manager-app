@@ -218,3 +218,21 @@ Propuestos, **no emitidos** (sección nueva en `EVENT_CATALOG.md`): ver `owner-r
 - La auditoría `owner_review.email_locale_set` guarda solo el idioma.
 - Pantalla: sección «Idioma del correo» en el detalle del ciclo.
 - Pendiente: la página de la invitación (`/owner-invitation`) sigue en español.
+
+## 13. v0.8: horas registradas por el encargado
+
+Problema: la planilla solo cuenta `TimeEntry` creadas por cada trabajador desde su propia cuenta, y una entrada manual siempre queda a nombre de quien la crea. Un trabajador sin cuenta no puede aparecer en la planilla del dueño.
+
+- Dos tablas nuevas (migración `20261215070000_crew_manual_hours`, solo crea tablas; no toca `TimeEntry` ni `CrewMember`):
+  - `CrewRosterWorker`: trabajador de la cuadrilla sin cuenta, solo con su nombre visible (hasta 80 caracteres). No es usuario y no inicia sesión. Se quita con `REMOVED`; sus horas se quedan.
+  - `CrewManualHours`: una jornada (día, entrada, salida, descanso en minutos) registrada por el encargado para un trabajador de esa lista. Las horas son netas: el descanso indicado se resta una sola vez. No se edita: una corrección la anula (`VOIDED`, con motivo) y se registra otra.
+- Rutas del encargado (todas `org:labor:manage`, detrás del flag del correo), sobre un ciclo para tomar su cuadrilla y su zona horaria:
+  - `GET cycles/:cycleId/manual-hours`: lista de trabajadores y horas de los últimos 60 días.
+  - `POST cycles/:cycleId/manual-hours` (`{ rosterWorkerIds, date, start, end, breakMinutes }`): la misma jornada para uno o varios trabajadores, todas o ninguna.
+  - `POST cycles/:cycleId/manual-hours/:entryId/void` (`{ reason }`).
+  - `POST cycles/:cycleId/roster` (`{ displayName }`) y `POST cycles/:cycleId/roster/:rosterWorkerId/remove`.
+- Reglas: salida después de la entrada el mismo día; jornada de 16 horas como máximo; solo jornadas que ya terminaron y de los últimos 60 días; sin cruces con otra jornada registrada del mismo trabajador (`OVERLAP`); un día que el dueño ya aprobó no admite horas nuevas ni anulaciones (`DAY_ALREADY_APPROVED`).
+- En la planilla del dueño cada jornada es una fila más del manifiesto, con `timeEntryId = "manager-entered:<id>"` y `workerRef = "crew-worker:<id>"`, estado `completed` y `workedSeconds` = (salida − entrada) − descanso. El prefijo deja claro en el adjunto que la registró el encargado. El nombre del trabajador no viaja en el manifiesto.
+- Riesgo conocido: si un trabajador registra sus horas en el Time Tracker y además el encargado las registra aquí, se cuentan dos veces. La pantalla lo advierte; no hay cruce automático entre las dos fuentes.
+- Auditoría: `owner_review.roster_worker_added`, `owner_review.roster_worker_removed`, `owner_review.manual_hours_recorded` (día, número de trabajadores, minutos netos, ids) y `owner_review.manual_hours_voided`. Ninguna guarda nombres.
+- Pantalla: sección «Horas registradas por el encargado» en el detalle del ciclo.

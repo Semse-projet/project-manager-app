@@ -14,6 +14,7 @@ import {
 } from "../dist/modules/labor-engine/owner-review/owner-review-flow.js";
 import { appendLedgerEntry, verifyLedgerChain } from "../dist/modules/labor-engine/owner-review/owner-review-ledger.js";
 import { hashOpaqueToken } from "../dist/common/opaque-token.js";
+import { manualHoursToManifestEntry, parseManualHours } from "../dist/modules/labor-engine/owner-review/crew-manual-hours.js";
 
 // Jueves 17 de diciembre de 2026; ET = UTC-5. Correo a las 12:00 ET = 17:00Z.
 const CYCLE = "2026-12-17";
@@ -724,6 +725,25 @@ test("nota de bienvenida: solo en el primer correo, después del saludo; el reco
   await sendCycleEmail(deps, cycleId, new Date("2026-12-17T21:00:00.000Z"));
   assert.ok(!(sent[1].text as string).includes("Gracias por sumarte"));
   assert.ok(!(sent[1].html as string).includes("Gracias por sumarte"));
+});
+
+test("horas registradas por el encargado: entran en la planilla del jueves con los trabajadores sin cuenta", async () => {
+  const { store, sent, deps } = setup();
+  store.entries = [];
+  for (const worker of ["roster_a", "roster_b", "roster_c"]) {
+    for (const day of ["2026-12-10", "2026-12-11"]) {
+      const parsed = parseManualHours({ date: day, start: "08:00", end: "18:00", breakMinutes: 0 }, "America/New_York", beforeEmail) as AnyRecord;
+      assert.equal(parsed.ok, true);
+      store.entries.push(manualHoursToManifestEntry({ id: `${worker}-${day}`, rosterWorkerId: worker, ...parsed.value }));
+    }
+  }
+  const id = store.addCycle(CYCLE, beforeEmail);
+  const outcome = (await sendCycleEmail(deps, id, atEmail)) as AnyRecord;
+  assert.equal(outcome.ok, true);
+  const cycle = store.cycles.get(id) as AnyRecord;
+  assert.equal(cycle.manifest.header.totalWorkedSeconds, 60 * 3600);
+  assert.match(sent[0].html, /3 trabajadores/);
+  assert.match(sent[0].html, /60(\.0)? horas/);
 });
 
 test("idioma inglés: el correo, los enlaces y la vista previa salen en inglés; la nota no se traduce", async () => {

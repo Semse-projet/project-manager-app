@@ -40,6 +40,7 @@ import {
   inputStyle,
   type Tone
 } from "../module-surface/ui";
+import { CrewManualHoursSection } from "./CrewManualHoursSection";
 
 /**
  * Manager side of the owner's weekly email confirmation.
@@ -839,6 +840,7 @@ function CycleDetail({
                 </div>
               )}
             </section>
+            <CrewManualHoursSection orgId={orgId} cycleId={cycleId} timesheetDays={(cycle.progress?.timesheet ?? []).map((day) => day.day)} />
             <section>
               <h3 style={{ ...sectionTitle, display: "flex", alignItems: "center", gap: 6 }}>
                 <Mail size={14} aria-hidden /> Idioma del correo
