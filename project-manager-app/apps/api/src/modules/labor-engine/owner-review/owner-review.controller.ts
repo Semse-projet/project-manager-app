@@ -9,6 +9,7 @@ import { resolveRequestContext } from "../../../common/request-context.js";
 import { resolveRequestId } from "../../../common/request-id.js";
 import { parseWithSchema } from "../../../common/zod-validation.js";
 import { OwnerReviewService } from "./owner-review.service.js";
+import { OWNER_EMAIL_LOCALES } from "./owner-review-locale.js";
 
 type Req_ = { headers?: Record<string, unknown> };
 
@@ -36,6 +37,7 @@ const noticeSchema = z.object({ body: z.string().trim().min(3).max(500) });
 const invitationSchema = z.object({ workerUserId: idSchema.nullable() });
 export const WELCOME_NOTE_MAX_LENGTH = 1000;
 const welcomeNoteSchema = z.object({ note: z.string().trim().max(WELCOME_NOTE_MAX_LENGTH).nullable() });
+const emailLocaleSchema = z.object({ locale: z.enum(OWNER_EMAIL_LOCALES) });
 const businessIdentitySchema = z.object({
   ein: z.string().trim().min(9).max(12),
   declaredLegalName: z.string().trim().min(2).max(200),
@@ -130,6 +132,17 @@ export class OrgOwnerReviewController {
     const input = parseWithSchema(welcomeNoteSchema, body);
     const requestId = resolveRequestId(req.headers ?? {});
     const data = await this.ownerReview.setWelcomeNote(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input.note || null, requestId);
+    return ok(requestId, data);
+  }
+
+  @Post("cycles/:cycleId/email-locale")
+  @HttpCode(200)
+  @RequirePermissions("org:labor:manage")
+  async emailLocale(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(emailLocaleSchema, body);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.setEmailLocale(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input.locale, requestId);
     return ok(requestId, data);
   }
 

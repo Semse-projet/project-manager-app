@@ -331,6 +331,8 @@ model OwnerReviewCycle {
   /// Nota de bienvenida del encargado para el dueño. Va solo en el primer correo del ciclo,
   /// justo después del saludo; null = sin nota.
   welcomeNote            String?
+  /// Idioma del correo al dueño y de la página de sus enlaces ("es" o "en").
+  emailLocale            String                   @default("es")
   createdAt              DateTime                 @default(now())
   updatedAt              DateTime                 @updatedAt
   org                    Org                      @relation(fields: [orgId], references: [id], onDelete: Cascade)

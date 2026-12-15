@@ -105,6 +105,8 @@ export type OwnerCycleDetail = Omit<OwnerCycleSummary, "paused" | "timesheet" | 
   manifestSha256: string | null;
   returnReason: string | null;
   welcomeNote?: string | null;
+  /** Idioma del correo al dueño y de la página de sus enlaces. */
+  emailLocale?: "es" | "en";
   ledger: {
     entries: Array<{ seq: number; eventName: string; actor: "system" | "owner_link" | "manager"; occurredAt: string }>;
     integrity: { ok: boolean } & Record<string, unknown>;
@@ -197,6 +199,8 @@ export const addOwnerRosterWorker = (orgId: string, cycleId: string, displayName
   post<{ rosterWorkerId: string; displayName: string }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/roster`, { displayName });
 export const removeOwnerRosterWorker = (orgId: string, cycleId: string, rosterWorkerId: string) =>
   post<{ rosterWorkerId: string; removed: true }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/roster/${seg(rosterWorkerId)}/remove`);
+export const setOwnerCycleEmailLocale = (orgId: string, cycleId: string, locale: "es" | "en") =>
+  post<{ cycleId: string; locale: "es" | "en" }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/email-locale`, { locale });
 export const setOwnerCycleInvitation = (orgId: string, cycleId: string, workerUserId: string | null) =>
   post<{ cycleId: string; workerUserId: string | null; keyConfigured: boolean }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/invitation`, { workerUserId });
 

@@ -18,6 +18,7 @@ export * from "./developer-runtime.js";
 export * from "./observability/logger.js";
 export * from "./safe-url.js";
 export * from "./prometeo-html.js";
+export * from "./prometeo-message.js";
 export * from "./prometeo-suggestions.js";
 export * from "./prometeo-dictation.js";
 export * from "./prometeo-capabilities.js";

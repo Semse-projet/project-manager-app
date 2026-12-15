@@ -21,6 +21,7 @@ import type { OwnerReferral, ReferralStatus } from "./owner-referral.js";
 import type { BusinessIdentityReport } from "@semse/agents/business-identity";
 import type { BusinessIdentityStore, StoredBusinessIdentityCheck } from "./business-identity.js";
 import { manualHoursToManifestEntry, shiftsOverlap, type ParsedManualHours } from "./crew-manual-hours.js";
+import { normalizeOwnerLocale, type OwnerEmailLocale } from "./owner-review-locale.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -126,6 +127,7 @@ export class OwnerReviewRepository implements OwnerReviewStore {
         nextSendAt: true,
         returnReason: true,
         welcomeNote: true,
+        emailLocale: true,
         createdAt: true,
       },
     });
@@ -183,9 +185,11 @@ export class OwnerReviewRepository implements OwnerReviewStore {
       nextSendAt: row.nextSendAt,
       createdByUserId: row.createdByUserId,
       invitation: row.invitationWorkerUserId
-        ? { workerUserId: row.invitationWorkerUserId, workerName: worker?.displayName?.trim() || "Un trabajador de tu cuadrilla" }
+        ? // Sin nombre, el flujo pone "un trabajador de tu cuadrilla" en el idioma del correo.
+          { workerUserId: row.invitationWorkerUserId, workerName: worker?.displayName?.trim() || "" }
         : null,
       welcomeNote: row.welcomeNote,
+      locale: normalizeOwnerLocale(row.emailLocale),
     };
   }
 
@@ -682,6 +686,12 @@ export class OwnerReviewRepository implements OwnerReviewStore {
   async setWelcomeNote(cycleId: string, note: string | null): Promise<"OK" | "ALREADY_SENT"> {
     const updated = await this.prisma.ownerReviewCycle.updateMany({ where: { id: cycleId, sentCount: 0 }, data: { welcomeNote: note, version: { increment: 1 } } });
     return updated.count === 1 ? "OK" : "ALREADY_SENT";
+  }
+
+  /** El idioma se puede cambiar en cualquier momento; sube `version` para que un envío en preparación choque y se rehaga. */
+  async setEmailLocale(cycleId: string, locale: OwnerEmailLocale): Promise<"OK" | "NOT_FOUND"> {
+    const updated = await this.prisma.ownerReviewCycle.updateMany({ where: { id: cycleId }, data: { emailLocale: locale, version: { increment: 1 } } });
+    return updated.count === 1 ? "OK" : "NOT_FOUND";
   }
 
   async setInvitationWorker(cycleId: string, workerUserId: string | null): Promise<"OK" | "ALREADY_SENT"> {

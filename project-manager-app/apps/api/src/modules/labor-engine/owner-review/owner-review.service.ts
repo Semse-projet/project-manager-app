@@ -35,6 +35,7 @@ import { cycleDefinition } from "./owner-review-flow.js";
 import { prepareBusinessIdentity, resolveBusinessIdentityHashKey } from "./business-identity.js";
 import type { EinDocumentKind } from "@semse/agents/business-identity";
 import { MAX_BACKDATE_DAYS, normalizeRosterName, parseManualHours, type ManualHoursInput } from "./crew-manual-hours.js";
+import { normalizeOwnerLocale, type OwnerEmailLocale } from "./owner-review-locale.js";
 
 export type OwnerReviewActor = { tenantId: string; userId: string };
 
@@ -214,6 +215,7 @@ export class OwnerReviewService {
       nextSendAt: view.row.nextSendAt,
       returnReason: view.row.returnReason,
       welcomeNote: view.row.welcomeNote,
+      emailLocale: normalizeOwnerLocale(view.row.emailLocale),
       notices: extras?.notices ?? [],
       invitation: extras?.invitation ?? { workerUserId: null, referral: null },
       crewMembers: extras?.crewMembers ?? [],
@@ -377,6 +379,16 @@ export class OwnerReviewService {
     if (result === "ALREADY_SENT") throw new UnprocessableEntityException("ALREADY_SENT");
     await this.record(actor, orgId, "owner_review.welcome_note_set", cycleId, requestId, { hasNote: note !== null, length: note?.length ?? 0 });
     return { cycleId, hasNote: note !== null };
+  }
+
+  /** Idioma del correo al dueño y de la página de sus enlaces. Vale también para los recordatorios. */
+  async setEmailLocale(actor: OwnerReviewActor, orgId: string, cycleId: string, locale: OwnerEmailLocale, requestId: string) {
+    this.assertEnabled();
+    await this.requireCycle(actor, orgId, cycleId);
+    const result = await this.repository.setEmailLocale(cycleId, locale);
+    if (result === "NOT_FOUND") throw new NotFoundException("CYCLE_NOT_FOUND");
+    await this.record(actor, orgId, "owner_review.email_locale_set", cycleId, requestId, { locale });
+    return { cycleId, locale };
   }
 
   /** Activa (con un trabajador de la cuadrilla) o quita la invitación del primer correo. */
