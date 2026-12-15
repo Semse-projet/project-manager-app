@@ -24,7 +24,7 @@ export async function POST(request: NextRequest, context: Ctx) {
       crewId: body.crewId,
       cycleDate: body.cycleDate,
       ...(body.timeZone ? { timeZone: body.timeZone } : {}),
-      owner: { email: owner.email, firstName: owner.firstName },
+      owner: { email: owner.email, firstName: owner.firstName, language: owner.language },
       plan: Array.isArray(body.plan) ? body.plan : []
     },
     status: 201

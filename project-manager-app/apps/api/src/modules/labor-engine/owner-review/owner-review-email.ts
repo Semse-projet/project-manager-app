@@ -49,6 +49,7 @@ export type InvitationSection = { invitedByName: string; steps: string[]; accept
 export type PreviousTimesheet = { cycleDate: string; section: TimesheetSection; manifestJsonl: string };
 
 export type OwnerReviewEmailInput = {
+  language?: "es" | "en";
   kind: EmailKind;
   cycleId: string;
   cycleDate: string;
@@ -93,22 +94,26 @@ function button(link: EmailLink): string {
   return `<a href="${escapeHtml(link.url)}" style="display:inline-block;padding:10px 16px;margin:4px 8px 4px 0;border-radius:6px;background:#1f4e79;color:#ffffff;text-decoration:none">${escapeHtml(link.label)}</a>`;
 }
 
-function timesheetBlock(section: TimesheetSection, heading: string): { text: string[]; html: string[] } {
-  const status = section.overdue ? "Atrasada: sigue abierta hasta que la apruebes o la devuelvas." : "Pendiente de tu revisión.";
-  const integrity = section.complete ? "" : " Hay registros sin cerrar o con diferencias; están marcados en el adjunto.";
+function timesheetBlock(section: TimesheetSection, heading: string, english: boolean): { text: string[]; html: string[] } {
+  const status = english
+    ? section.overdue ? "Overdue: still open until you approve it or send it back." : "Waiting for your review."
+    : section.overdue ? "Atrasada: sigue abierta hasta que la apruebes o la devuelvas." : "Pendiente de tu revisión.";
+  const integrity = section.complete ? "" : english ? " Unclosed or inconsistent entries are marked in the attachment." : " Hay registros sin cerrar o con diferencias; están marcados en el adjunto.";
+  const workers = english ? (section.workerCount === 1 ? "worker" : "workers") : "trabajadores";
+  const fingerprint = english ? "Timesheet fingerprint" : "Huella de la planilla";
   const text = [
     heading,
-    `${section.periodLabel}: ${section.workerCount} trabajadores, ${section.totalHoursLabel}. ${status}${integrity}`,
+    `${section.periodLabel}: ${section.workerCount} ${workers}, ${section.totalHoursLabel}. ${status}${integrity}`,
     `${section.approve.label}: ${section.approve.url}`,
     `${section.returnLink.label}: ${section.returnLink.url}`,
-    `Huella de la planilla: ${section.manifestSha256}`,
+    `${fingerprint}: ${section.manifestSha256}`,
     "",
   ];
   const html = [
     `<h2 style="font-size:18px">${escapeHtml(heading)}</h2>`,
-    `<p>${escapeHtml(section.periodLabel)}: ${section.workerCount} trabajadores, ${escapeHtml(section.totalHoursLabel)}. ${escapeHtml(status + integrity)}</p>`,
+    `<p>${escapeHtml(section.periodLabel)}: ${section.workerCount} ${workers}, ${escapeHtml(section.totalHoursLabel)}. ${escapeHtml(status + integrity)}</p>`,
     `<p>${button(section.approve)}${button(section.returnLink)}</p>`,
-    `<p style="font-size:12px;color:#555">Huella de la planilla: <code>${escapeHtml(section.manifestSha256)}</code></p>`,
+    `<p style="font-size:12px;color:#555">${fingerprint}: <code>${escapeHtml(section.manifestSha256)}</code></p>`,
   ];
   return { text, html };
 }
@@ -118,33 +123,40 @@ export function buildOwnerReviewEmail(input: OwnerReviewEmailInput): OwnerReview
     throw new Error("nothing to send");
   }
   if (input.kind === "reminder" && input.sendSeq < 1) throw new Error("a reminder needs sendSeq >= 1");
-  const text: string[] = [`Hola ${input.ownerFirstName},`, ""];
-  const html: string[] = [`<p>Hola ${escapeHtml(input.ownerFirstName)},</p>`];
+  const english = input.language === "en";
+  const greeting = english ? "Hi" : "Hola";
+  const text: string[] = [`${greeting} ${input.ownerFirstName},`, ""];
+  const html: string[] = [`<p>${greeting} ${escapeHtml(input.ownerFirstName)},</p>`];
   const welcomeNote = input.kind === "weekly" ? input.welcomeNote?.trim() : "";
   if (welcomeNote) {
     text.push(welcomeNote, "");
     html.push(`<p>${escapeHtml(welcomeNote).replace(/\r?\n/g, "<br>")}</p>`);
   }
   const intro =
-    input.kind === "weekly"
+    english
+      ? input.kind === "weekly"
+        ? `${input.managerName} is sharing the timesheet and work plan for ${input.orgName}.`
+        : `Reminder from ${input.managerName}: ${input.orgName} is waiting for your response. Links from earlier emails no longer work; use the links in this email.`
+      : input.kind === "weekly"
       ? `${input.managerName} te envía la planilla y el plan de la cuadrilla de ${input.orgName}.`
       : `Recordatorio de ${input.managerName}: todavía hay cosas de la cuadrilla de ${input.orgName} esperando tu respuesta. Los enlaces de correos anteriores ya no sirven; usa los de este.`;
   text.push(intro, "");
   html.push(`<p>${escapeHtml(intro)}</p>`);
 
   for (const previous of input.previousPending) {
-    const block = timesheetBlock(previous.section, `Planilla anterior todavía pendiente (semana del ${previous.cycleDate})`);
+    const block = timesheetBlock(previous.section, english ? `Previous timesheet still pending (week of ${previous.cycleDate})` : `Planilla anterior todavía pendiente (semana del ${previous.cycleDate})`, english);
     text.push(...block.text);
     html.push(...block.html);
   }
   if (input.timesheet) {
-    const block = timesheetBlock(input.timesheet, "Planilla de esta semana");
+    const block = timesheetBlock(input.timesheet, english ? "This week’s timesheet" : "Planilla de esta semana", english);
     text.push(...block.text);
     html.push(...block.html);
   }
   if (input.planDays.length > 0) {
-    text.push("Plan de trabajo (viernes a jueves)");
-    html.push(`<h2 style="font-size:18px">Plan de trabajo (viernes a jueves)</h2>`);
+    const heading = english ? "Work plan (Friday through Thursday)" : "Plan de trabajo (viernes a jueves)";
+    text.push(heading);
+    html.push(`<h2 style="font-size:18px">${heading}</h2>`);
     for (const day of input.planDays) {
       text.push(`${day.dayLabel}, ${day.startLabel}, ${day.crewLabel}`);
       text.push(`  ${day.confirm.label}: ${day.confirm.url}`, `  ${day.decline.label}: ${day.decline.url}`, `  ${day.changeStart.label}: ${day.changeStart.url}`);
@@ -153,8 +165,9 @@ export function buildOwnerReviewEmail(input: OwnerReviewEmailInput): OwnerReview
     text.push("");
   }
   if (input.notices.length > 0) {
-    text.push("Avisos para la cuadrilla");
-    html.push(`<h2 style="font-size:18px">Avisos para la cuadrilla</h2>`);
+    const heading = english ? "Crew notices" : "Avisos para la cuadrilla";
+    text.push(heading);
+    html.push(`<h2 style="font-size:18px">${heading}</h2>`);
     for (const notice of input.notices) {
       text.push(`${notice.title}: ${notice.body}`);
       if (notice.acknowledge) text.push(`  ${notice.acknowledge.label}: ${notice.acknowledge.url}`);
@@ -163,30 +176,38 @@ export function buildOwnerReviewEmail(input: OwnerReviewEmailInput): OwnerReview
     text.push("");
   }
   if (input.postNotice) {
-    text.push(`¿Quieres decirle algo a la cuadrilla? ${input.postNotice.label}: ${input.postNotice.url}`, "");
-    html.push(`<p>¿Quieres decirle algo a la cuadrilla? ${button(input.postNotice)}</p>`);
+    const prompt = english ? "Need to tell the crew something?" : "¿Quieres decirle algo a la cuadrilla?";
+    text.push(`${prompt} ${input.postNotice.label}: ${input.postNotice.url}`, "");
+    html.push(`<p>${prompt} ${button(input.postNotice)}</p>`);
   }
   if (input.invitation) {
-    text.push(`${input.invitation.invitedByName} te invita a usar SEMSEproject para revisar esto desde tu cuenta:`);
+    text.push(english ? `${input.invitation.invitedByName} invites you to review this from your own SEMSEproject account:` : `${input.invitation.invitedByName} te invita a usar SEMSEproject para revisar esto desde tu cuenta:`);
     input.invitation.steps.forEach((step, index) => text.push(`  ${index + 1}. ${step}`));
     text.push(`${input.invitation.accept.label}: ${input.invitation.accept.url}`, "");
     html.push(
-      `<h2 style="font-size:18px">${escapeHtml(input.invitation.invitedByName)} te invita a SEMSEproject</h2>`,
+      `<h2 style="font-size:18px">${escapeHtml(input.invitation.invitedByName)} ${english ? "invites you to SEMSEproject" : "te invita a SEMSEproject"}</h2>`,
       `<ol>${input.invitation.steps.map((step) => `<li>${escapeHtml(step)}</li>`).join("")}</ol>`,
       `<p>${button(input.invitation.accept)}</p>`,
     );
   }
-  text.push("Si no esperabas este correo, ignóralo: nada se aprueba sin que pulses un botón.");
-  html.push(`<p style="font-size:12px;color:#555">Si no esperabas este correo, ignóralo: nada se aprueba sin que pulses un botón.</p>`);
+  const footer = english
+    ? "If you weren’t expecting this email, ignore it. Nothing is approved unless you press the approval button."
+    : "Si no esperabas este correo, ignóralo: nada se aprueba sin que pulses un botón.";
+  text.push(footer);
+  html.push(`<p style="font-size:12px;color:#555">${footer}</p>`);
 
   const overdue = input.previousPending.length > 0 || Boolean(input.timesheet?.overdue);
   const subject =
-    input.kind === "weekly"
+    english
+      ? input.kind === "weekly"
+        ? `${overdue ? "Pending: " : ""}Timesheet and work plan for ${input.orgName}, week of ${input.cycleDate}`
+        : `Reminder${overdue ? " (overdue timesheet)" : ""}: ${input.orgName}, week of ${input.cycleDate}`
+      : input.kind === "weekly"
       ? `${overdue ? "Pendiente: " : ""}Planilla y plan de ${input.orgName}, semana del ${input.cycleDate}`
       : `Recordatorio${overdue ? " (planilla atrasada)" : ""}: ${input.orgName}, semana del ${input.cycleDate}`;
 
   const textBody = text.join("\n");
-  const htmlBody = `<!doctype html><html><body style="font-family:Arial,sans-serif;font-size:15px;color:#111">${html.join("\n")}</body></html>`;
+  const htmlBody = `<!doctype html><html lang="${english ? "en" : "es"}"><body style="font-family:Arial,sans-serif;font-size:15px;color:#111">${html.join("\n")}</body></html>`;
   // Cada planilla que se pide revisar lleva su manifiesto, con el jueves de su semana en el nombre.
   const attachments = [
     ...input.previousPending.map((previous) => ({ filename: `planilla-${previous.cycleDate}.jsonl`, content: previous.manifestJsonl, contentType: "application/jsonl" })),

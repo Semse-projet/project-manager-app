@@ -269,19 +269,21 @@ export function prepareNewCycle(input: NewCycleInput, now: Date): NewCycleResult
 
 const SPANISH_DAY = new Intl.DateTimeFormat("es", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
 
-export function dayLabel(dayKey: string): string {
+const ENGLISH_DAY = new Intl.DateTimeFormat("en-US", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
+
+export function dayLabel(dayKey: string, english = false): string {
   const [year, month, day] = dayKey.split("-").map(Number);
-  const label = SPANISH_DAY.format(new Date(Date.UTC(year, month - 1, day)));
+  const label = (english ? ENGLISH_DAY : SPANISH_DAY).format(new Date(Date.UTC(year, month - 1, day)));
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
-function hoursLabel(seconds: number): string {
+function hoursLabel(seconds: number, english = false): string {
   const hours = seconds / 3600;
-  return `${hours.toFixed(1)} horas`;
+  return `${hours.toFixed(1)} ${english ? (hours.toFixed(1) === "1.0" ? "hour" : "hours") : "horas"}`;
 }
 
-function link(label: string, baseUrl: string, token: string): EmailLink {
-  return { label, url: ownerLinkUrl(baseUrl, token) };
+function link(label: string, baseUrl: string, token: string, english = false): EmailLink {
+  return { label, url: ownerLinkUrl(baseUrl, token) + (english ? "&lang=en" : "") };
 }
 
 type IssuedForCycle = { records: OwnerLinkRecord[]; tokens: Map<string, string> };
@@ -331,18 +333,19 @@ function timesheetSection(
   manifest: CycleManifestState,
   issued: IssuedForCycle,
   overdue: boolean,
+  english: boolean,
 ): TimesheetSection {
   const first = def.timesheetDays[0];
   const last = def.timesheetDays[def.timesheetDays.length - 1];
   return {
-    periodLabel: `${dayLabel(first)} a ${dayLabel(last)}`,
+    periodLabel: `${dayLabel(first, english)} ${english ? "to" : "a"} ${dayLabel(last, english)}`,
     workerCount: workerCount(manifest.jsonl),
-    totalHoursLabel: hoursLabel(manifest.header.totalWorkedSeconds),
+    totalHoursLabel: hoursLabel(manifest.header.totalWorkedSeconds, english),
     complete: manifest.header.complete,
     manifestSha256: manifest.sha256,
     overdue,
-    approve: link("Aprobar la planilla", baseUrl, issued.tokens.get("timesheet.approve:") as string),
-    returnLink: link("Devolver con un comentario", baseUrl, issued.tokens.get("timesheet.return:") as string),
+    approve: link(english ? "Approve weekly hours" : "Aprobar la planilla", baseUrl, issued.tokens.get("timesheet.approve:") as string, english),
+    returnLink: link(english ? "Send back with a comment" : "Devolver con un comentario", baseUrl, issued.tokens.get("timesheet.return:") as string, english),
   };
 }
 
@@ -390,6 +393,7 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
   if (now.getTime() < def.timesheetTo.getTime()) return { ok: false, reason: "PERIOD_OPEN" };
   const kind: "weekly" | "reminder" = cycle.sentCount === 0 ? "weekly" : "reminder";
   const sendSeq = cycle.sentCount;
+  const english = cycle.progress.ownerLanguage === "en";
 
   const events: FlowEvent[] = [];
   const expired = expireStartedPlanDays(def, cycle.progress, now);
@@ -451,7 +455,7 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
     // coincida con lo que el dueño ve y no salga ya vencido por una corrección.
     const prevManifest = await freshManifest(deps.store, previous, prevDef, now);
     const prevIssued = issueFor(previous, prevManifest.sha256, previous.sentCount, [{ action: "timesheet.approve" }, { action: "timesheet.return" }], now);
-    previousPending.push({ cycleDate: previous.cycleDate, section: timesheetSection(deps.webBaseUrl, prevDef, prevManifest, prevIssued, true), manifestJsonl: prevManifest.jsonl });
+    previousPending.push({ cycleDate: previous.cycleDate, section: timesheetSection(deps.webBaseUrl, prevDef, prevManifest, prevIssued, true, english), manifestJsonl: prevManifest.jsonl });
     includedPreviousCycleIds.push(previous.id);
     commits.push({
       cycleId: previous.id,
@@ -472,16 +476,17 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
     const row = progress.plan.find((candidate) => candidate.day === day);
     return {
       day,
-      dayLabel: dayLabel(day),
-      startLabel: row?.plannedStart ? `entrada ${formatClock(row.plannedStart)}` : "entrada por confirmar",
-      crewLabel: cycle.crewLabel,
-      confirm: link("Confirmar", deps.webBaseUrl, issued.tokens.get(`plan.confirm_day:${day}`) as string),
-      decline: link("No hay trabajo", deps.webBaseUrl, issued.tokens.get(`plan.decline_day:${day}`) as string),
-      changeStart: link("Cambiar la hora", deps.webBaseUrl, issued.tokens.get(`plan.change_start:${day}`) as string),
+      dayLabel: dayLabel(day, english),
+      startLabel: row?.plannedStart ? `${english ? "Start time:" : "entrada"} ${formatClock(row.plannedStart)}` : english ? "Start time to be confirmed" : "entrada por confirmar",
+      crewLabel: english && cycle.crewLabel === "la cuadrilla" ? "Crew" : cycle.crewLabel,
+      confirm: link(english ? "Confirm workday" : "Confirmar", deps.webBaseUrl, issued.tokens.get(`plan.confirm_day:${day}`) as string, english),
+      decline: link(english ? "No work that day" : "No hay trabajo", deps.webBaseUrl, issued.tokens.get(`plan.decline_day:${day}`) as string, english),
+      changeStart: link(english ? "Change start time" : "Cambiar la hora", deps.webBaseUrl, issued.tokens.get(`plan.change_start:${day}`) as string, english),
     };
   });
 
   const email = buildOwnerReviewEmail({
+    language: english ? "en" : "es",
     kind,
     cycleId: cycle.id,
     cycleDate: cycle.cycleDate,
@@ -491,15 +496,15 @@ export async function sendCycleEmail(deps: FlowDeps, cycleId: string, now: Date,
     managerName: cycle.managerName,
     welcomeNote: kind === "weekly" ? cycle.welcomeNote?.trim() || null : null,
     previousPending,
-    timesheet: pending.timesheetDays.length > 0 ? timesheetSection(deps.webBaseUrl, def, manifest, issued, pending.overdue) : null,
+    timesheet: pending.timesheetDays.length > 0 ? timesheetSection(deps.webBaseUrl, def, manifest, issued, pending.overdue, english) : null,
     planDays,
     notices: notices.map((notice) => ({
-      title: `Aviso de ${cycle.managerName}`,
+      title: `${english ? "Notice from" : "Aviso de"} ${cycle.managerName}`,
       body: notice.body,
-      acknowledge: link("Enterado", deps.webBaseUrl, issued.tokens.get(`notice.acknowledge:${notice.id}`) as string),
+      acknowledge: link(english ? "Mark as read" : "Enterado", deps.webBaseUrl, issued.tokens.get(`notice.acknowledge:${notice.id}`) as string, english),
     })),
     invitation: invite.section,
-    postNotice: link("Dejar un aviso a la cuadrilla", deps.webBaseUrl, issued.tokens.get("notice.post:") as string),
+    postNotice: link(english ? "Send a notice to the crew" : "Dejar un aviso a la cuadrilla", deps.webBaseUrl, issued.tokens.get("notice.post:") as string, english),
     manifestJsonl: pending.timesheetDays.length > 0 ? manifest.jsonl : null,
   });
 
@@ -576,8 +581,8 @@ async function prepareInvitation(deps: FlowDeps, cycle: CycleSnapshot, kind: "we
   return {
     section: {
       invitedByName: cycle.invitation.workerName,
-      steps: [...INVITATION_STEPS],
-      accept: { label: "Ver la invitación", url: referralUrl(deps.webBaseUrl, decision.token) },
+      steps: cycle.progress.ownerLanguage === "en" ? ["Open the invitation and decide whether to create an account.", "Use this email address to create your account.", "You can review the timesheet and work plan from your account without waiting for the Thursday email."] : [...INVITATION_STEPS],
+      accept: { label: cycle.progress.ownerLanguage === "en" ? "View invitation" : "Ver la invitación", url: referralUrl(deps.webBaseUrl, decision.token) },
     },
     referral: { record: decision.referral, orgId: cycle.orgId, crewId: cycle.crewId },
     event: { eventName: OWNER_REVIEW_EVENTS.referralSent, actor: "system", occurredAt: now, payload: { referralId: decision.referral.id } },
@@ -596,8 +601,8 @@ export type LinkPreview =
       orgName: string;
       ownerFirstName: string;
       cycleDate: string;
-      timesheet: { periodLabel: string; workerCount: number; totalHoursLabel: string; complete: boolean; manifestSha256: string; overdue: boolean } | null;
-      planDay: { day: string; dayLabel: string; startLabel: string } | null;
+      timesheet: { periodLabel: string; periodStart: string; periodEnd: string; workerCount: number; totalHoursLabel: string; totalHours: number; complete: boolean; manifestSha256: string; overdue: boolean } | null;
+      planDay: { day: string; dayLabel: string; startLabel: string; startTime: string | null } | null;
       startOptions: string[] | null;
       /** Aviso del encargado (notice.acknowledge) o límites del aviso del dueño (notice.post). */
       notice: { body: string; from: string; acknowledged: boolean } | { maxLength: number } | null;
@@ -647,7 +652,10 @@ export async function previewOwnerLink(deps: Pick<FlowDeps, "store">, token: str
       isTimesheet && manifest
         ? {
             periodLabel: `${dayLabel(def.timesheetDays[0])} a ${dayLabel(def.timesheetDays[def.timesheetDays.length - 1])}`,
+            periodStart: def.timesheetDays[0],
+            periodEnd: def.timesheetDays[def.timesheetDays.length - 1],
             workerCount: workerCount(manifest.jsonl),
+            totalHours: Number((manifest.header.totalWorkedSeconds / 3600).toFixed(1)),
             totalHoursLabel: hoursLabel(manifest.header.totalWorkedSeconds),
             complete: manifest.header.complete,
             manifestSha256: manifest.sha256,
@@ -655,7 +663,7 @@ export async function previewOwnerLink(deps: Pick<FlowDeps, "store">, token: str
           }
         : null,
     planDay: planRow
-      ? { day: planRow.day, dayLabel: dayLabel(planRow.day), startLabel: planRow.plannedStart ? formatClock(planRow.plannedStart) : "por confirmar" }
+      ? { day: planRow.day, dayLabel: dayLabel(planRow.day), startLabel: planRow.plannedStart ? formatClock(planRow.plannedStart) : "por confirmar", startTime: planRow.plannedStart ? formatClock(planRow.plannedStart) : null }
       : null,
     startOptions: stored.action === "plan.change_start" ? [...START_OPTIONS] : null,
     notice,

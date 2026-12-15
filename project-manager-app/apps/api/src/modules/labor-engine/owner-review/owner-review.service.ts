@@ -123,7 +123,7 @@ export class OwnerReviewService {
       crewId: string;
       cycleDate: string;
       timeZone?: string;
-      owner: { email: string; firstName: string };
+      owner: { email: string; firstName: string; language?: "es" | "en" };
       plan: Array<{ day: string; start: string }>;
     },
     requestId: string,
@@ -144,7 +144,7 @@ export class OwnerReviewService {
       ownerEmail: normalizeOwnerEmail(input.owner.email),
       ownerFirstName: input.owner.firstName.trim(),
       createdByUserId: actor.userId,
-      progress: prepared.progress,
+      progress: { ...prepared.progress, ...(input.owner.language && { ownerLanguage: input.owner.language }) },
       firstSendAt: prepared.firstSendAt,
     });
     if (created === "DUPLICATE") throw new ConflictException("CYCLE_ALREADY_EXISTS");
