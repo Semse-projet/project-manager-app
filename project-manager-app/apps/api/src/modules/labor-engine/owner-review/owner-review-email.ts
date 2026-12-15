@@ -22,6 +22,7 @@ export type EmailLink = { label: string; url: string };
 
 export type TimesheetSection = {
   periodLabel: string;
+  scopeLabel?: string;
   workerCount: number;
   totalHoursLabel: string;
   complete: boolean;
@@ -98,6 +99,7 @@ function timesheetBlock(section: TimesheetSection, heading: string): { text: str
   const integrity = section.complete ? "" : " Hay registros sin cerrar o con diferencias; están marcados en el adjunto.";
   const text = [
     heading,
+    ...(section.scopeLabel ? ["Obra: " + section.scopeLabel + ". No es la nómina completa."] : []),
     `${section.periodLabel}: ${section.workerCount} trabajadores, ${section.totalHoursLabel}. ${status}${integrity}`,
     `${section.approve.label}: ${section.approve.url}`,
     `${section.returnLink.label}: ${section.returnLink.url}`,
@@ -106,6 +108,7 @@ function timesheetBlock(section: TimesheetSection, heading: string): { text: str
   ];
   const html = [
     `<h2 style="font-size:18px">${escapeHtml(heading)}</h2>`,
+    ...(section.scopeLabel ? ["<p>Obra: " + escapeHtml(section.scopeLabel) + ". No es la nómina completa.</p>"] : []),
     `<p>${escapeHtml(section.periodLabel)}: ${section.workerCount} trabajadores, ${escapeHtml(section.totalHoursLabel)}. ${escapeHtml(status + integrity)}</p>`,
     `<p>${button(section.approve)}${button(section.returnLink)}</p>`,
     `<p style="font-size:12px;color:#555">Huella de la planilla: <code>${escapeHtml(section.manifestSha256)}</code></p>`,

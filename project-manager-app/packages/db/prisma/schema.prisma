@@ -306,6 +306,9 @@ model OwnerReviewCycle {
   tenantId               String
   orgId                  String
   crewId                 String
+  scopeKind              String?
+  scopeRef               String?
+  scopeLabel             String?
   /// Jueves del correo, YYYY-MM-DD en timeZone.
   cycleDate              String
   timeZone               String                   @default("America/New_York")

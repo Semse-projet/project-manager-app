@@ -47,6 +47,7 @@ export class OwnerReviewRepository implements OwnerReviewStore {
     createdByUserId: string;
     progress: CycleProgress;
     firstSendAt: Date;
+    scope?: CycleSnapshot["scope"];
   }): Promise<{ id: string } | "DUPLICATE"> {
     try {
       const row = await this.prisma.ownerReviewCycle.create({
@@ -61,6 +62,9 @@ export class OwnerReviewRepository implements OwnerReviewStore {
           createdByUserId: input.createdByUserId,
           progressJson: input.progress as unknown as Prisma.InputJsonValue,
           nextSendAt: input.firstSendAt,
+          scopeKind: input.scope?.kind,
+          scopeRef: input.scope?.ref,
+          scopeLabel: input.scope?.label,
         },
         select: { id: true },
       });
@@ -73,6 +77,32 @@ export class OwnerReviewRepository implements OwnerReviewStore {
 
   async findCrewInOrg(tenantId: string, orgId: string, crewId: string): Promise<{ id: string; name: string } | null> {
     return this.prisma.crew.findFirst({ where: { id: crewId, tenantId, orgId, status: "ACTIVE" }, select: { id: true, name: true } });
+  }
+
+  async listScopes(tenantId: string, orgId: string, crewId: string) {
+    const crew = await this.prisma.crew.findFirst({
+      where: { id: crewId, tenantId, orgId, status: "ACTIVE" },
+      select: { worksiteId: true },
+    });
+    if (!crew?.worksiteId) return [];
+    const bindings = await this.prisma.worksiteBinding.findMany({
+      where: { tenantId, orgId, worksiteId: crew.worksiteId, status: "ACTIVE",
+        worksite: { tenantId, orgId } },
+      select: { id: true, kind: true, jobId: true, freeProjectId: true,
+        job: { select: { tenantId: true, title: true } },
+        freeProject: { select: { tenantId: true, name: true, status: true } } },
+      orderBy: { id: "asc" },
+    });
+    return bindings.flatMap((binding): Array<{ bindingId: string; kind: "JOB" | "FREE_PROJECT"; ref: string; label: string }> => {
+      if (binding.kind === "JOB" && binding.jobId && !binding.freeProjectId && binding.job?.tenantId === tenantId) {
+        return [{ bindingId: binding.id, kind: "JOB", ref: binding.jobId, label: binding.job.title }];
+      }
+      if (binding.kind === "FREE_PROJECT" && binding.freeProjectId && !binding.jobId &&
+          binding.freeProject?.tenantId === tenantId && binding.freeProject.status === "active") {
+        return [{ bindingId: binding.id, kind: "FREE_PROJECT", ref: binding.freeProjectId, label: binding.freeProject.name }];
+      }
+      return [];
+    });
   }
 
   async findCycleInOrg(tenantId: string, orgId: string, cycleId: string): Promise<{ id: string } | null> {
@@ -158,6 +188,8 @@ export class OwnerReviewRepository implements OwnerReviewStore {
       tenantId: row.tenantId,
       orgId: row.orgId,
       crewId: row.crewId,
+      scope: (row.scopeKind === "JOB" || row.scopeKind === "FREE_PROJECT") && row.scopeRef && row.scopeLabel
+        ? { kind: row.scopeKind, ref: row.scopeRef, label: row.scopeLabel } : undefined,
       crewLabel: crew?.name ?? "la cuadrilla",
       orgName: row.org.name,
       managerName: manager?.displayName?.trim() || DEFAULT_MANAGER_NAME,
@@ -190,6 +222,8 @@ export class OwnerReviewRepository implements OwnerReviewStore {
         orgId: cycle.orgId,
         crewId: cycle.crewId,
         ownerEmail: cycle.ownerEmail,
+        scopeKind: cycle.scope?.kind ?? null,
+        scopeRef: cycle.scope?.ref ?? null,
         status: "OPEN",
         cycleDate: { lt: cycle.cycleDate },
         manifestSha256: { not: null },
@@ -240,6 +274,8 @@ export class OwnerReviewRepository implements OwnerReviewStore {
         OR: windows.map((window) => ({ createdBy: window.userId, startedAt: { gte: window.gte, lt: window.lt } })),
         status: { not: "deleted" },
         purpose: { not: "personal" },
+        ...(cycle.scope?.kind === "JOB" ? { jobId: cycle.scope.ref, freeProjectId: null }
+          : cycle.scope?.kind === "FREE_PROJECT" ? { freeProjectId: cycle.scope.ref, jobId: null } : {}),
       },
       orderBy: [{ startedAt: "asc" }, { id: "asc" }],
       select: {

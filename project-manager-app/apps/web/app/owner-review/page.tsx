@@ -16,7 +16,7 @@ type Preview = {
   orgName: string;
   ownerFirstName: string;
   cycleDate: string;
-  timesheet: { periodLabel: string; workerCount: number; totalHoursLabel: string; complete: boolean; overdue: boolean } | null;
+  timesheet: { scopeLabel?: string; periodLabel: string; workerCount: number; totalHoursLabel: string; complete: boolean; overdue: boolean } | null;
   planDay: { day: string; dayLabel: string; startLabel: string } | null;
   startOptions: string[] | null;
   notice: { body: string; from: string; acknowledged: boolean } | { maxLength: number } | null;
@@ -175,6 +175,10 @@ export default function OwnerReviewPage() {
           <h1 style={{ margin: 0, fontSize: 20 }}>{actionTitle(state.preview)}</h1>
           {state.preview.timesheet ? (
             <dl style={{ margin: 0, display: "grid", gridTemplateColumns: "auto 1fr", gap: "6px 12px", fontSize: 14 }}>
+              {state.preview.timesheet.scopeLabel ? <>
+                <dt style={{ color: "var(--muted)" }}>Obra</dt>
+                <dd style={{ margin: 0 }}>{state.preview.timesheet.scopeLabel}. No es la nómina completa.</dd>
+              </> : null}
               <dt style={{ color: "var(--muted)" }}>Semana</dt>
               <dd style={{ margin: 0 }}>{state.preview.timesheet.periodLabel}</dd>
               <dt style={{ color: "var(--muted)" }}>Trabajadores</dt>

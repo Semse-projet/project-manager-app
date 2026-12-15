@@ -17,6 +17,7 @@ const dayKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const clock = z.string().regex(/^\d{2}:\d{2}$/);
 const createCycleSchema = z.object({
   crewId: idSchema,
+  scopeBindingId: idSchema.optional(),
   cycleDate: dayKey,
   timeZone: z.string().trim().min(1).max(64).optional(),
   owner: z.object({
@@ -69,6 +70,13 @@ export class OrgOwnerReviewController {
     const actor = resolveRequestContext(req);
     const crew = crewId ? parseWithSchema(idSchema, crewId) : undefined;
     const data = await this.ownerReview.listCycles(actor, parseWithSchema(idSchema, orgId), crew);
+    return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+
+  @Get("scopes")
+  @RequirePermissions("org:labor:manage")
+  async scopes(@Req() req: Req_, @Param("orgId") orgId: string, @Query("crewId") crewId: string) {
+    const data = await this.ownerReview.listScopes(resolveRequestContext(req), parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, crewId));
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 

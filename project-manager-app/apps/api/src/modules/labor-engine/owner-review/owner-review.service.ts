@@ -121,6 +121,7 @@ export class OwnerReviewService {
     orgId: string,
     input: {
       crewId: string;
+      scopeBindingId?: string;
       cycleDate: string;
       timeZone?: string;
       owner: { email: string; firstName: string };
@@ -133,6 +134,8 @@ export class OwnerReviewService {
     if (input.timeZone && !isValidTimeZone(input.timeZone)) throw new UnprocessableEntityException("TIME_ZONE_INVALID");
     const crew = await this.repository.findCrewInOrg(actor.tenantId, orgId, input.crewId);
     if (!crew) throw new NotFoundException();
+    const scope = input.scopeBindingId ? (await this.repository.listScopes(actor.tenantId, orgId, crew.id)).find((item) => item.bindingId === input.scopeBindingId) : undefined;
+    if (input.scopeBindingId && !scope) throw new UnprocessableEntityException("OWNER_REVIEW_SCOPE_INVALID");
     const prepared = prepareNewCycle({ cycleDate: input.cycleDate, timeZone: input.timeZone, plan: input.plan }, new Date());
     if (!prepared.ok) throw new UnprocessableEntityException(prepared.reason);
     const created = await this.repository.createCycle({
@@ -146,6 +149,7 @@ export class OwnerReviewService {
       createdByUserId: actor.userId,
       progress: prepared.progress,
       firstSendAt: prepared.firstSendAt,
+      scope,
     });
     if (created === "DUPLICATE") throw new ConflictException("CYCLE_ALREADY_EXISTS");
     // El correo del dueño no va a la auditoría: solo que el ciclo existe y cuándo sale.
@@ -156,6 +160,12 @@ export class OwnerReviewService {
       firstSendAt: prepared.firstSendAt.toISOString(),
     });
     return { cycleId: created.id, cycleDate: input.cycleDate, firstSendAt: prepared.firstSendAt };
+  }
+
+  async listScopes(actor: OwnerReviewActor, orgId: string, crewId: string) {
+    this.assertEnabled();
+    await this.requireManage(actor, orgId);
+    return (await this.repository.listScopes(actor.tenantId, orgId, crewId)).map(({ bindingId, label }) => ({ bindingId, label }));
   }
 
   /** Ciclos recientes para la pantalla del encargado, con lo que espera al dueño en cada uno. */

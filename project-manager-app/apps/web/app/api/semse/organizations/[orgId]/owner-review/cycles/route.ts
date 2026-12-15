@@ -10,6 +10,9 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest, context: Ctx) {
   const { orgId } = await context.params;
   const crewId = request.nextUrl.searchParams.get("crewId");
+  if (crewId && request.nextUrl.searchParams.get("view") === "scopes") {
+    return proxyAuthenticated(request, `/v1/organizations/${segment(orgId)}/owner-review/scopes?crewId=${segment(crewId)}`);
+  }
   const query = crewId ? `?crewId=${segment(crewId)}` : "";
   return proxyAuthenticated(request, `/v1/organizations/${segment(orgId)}/owner-review/cycles${query}`);
 }
@@ -22,6 +25,7 @@ export async function POST(request: NextRequest, context: Ctx) {
     method: "POST",
     body: {
       crewId: body.crewId,
+      scopeBindingId: body.scopeBindingId,
       cycleDate: body.cycleDate,
       ...(body.timeZone ? { timeZone: body.timeZone } : {}),
       owner: { email: owner.email, firstName: owner.firstName },
