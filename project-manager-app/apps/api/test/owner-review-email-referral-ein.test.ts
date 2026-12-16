@@ -137,3 +137,49 @@ test("el adjunto de texto va a Resend como bytes UTF-8 idénticos", async () => 
   assert.equal(createHash("sha256").update(converted.content).digest("hex"), createHash("sha256").update(text, "utf8").digest("hex"));
   assert.equal(converted.contentType, "application/x-ndjson");
 });
+
+test("correo: la nota de bienvenida va justo después del saludo, escapada, y nunca en un recordatorio", () => {
+  const note = "Gracias por ser la primera empresa <piloto>.\nAl final te haremos unas preguntas.";
+  const weekly = buildOwnerReviewEmail({ ...baseEmail, welcomeNote: note });
+  const lines = weekly.text.split("\n");
+  assert.equal(lines[0], "Hola Alex,");
+  assert.equal(lines[2], "Gracias por ser la primera empresa <piloto>.");
+  assert.ok(weekly.text.indexOf("Al final te haremos") < weekly.text.indexOf("Encargado te envía"));
+  assert.ok(weekly.html.includes("<p>Gracias por ser la primera empresa &lt;piloto&gt;.<br>Al final te haremos unas preguntas.</p>"));
+  assert.ok(weekly.html.indexOf("Hola Alex") < weekly.html.indexOf("Gracias por ser"));
+
+  const reminder = buildOwnerReviewEmail({ ...baseEmail, kind: "reminder", sendSeq: 1, welcomeNote: note });
+  assert.ok(!reminder.text.includes("Gracias por ser"));
+  assert.ok(!reminder.html.includes("Gracias por ser"));
+
+  const blank = buildOwnerReviewEmail({ ...baseEmail, welcomeNote: "   " });
+  assert.equal(blank.text.split("\n")[2], "Encargado te envía la planilla y el plan de la cuadrilla de Cuadrilla Demo.");
+});
+
+test("correo en inglés: mismo orden, textos en inglés, y sin repetir el nombre cuando el encargado es la empresa", () => {
+  const email = buildOwnerReviewEmail({
+    ...baseEmail,
+    locale: "en",
+    managerName: "Cuadrilla Demo",
+    previousPending: [{ cycleDate: "2026-12-10", section: sheet(true), manifestJsonl: "{}\n" }],
+    invitation: { invitedByName: "Sam", steps: ["Open it."], accept: link("View") },
+  });
+  assert.equal(email.text.split("\n")[0], "Hi Alex,");
+  assert.ok(email.text.includes("Here are the timesheet and the work plan for the Cuadrilla Demo crew."));
+  assert.ok(email.text.indexOf("Earlier timesheet still pending (week of 2026-12-10)") < email.text.indexOf("This week's timesheet"));
+  assert.ok(email.text.includes("4 workers"));
+  assert.ok(email.text.includes("Sam invites you to use SEMSEproject"));
+  assert.match(email.subject, /^Pending: Timesheet and plan for Cuadrilla Demo, week of 2026-12-17$/);
+  assert.deepEqual(email.attachments.map((file) => file.filename), ["timesheet-2026-12-10.jsonl", "timesheet-2026-12-17.jsonl"]);
+  const reminder = buildOwnerReviewEmail({ ...baseEmail, locale: "en", kind: "reminder", sendSeq: 1 });
+  assert.match(reminder.subject, /^Reminder: Cuadrilla Demo, week of 2026-12-17$/);
+  assert.ok(reminder.text.includes("Reminder from Encargado: some items"));
+});
+
+test("correo en español: igual que antes cuando no se elige idioma", () => {
+  const implicit = buildOwnerReviewEmail(baseEmail);
+  const explicit = buildOwnerReviewEmail({ ...baseEmail, locale: "es" });
+  assert.equal(implicit.text, explicit.text);
+  assert.equal(implicit.bodySha256, explicit.bodySha256);
+  assert.ok(implicit.text.includes("4 trabajadores"));
+});

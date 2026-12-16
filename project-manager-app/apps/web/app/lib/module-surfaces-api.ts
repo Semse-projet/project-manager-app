@@ -104,6 +104,9 @@ export type OwnerCycleDetail = Omit<OwnerCycleSummary, "paused" | "timesheet" | 
   pending: { timesheetDays: string[]; planDays: string[]; expiredPlanDays: string[]; overdue: boolean };
   manifestSha256: string | null;
   returnReason: string | null;
+  welcomeNote?: string | null;
+  /** Idioma del correo al dueño y de la página de sus enlaces. */
+  emailLocale?: "es" | "en";
   ledger: {
     entries: Array<{ seq: number; eventName: string; actor: "system" | "owner_link" | "manager"; occurredAt: string }>;
     integrity: { ok: boolean } & Record<string, unknown>;
@@ -171,6 +174,33 @@ export const prepareOwnerBusinessIdentity = (
   cycleId: string,
   input: { ein: string; declaredLegalName: string; documentLegalName: string | null; documentKind: "IRS_CP575" | "IRS_147C" | "OTHER" | null }
 ) => post<OwnerBusinessIdentity>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/business-identity`, input);
+export const setOwnerCycleWelcomeNote = (orgId: string, cycleId: string, note: string | null) =>
+  post<{ cycleId: string; hasNote: boolean }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/welcome-note`, { note });
+export type OwnerRosterWorker = { id: string; displayName: string; addedAt: string };
+export type OwnerManualHoursEntry = {
+  id: string;
+  rosterWorkerId: string;
+  workerName: string | null;
+  dayKey: string;
+  startedAt: string;
+  endedAt: string;
+  breakMinutes: number;
+  workedMinutes: number;
+  locked: boolean;
+};
+export type OwnerManualHours = { cycleId: string; crewId: string; timeZone: string; roster: OwnerRosterWorker[]; entries: OwnerManualHoursEntry[] };
+export type RecordOwnerManualHoursInput = { rosterWorkerIds: string[]; date: string; start: string; end: string; breakMinutes: number };
+export const fetchOwnerManualHours = (orgId: string, cycleId: string) => request<OwnerManualHours>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/manual-hours`);
+export const recordOwnerManualHours = (orgId: string, cycleId: string, input: RecordOwnerManualHoursInput) =>
+  post<{ entryIds: string[]; dayKey: string; workedMinutes: number; workers: number }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/manual-hours`, input);
+export const voidOwnerManualHours = (orgId: string, cycleId: string, entryId: string, reason: string) =>
+  post<{ entryId: string; voided: true }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/manual-hours/${seg(entryId)}/void`, { reason });
+export const addOwnerRosterWorker = (orgId: string, cycleId: string, displayName: string) =>
+  post<{ rosterWorkerId: string; displayName: string }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/roster`, { displayName });
+export const removeOwnerRosterWorker = (orgId: string, cycleId: string, rosterWorkerId: string) =>
+  post<{ rosterWorkerId: string; removed: true }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/roster/${seg(rosterWorkerId)}/remove`);
+export const setOwnerCycleEmailLocale = (orgId: string, cycleId: string, locale: "es" | "en") =>
+  post<{ cycleId: string; locale: "es" | "en" }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/email-locale`, { locale });
 export const setOwnerCycleInvitation = (orgId: string, cycleId: string, workerUserId: string | null) =>
   post<{ cycleId: string; workerUserId: string | null; keyConfigured: boolean }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/invitation`, { workerUserId });
 

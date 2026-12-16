@@ -14,6 +14,7 @@ import {
 } from "../dist/modules/labor-engine/owner-review/owner-review-flow.js";
 import { appendLedgerEntry, verifyLedgerChain } from "../dist/modules/labor-engine/owner-review/owner-review-ledger.js";
 import { hashOpaqueToken } from "../dist/common/opaque-token.js";
+import { manualHoursToManifestEntry, parseManualHours } from "../dist/modules/labor-engine/owner-review/crew-manual-hours.js";
 
 // Jueves 17 de diciembre de 2026; ET = UTC-5. Correo a las 12:00 ET = 17:00Z.
 const CYCLE = "2026-12-17";
@@ -711,4 +712,70 @@ test("invitación: si el dueño pidió no recibir más, el siguiente ciclo no lo
   assert.doesNotMatch(sent.at(-1).html as string, /owner-invitation/);
   const requested = (store.ledger.get(next) as AnyRecord[]).find((row) => row.eventName === "owner_review.requested") as AnyRecord;
   assert.equal(requested.payload.invitation, "OPTED_OUT");
+});
+
+test("nota de bienvenida: solo en el primer correo, después del saludo; el recordatorio no la repite", async () => {
+  const { store, sent, deps } = setup();
+  const cycleId = store.addCycle(CYCLE, beforeEmail);
+  (store.cycles.get(cycleId) as AnyRecord).welcomeNote = "Gracias por sumarte al piloto.";
+  await sendCycleEmail(deps, cycleId, atEmail);
+  const first = sent[0].text as string;
+  assert.ok(first.startsWith("Hola Alex,\n\nGracias por sumarte al piloto.\n"));
+  assert.match(sent[0].html as string, /<p>Gracias por sumarte al piloto\.<\/p>/);
+  await sendCycleEmail(deps, cycleId, new Date("2026-12-17T21:00:00.000Z"));
+  assert.ok(!(sent[1].text as string).includes("Gracias por sumarte"));
+  assert.ok(!(sent[1].html as string).includes("Gracias por sumarte"));
+});
+
+test("horas registradas por el encargado: entran en la planilla del jueves con los trabajadores sin cuenta", async () => {
+  const { store, sent, deps } = setup();
+  store.entries = [];
+  for (const worker of ["roster_a", "roster_b", "roster_c"]) {
+    for (const day of ["2026-12-10", "2026-12-11"]) {
+      const parsed = parseManualHours({ date: day, start: "08:00", end: "18:00", breakMinutes: 0 }, "America/New_York", beforeEmail) as AnyRecord;
+      assert.equal(parsed.ok, true);
+      store.entries.push(manualHoursToManifestEntry({ id: `${worker}-${day}`, rosterWorkerId: worker, ...parsed.value }));
+    }
+  }
+  const id = store.addCycle(CYCLE, beforeEmail);
+  const outcome = (await sendCycleEmail(deps, id, atEmail)) as AnyRecord;
+  assert.equal(outcome.ok, true);
+  const cycle = store.cycles.get(id) as AnyRecord;
+  assert.equal(cycle.manifest.header.totalWorkedSeconds, 60 * 3600);
+  assert.match(sent[0].html, /3 trabajadores/);
+  assert.match(sent[0].html, /60(\.0)? horas/);
+});
+
+test("idioma inglés: el correo, los enlaces y la vista previa salen en inglés; la nota no se traduce", async () => {
+  const { store, sent, deps } = setup();
+  const cycleId = store.addCycle(CYCLE, beforeEmail);
+  const row = store.cycles.get(cycleId) as AnyRecord;
+  row.locale = "en";
+  row.welcomeNote = "Thanks for joining the pilot.";
+  await sendCycleEmail(deps, cycleId, atEmail);
+  const text = sent[0].text as string;
+  assert.ok(text.startsWith("Hi Alex,\n\nThanks for joining the pilot.\n"));
+  assert.match(sent[0].subject as string, /Timesheet and plan for .+, week of 2026-12-17$/);
+  assert.ok(text.includes("This week's timesheet"));
+  assert.ok(text.includes("Work plan (Friday to Thursday)"));
+  assert.ok(text.includes("Friday, Dec 18, start 7:00 AM"));
+  assert.ok(text.includes("15.5 hours"));
+  assert.ok(text.includes("nothing is approved unless you tap a button"));
+  assert.equal(/[áéíóúñ¿]|Planilla|planilla|Hola/.test(`${sent[0].subject}\n${text}`), false, "sin restos en español");
+  assert.deepEqual((sent[0].attachments as AnyRecord[]).map((file) => file.filename), ["timesheet-2026-12-17.jsonl"]);
+
+  const token = tokenFor(sent[0].html, "Approve the timesheet");
+  const preview = (await previewOwnerLink(deps, token, new Date("2026-12-17T18:00:00.000Z"))) as AnyRecord;
+  assert.equal(preview.locale, "en");
+  assert.equal(preview.timesheet.totalHoursLabel, "15.5 hours");
+  assert.match(preview.timesheet.periodLabel, / to /);
+});
+
+test("idioma por defecto: sin idioma el ciclo sigue en español y la vista previa lo dice", async () => {
+  const { store, sent, deps } = setup();
+  const cycleId = store.addCycle(CYCLE, beforeEmail);
+  await sendCycleEmail(deps, cycleId, atEmail);
+  const token = tokenFor(sent[0].html, "Aprobar la planilla");
+  const preview = (await previewOwnerLink(deps, token, new Date("2026-12-17T18:00:00.000Z"))) as AnyRecord;
+  assert.equal(preview.locale, "es");
 });

@@ -14,6 +14,8 @@ import {
   prepareOwnerBusinessIdentity,
   sendOwnerCycleNow,
   setOwnerCycleInvitation,
+  setOwnerCycleEmailLocale,
+  setOwnerCycleWelcomeNote,
   type Crew,
   type OrgSummary,
   type OwnerCycleDetail,
@@ -38,6 +40,7 @@ import {
   inputStyle,
   type Tone
 } from "../module-surface/ui";
+import { CrewManualHoursSection } from "./CrewManualHoursSection";
 
 /**
  * Manager side of the owner's weekly email confirmation.
@@ -623,7 +626,8 @@ function CycleDetail({
   const [ask, setAsk] = useState<"send" | "pause" | null>(null);
   const [noticeDraft, setNoticeDraft] = useState("");
   const [inviteWorker, setInviteWorker] = useState("");
-  const [localBusy, setLocalBusy] = useState<"notice" | "invite" | "ein" | null>(null);
+  const [welcomeDraft, setWelcomeDraft] = useState("");
+  const [localBusy, setLocalBusy] = useState<"notice" | "invite" | "welcome" | "locale" | "ein" | null>(null);
   const [einDraft, setEinDraft] = useState({ ein: "", declaredLegalName: "", documentLegalName: "", documentKind: "" });
   const [note, setNote] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -636,6 +640,7 @@ function CycleDetail({
         if (!alive) return;
         setCycle(data);
         setInviteWorker(data.invitation?.workerUserId ?? "");
+        setWelcomeDraft(data.welcomeNote ?? "");
       })
       .catch((e: unknown) => alive && setError(explain(e, "No se pudo abrir el ciclo")));
     return () => {
@@ -655,6 +660,37 @@ function CycleDetail({
       setReloadKey((key) => key + 1);
     } catch (e) {
       setError(explain(e, "No se pudo guardar el aviso"));
+    } finally {
+      setLocalBusy(null);
+    }
+  }
+
+  async function saveEmailLocale(locale: "es" | "en") {
+    if (localBusy || !cycle || (cycle.emailLocale ?? "es") === locale) return;
+    setLocalBusy("locale");
+    setNote(null);
+    try {
+      await setOwnerCycleEmailLocale(orgId, cycleId, locale);
+      setNote(locale === "en" ? "Los correos al dueño y la página de sus botones saldrán en inglés." : "Los correos al dueño y la página de sus botones saldrán en español.");
+      setReloadKey((key) => key + 1);
+    } catch (e) {
+      setError(explain(e, "No se pudo cambiar el idioma"));
+    } finally {
+      setLocalBusy(null);
+    }
+  }
+
+  async function saveWelcomeNote() {
+    if (localBusy) return;
+    const text = welcomeDraft.trim();
+    setLocalBusy("welcome");
+    setNote(null);
+    try {
+      await setOwnerCycleWelcomeNote(orgId, cycleId, text || null);
+      setNote(text ? "La nota irá en el primer correo, justo después del saludo." : "Sin nota de bienvenida en este ciclo.");
+      setReloadKey((key) => key + 1);
+    } catch (e) {
+      setError(explain(e, "No se pudo guardar la nota"));
     } finally {
       setLocalBusy(null);
     }
@@ -799,6 +835,55 @@ function CycleDetail({
                   <div style={{ display: "flex", justifyContent: "flex-end" }}>
                     <Button icon={Megaphone} onClick={() => void saveNotice()} disabled={noticeDraft.trim().length < 3} busy={localBusy === "notice"}>
                       Guardar aviso
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </section>
+            <CrewManualHoursSection orgId={orgId} cycleId={cycleId} timesheetDays={(cycle.progress?.timesheet ?? []).map((day) => day.day)} />
+            <section>
+              <h3 style={{ ...sectionTitle, display: "flex", alignItems: "center", gap: 6 }}>
+                <Mail size={14} aria-hidden /> Idioma del correo
+              </h3>
+              <Field label="Idioma del correo al dueño y de la página de sus botones (la nota y los avisos van tal como los escribes)">
+                <select
+                  value={cycle.emailLocale ?? "es"}
+                  onChange={(event) => void saveEmailLocale(event.target.value === "en" ? "en" : "es")}
+                  disabled={localBusy !== null}
+                  style={inputStyle}
+                >
+                  <option value="es">Español</option>
+                  <option value="en">English</option>
+                </select>
+              </Field>
+            </section>
+            <section>
+              <h3 style={{ ...sectionTitle, display: "flex", alignItems: "center", gap: 6 }}>
+                <Mail size={14} aria-hidden /> Nota de bienvenida
+              </h3>
+              {cycle.sentCount > 0 ? (
+                <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>
+                  {cycle.welcomeNote ? "La nota viajó en el primer correo." : "Este ciclo salió sin nota de bienvenida."}
+                </p>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <Field label="Nota para el dueño (opcional, va solo en el primer correo, después del saludo)">
+                    <textarea
+                      value={welcomeDraft}
+                      maxLength={1000}
+                      rows={4}
+                      onChange={(event) => setWelcomeDraft(event.target.value)}
+                      style={{ ...inputStyle, minHeight: 88, resize: "vertical" }}
+                    />
+                  </Field>
+                  <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                    <Button
+                      icon={Megaphone}
+                      onClick={() => void saveWelcomeNote()}
+                      disabled={welcomeDraft.trim() === (cycle.welcomeNote ?? "")}
+                      busy={localBusy === "welcome"}
+                    >
+                      Guardar nota
                     </Button>
                   </div>
                 </div>

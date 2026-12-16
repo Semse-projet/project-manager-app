@@ -199,3 +199,40 @@ Propuestos, **no emitidos** (sección nueva en `EVENT_CATALOG.md`): ver `owner-r
 - **API**: `POST v1/organizations/:orgId/owner-review/cycles/:cycleId/business-identity` (encargado, flag del dueño). Exige `SEMSE_BUSINESS_IDENTITY_HASH_KEY` de 32 caracteres o más; sin ella responde `KEY_MISSING` y no guarda nada. Guarda en `BusinessIdentityCheck` la huella HMAC, los últimos 4 dígitos, los nombres y el informe. El EIN completo no se guarda, no va a auditoría ni a eventos. El detalle del ciclo devuelve el último informe.
 - **Pantalla**: sección «Empresa del dueño (EIN)» en el detalle del ciclo, con el formulario, el veredicto y cada comprobación. El campo del EIN se vacía al terminar.
 - **No incluye la firma**: el botón de firmar no existe aún porque faltan el aviso al dueño con enlace para anular y la copia para el revisor externo (controles 2 y 3).
+
+## 11. v0.6: nota de bienvenida en el primer correo
+
+- Columna opcional `OwnerReviewCycle.welcomeNote` (migración `20261214110000_owner_review_welcome_note`, solo agrega la columna).
+- El encargado la pone o la quita con `POST v1/organizations/:orgId/owner-review/cycles/:cycleId/welcome-note` (`{ note: string | null }`, hasta 1000 caracteres), solo mientras el ciclo no ha enviado ningún correo; después responde `ALREADY_SENT`.
+- Va solo en el primer correo semanal del ciclo (`kind = weekly`, `sentCount = 0`), justo después del saludo, como texto escapado; los saltos de línea pasan a `<br>`. Los recordatorios no la repiten.
+- La auditoría `owner_review.welcome_note_set` guarda si hay nota y su largo, nunca el texto.
+- Pantalla: sección «Nota de bienvenida» en el detalle del ciclo.
+
+## 12. v0.7: idioma del correo al dueño
+
+- Columna `OwnerReviewCycle.emailLocale` (`"es"` por defecto, o `"en"`; migración `20261215060000_owner_review_email_locale`). Los ciclos existentes siguen en español y su texto no cambia.
+- El encargado lo cambia con `POST v1/organizations/:orgId/owner-review/cycles/:cycleId/email-locale` (`{ locale: "es" | "en" }`) en cualquier momento; vale para el siguiente correo y los recordatorios. Sube `version`, así que un envío ya en preparación choca y se rehace con el idioma nuevo.
+- Afecta asunto, saludo, encabezados, estados, botones, pasos de la invitación, nombres de los días, horas y pie del correo, y el nombre del adjunto (`timesheet-<fecha>.jsonl` en inglés). En inglés la hora sale como `7:00 AM`.
+- La página del enlace (`/owner-review`) recibe `locale` en la vista previa y habla el mismo idioma; antes de leer el enlace usa el idioma del navegador.
+- No se traduce lo que escribe el encargado (nota de bienvenida, avisos) ni el nombre de la cuadrilla.
+- La auditoría `owner_review.email_locale_set` guarda solo el idioma.
+- Pantalla: sección «Idioma del correo» en el detalle del ciclo.
+- Pendiente: la página de la invitación (`/owner-invitation`) sigue en español.
+
+## 13. v0.8: horas registradas por el encargado
+
+Problema: la planilla solo cuenta `TimeEntry` creadas por cada trabajador desde su propia cuenta, y una entrada manual siempre queda a nombre de quien la crea. Un trabajador sin cuenta no puede aparecer en la planilla del dueño.
+
+- Dos tablas nuevas (migración `20261215070000_crew_manual_hours`, solo crea tablas; no toca `TimeEntry` ni `CrewMember`):
+  - `CrewRosterWorker`: trabajador de la cuadrilla sin cuenta, solo con su nombre visible (hasta 80 caracteres). No es usuario y no inicia sesión. Se quita con `REMOVED`; sus horas se quedan.
+  - `CrewManualHours`: una jornada (día, entrada, salida, descanso en minutos) registrada por el encargado para un trabajador de esa lista. Las horas son netas: el descanso indicado se resta una sola vez. No se edita: una corrección la anula (`VOIDED`, con motivo) y se registra otra.
+- Rutas del encargado (todas `org:labor:manage`, detrás del flag del correo), sobre un ciclo para tomar su cuadrilla y su zona horaria:
+  - `GET cycles/:cycleId/manual-hours`: lista de trabajadores y horas de los últimos 60 días.
+  - `POST cycles/:cycleId/manual-hours` (`{ rosterWorkerIds, date, start, end, breakMinutes }`): la misma jornada para uno o varios trabajadores, todas o ninguna.
+  - `POST cycles/:cycleId/manual-hours/:entryId/void` (`{ reason }`).
+  - `POST cycles/:cycleId/roster` (`{ displayName }`) y `POST cycles/:cycleId/roster/:rosterWorkerId/remove`.
+- Reglas: salida después de la entrada el mismo día; jornada de 16 horas como máximo; solo jornadas que ya terminaron y de los últimos 60 días; sin cruces con otra jornada registrada del mismo trabajador (`OVERLAP`); un día que el dueño ya aprobó no admite horas nuevas ni anulaciones (`DAY_ALREADY_APPROVED`).
+- En la planilla del dueño cada jornada es una fila más del manifiesto, con `timeEntryId = "manager-entered:<id>"` y `workerRef = "crew-worker:<id>"`, estado `completed` y `workedSeconds` = (salida − entrada) − descanso. El prefijo deja claro en el adjunto que la registró el encargado. El nombre del trabajador no viaja en el manifiesto.
+- Riesgo conocido: si un trabajador registra sus horas en el Time Tracker y además el encargado las registra aquí, se cuentan dos veces. La pantalla lo advierte; no hay cruce automático entre las dos fuentes.
+- Auditoría: `owner_review.roster_worker_added`, `owner_review.roster_worker_removed`, `owner_review.manual_hours_recorded` (día, número de trabajadores, minutos netos, ids) y `owner_review.manual_hours_voided`. Ninguna guarda nombres.
+- Pantalla: sección «Horas registradas por el encargado» en el detalle del ciclo.

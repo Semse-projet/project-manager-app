@@ -10,6 +10,7 @@ import { resolveRequestContext } from "../../../common/request-context.js";
 import { resolveRequestId } from "../../../common/request-id.js";
 import { parseWithSchema } from "../../../common/zod-validation.js";
 import { OwnerReviewService } from "./owner-review.service.js";
+import { OWNER_EMAIL_LOCALES } from "./owner-review-locale.js";
 
 type Req_ = { headers?: Record<string, unknown> };
 
@@ -35,12 +36,24 @@ const actSchema = z.object({
 });
 const noticeSchema = z.object({ body: z.string().trim().min(3).max(500) });
 const invitationSchema = z.object({ workerUserId: idSchema.nullable() });
+export const WELCOME_NOTE_MAX_LENGTH = 1000;
+const welcomeNoteSchema = z.object({ note: z.string().trim().max(WELCOME_NOTE_MAX_LENGTH).nullable() });
+const emailLocaleSchema = z.object({ locale: z.enum(OWNER_EMAIL_LOCALES) });
 const businessIdentitySchema = z.object({
   ein: z.string().trim().min(9).max(12),
   declaredLegalName: z.string().trim().min(2).max(200),
   documentLegalName: z.string().trim().max(200).nullable().optional(),
   documentKind: z.enum(["IRS_CP575", "IRS_147C", "OTHER"]).nullable().optional(),
 });
+const rosterWorkerSchema = z.object({ displayName: z.string().trim().min(1).max(80) });
+const manualHoursSchema = z.object({
+  rosterWorkerIds: z.array(idSchema).min(1).max(30),
+  date: dayKey,
+  start: clock,
+  end: clock,
+  breakMinutes: z.number().int().min(0).max(600).default(0),
+});
+const voidManualHoursSchema = z.object({ reason: z.string().trim().min(3).max(300) });
 const referralRespondSchema = z.object({ token: z.string().trim().min(20).max(200), response: z.enum(["accept", "decline", "opt_out"]) });
 
 /**
@@ -118,6 +131,28 @@ export class OrgOwnerReviewController {
     return ok(requestId, data);
   }
 
+  @Post("cycles/:cycleId/welcome-note")
+  @HttpCode(200)
+  @RequirePermissions("org:labor:manage")
+  async welcomeNote(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(welcomeNoteSchema, body);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.setWelcomeNote(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input.note || null, requestId);
+    return ok(requestId, data);
+  }
+
+  @Post("cycles/:cycleId/email-locale")
+  @HttpCode(200)
+  @RequirePermissions("org:labor:manage")
+  async emailLocale(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(emailLocaleSchema, body);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.setEmailLocale(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input.locale, requestId);
+    return ok(requestId, data);
+  }
+
   @Post("cycles/:cycleId/business-identity")
   @HttpCode(201)
   @RequirePermissions("org:labor:manage")
@@ -127,6 +162,57 @@ export class OrgOwnerReviewController {
     const input = parseWithSchema(businessIdentitySchema, body);
     const requestId = resolveRequestId(req.headers ?? {});
     const data = await this.ownerReview.prepareBusinessIdentity(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input, requestId);
+    return ok(requestId, data);
+  }
+
+  @Get("cycles/:cycleId/manual-hours")
+  @RequirePermissions("org:labor:manage")
+  async manualHours(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string) {
+    const actor = resolveRequestContext(req);
+    const data = await this.ownerReview.getManualHours(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId));
+    return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+
+  @Post("cycles/:cycleId/manual-hours")
+  @RequirePermissions("org:labor:manage")
+  @RateLimitTier("invite", { limit: 60 })
+  async recordManualHours(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(manualHoursSchema, body);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.recordManualHours(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input, requestId);
+    return ok(requestId, data);
+  }
+
+  @Post("cycles/:cycleId/manual-hours/:entryId/void")
+  @HttpCode(200)
+  @RequirePermissions("org:labor:manage")
+  async voidManualHours(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Param("entryId") entryId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(voidManualHoursSchema, body);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.voidManualHours(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), parseWithSchema(idSchema, entryId), input.reason, requestId);
+    return ok(requestId, data);
+  }
+
+  @Post("cycles/:cycleId/roster")
+  @RequirePermissions("org:labor:manage")
+  @RateLimitTier("invite", { limit: 30 })
+  async addRosterWorker(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(rosterWorkerSchema, body);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.addRosterWorker(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input.displayName, requestId);
+    return ok(requestId, data);
+  }
+
+  @Post("cycles/:cycleId/roster/:rosterWorkerId/remove")
+  @HttpCode(200)
+  @RequirePermissions("org:labor:manage")
+  async removeRosterWorker(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Param("rosterWorkerId") rosterWorkerId: string) {
+    const actor = resolveRequestContext(req);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.removeRosterWorker(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), parseWithSchema(idSchema, rosterWorkerId), requestId);
     return ok(requestId, data);
   }
 
