@@ -51,9 +51,9 @@ last_verified: "2026-12-11"
 
 # Spec: Política de capacidades por tenant, denegada por defecto
 
-> **Enmienda E-P (Prometeo y revisión del dueño en el piloto): PROPUESTA, en
-> revisión.** Ver la sección 13. Mientras el propietario no la apruebe, rige el
-> texto 1.0 aprobado (Prometeo denegado) y el PR que la implementa queda en borrador.
+> **Enmienda E-P (Prometeo y revisión del dueño en el piloto): APROBADA por el
+> propietario el 16-12-2026 18:23 UTC** (tarjeta de decisión en el hilo del
+> proyecto: «Aprobar y fusionar»). Ver la sección 13.
 
 > **APROBADO por el propietario el 11-12-2026 03:03 UTC** (mensaje en el hilo del
 > proyecto: «los apruebo los spec»). Es la tarea T-02 de la lista del piloto
@@ -280,13 +280,14 @@ repo (`RbacGuard`, `SEMSE_*_CANARY_TENANT_IDS`).
    integration, secret-scan).
 3. Fusión, despliegue y activación: cada uno con OK aparte.
 
-## 13. Enmienda E-P — Prometeo y revisión del dueño dentro del piloto (PROPUESTA)
+## 13. Enmienda E-P — Prometeo y revisión del dueño dentro del piloto
 
-Estado: **REVIEW** (pendiente de OK del propietario). Pedido del propietario del
+Estado: **APROBADA** el 16-12-2026 18:23 UTC por el propietario, con OK para fusionar
+el PR #1301. Desplegar sigue el gate de `main`; activar el tenant (crear, mover la
+organización y dar valor a la variable) sigue exigiendo un OK aparte. Pedido del propietario del
 12-12-2026 15:52 UTC: «Quiero que Prometeo quede dentro del piloto Circle 8». Base
-inspeccionada: `main` = `4e22cab9cbdcffdb8abd3301019dc4f0022ab392`. La aprobación
-de esta enmienda autoriza solo el PR en borrador; fusionar, desplegar y activar el
-tenant siguen exigiendo un OK aparte cada uno.
+inspeccionada: `main` = `4e22cab9cbdcffdb8abd3301019dc4f0022ab392`. Misiones fuera por
+decisión del propietario (12-12-2026 18:46 UTC).
 
 ### 13.1 Verificación de los hallazgos de partida
 

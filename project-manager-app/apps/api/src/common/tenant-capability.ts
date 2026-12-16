@@ -28,13 +28,13 @@ export const PILOT_CAPABILITIES = [
   "audit.system-write",
   // T-06 (core.org-audit-export): el dueño lee y descarga la auditoría de su org.
   "audit.org-read",
-  // Enmienda E-P1 (PROPUESTA, pendiente de OK del propietario): revisión de horas por el dueño
+  // Enmienda E-P1 (aprobada 16-12-2026): revisión de horas por el dueño
   // (owner-review, spec labor/owner-email-confirmation), lado del encargado y envíos del worker.
   "fieldops.owner-review",
-  // Enmienda E-P2 (PROPUESTA): chat de Prometeo, su memoria por usuario, valoraciones, contexto
+  // Enmienda E-P2 (aprobada 16-12-2026): chat de Prometeo, su memoria por usuario, valoraciones, contexto
   // operativo y copiloto de solo lectura. No incluye misiones, RAG/documentos, visión ni orquestación.
   "prometeo.chat",
-  // Enmienda E-P3 (PROPUESTA): herramientas de Prometeo, solo las de PILOT_PROMETEO_TOOLS
+  // Enmienda E-P3 (aprobada 16-12-2026): herramientas de Prometeo, solo las de PILOT_PROMETEO_TOOLS
   // (se revalida cada herramienta en PrometeoToolExecutionService).
   "prometeo.tools"
 ] as const;
@@ -42,7 +42,7 @@ export const PILOT_CAPABILITIES = [
 export type TenantCapabilityName = (typeof PILOT_CAPABILITIES)[number];
 
 /**
- * Enmienda E-P3 (PROPUESTA): herramientas de Prometeo que un tenant restringido puede usar.
+ * Enmienda E-P3 (aprobada 16-12-2026): herramientas de Prometeo que un tenant restringido puede usar.
  * La ruta `v1/prometeo/tools/*` tiene `prometeo.tools`, pero el registro de herramientas
  * ejecuta en proceso capacidades que T-02 deniega (visión, pagos, agro, tracker legacy
  * de field-ops, trabajos). Por eso cada herramienta se revalida aquí; fuera de esta

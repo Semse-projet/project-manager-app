@@ -91,7 +91,7 @@ test("T-02 política de capacidades con Postgres real: IA denegada y auditada en
     process.env[RESTRICTED_TENANTS_ENV] = tenant;
 
     const allAiHandlers = AI_CONTROLLERS.flatMap((c) => routeHandlers(c).map((h) => [c, h] as const));
-    // Enmienda E-P2/E-P3 (PROPUESTA): las rutas de chat y herramientas de Prometeo con capacidad
+    // Enmienda E-P2/E-P3 (aprobada 16-12-2026): las rutas de chat y herramientas de Prometeo con capacidad
     // del piloto pasan; el resto de los controladores de IA sigue denegado (AC-01).
     const amended = allAiHandlers.filter(([, h]) => Reflect.getMetadata(TENANT_CAPABILITY_KEY, h) !== undefined);
     const handlers = allAiHandlers.filter(([, h]) => Reflect.getMetadata(TENANT_CAPABILITY_KEY, h) === undefined);

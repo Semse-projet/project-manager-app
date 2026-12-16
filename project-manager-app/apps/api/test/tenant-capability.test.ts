@@ -206,7 +206,7 @@ function capabilityRoutes(): string[] {
 }
 
 /**
- * Enmienda E-P1..E-P3 (PROPUESTA): únicas rutas de módulos de IA con capacidad del piloto.
+ * Enmienda E-P1..E-P3 (aprobada 16-12-2026): únicas rutas de módulos de IA con capacidad del piloto.
  * El resto de esos módulos sigue denegado por defecto.
  */
 const PROMETEO_PILOT_ROUTES = new Set([
