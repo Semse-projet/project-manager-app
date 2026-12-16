@@ -235,6 +235,8 @@ model TenantSettings {
 }
 
 model Org {
+  /// AC-14: durable organization enrollment; does not enable chat.
+  prometeoPilotEnrolled         Boolean                        @default(false)
   id                            String                         @id @default(cuid())
   tenantId                      String
   type                          String

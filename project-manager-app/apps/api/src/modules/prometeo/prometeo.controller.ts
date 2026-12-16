@@ -16,6 +16,7 @@ import { findPrometeoToolDescriptor, listPrometeoToolRegistry } from "./prometeo
 import { TradeGuideService } from "./trade-guide.service.js";
 import { ToolExecutionQueryService } from "./tool-governance/tool-execution-query.service.js";
 import { RateLimitTier } from "../../common/rate-limit-tiers.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 @Controller("v1/prometeo")
 export class PrometeoController {
@@ -53,6 +54,7 @@ export class PrometeoController {
 
   @Get("tools")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.tools")
   listTools(@Req() req: { headers?: Record<string, unknown> }) {
     return ok(resolveRequestId(req.headers ?? {}), {
       generatedAt: new Date().toISOString(),
@@ -66,6 +68,7 @@ export class PrometeoController {
   @Post("tools/invoke")
   @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.tools")
   async invokeTool(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     if (!this.toolExecution) {
       throw new BadRequestException("Prometeo tool execution is not available");
@@ -91,6 +94,7 @@ export class PrometeoController {
   /** H05 (entrega B, D4): estado y lineage de una ejecución; el detalle solo para quien la inició u OPS_ADMIN. */
   @Get("tools/executions/:executionId")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.tools")
   async getToolExecution(@Req() req: { headers?: Record<string, unknown> }, @Param("executionId") executionId: string) {
     if (!this.executionQuery) {
       throw new BadRequestException("Prometeo execution lookup is not available");
@@ -101,6 +105,7 @@ export class PrometeoController {
 
   @Get("tools/executions")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.tools")
   async listToolExecutions(
     @Req() req: { headers?: Record<string, unknown> },
     @Query("projectId") projectId?: string,
@@ -121,6 +126,7 @@ export class PrometeoController {
   @Post("tools/invocations/:id/approve")
   @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.tools")
   async approveToolInvocation(@Req() req: { headers?: Record<string, unknown> }, @Param("id") id: string) {
     if (!this.toolExecution) {
       throw new BadRequestException("Prometeo tool execution is not available");
@@ -133,6 +139,7 @@ export class PrometeoController {
 
   @Post("tools/invocations/:id/reject")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.tools")
   async rejectToolInvocation(@Req() req: { headers?: Record<string, unknown> }, @Param("id") id: string, @Body() body: unknown) {
     if (!this.toolExecution) {
       throw new BadRequestException("Prometeo tool execution is not available");

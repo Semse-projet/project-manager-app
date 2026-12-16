@@ -1,3 +1,4 @@
+import { PrometeoPilotChatBoundary } from "./prometeo-pilot-chat.guard.js";
 import { randomUUID } from "node:crypto";
 import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Optional, Param, Post, Query, Req } from "@nestjs/common";
 import {
@@ -52,6 +53,8 @@ import { deviceTypeContextLine, isTechnicalDrawingAttachment, presentPrometeoRep
 import { PrometeoFeedbackService } from "./feedback/prometeo-feedback.service.js";
 import { PrometeoMemoryService } from "./memory/prometeo-memory.service.js";
 import type { PrometeoMemoryKind } from "./memory/prometeo-memory.logic.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
+import { isRestrictedTenant } from "../../common/tenant-capability.js";
 
 type PrometeoChatMode = "runtime" | "report" | "context_only" | "fallback";
 
@@ -160,6 +163,7 @@ export class AiModelsController {
   // Capability routing (which SEMSE capability handles a request). Distinct
   // from POST /route below, which selects the *model* via AiModelRouterService.
   @Post("agent-route")
+  @PrometeoPilotChatBoundary("general-model")
   @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async routeRequest(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
@@ -254,6 +258,7 @@ export class AiModelsController {
   }
 
   @Post("generate")
+  @PrometeoPilotChatBoundary("general-model")
   @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async generate(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
@@ -274,6 +279,7 @@ export class AiModelsController {
   }
 
   @Post("route")
+  @PrometeoPilotChatBoundary("general-model")
   @RequirePermissions("agents:run:create")
   selectRoute(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const rid = resolveRequestId(req.headers ?? {});
@@ -316,20 +322,24 @@ export class AiModelsController {
 
   @Get("operational-context")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   async getOperationalContext(
     @Req() req: { headers?: Record<string, unknown> },
     @Query("projectId") projectId?: string,
   ) {
     const actor = resolveRequestContext(req);
     const rid = resolveRequestId(req.headers ?? {});
-    const ctx = await this.operationalContext.buildContext({
+    const contextInput = {
       tenantId: actor.tenantId,
       orgId: actor.orgId,
       userId: actor.userId,
       role: actor.roles[0] ?? "CLIENT",
       roles: actor.roles,
       projectId,
-    });
+    };
+    const ctx = isRestrictedTenant(actor.tenantId)
+      ? await this.operationalContext.buildPilotContext(contextInput)
+      : await this.operationalContext.buildContext(contextInput);
     return ok(rid, ctx);
   }
 
@@ -355,11 +365,15 @@ export class AiModelsController {
   // GET /v1/ai-models/prometeo/feedback
   @Post("prometeo/feedback")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   async createPrometeoFeedback(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const rid = resolveRequestId(req.headers ?? {});
     if (!this.replyFeedback) throw new BadRequestException("feedback unavailable");
-    const feedback = await this.replyFeedback.create(actor.tenantId, actor.userId, body);
+    const input = isRestrictedTenant(actor.tenantId) && body && typeof body === "object"
+      ? { ...body, contextSnapshot: undefined }
+      : body;
+    const feedback = await this.replyFeedback.create(actor.tenantId, actor.userId, input);
     if (!feedback) throw new BadRequestException("rating, prompt and response are required");
     return ok(rid, { feedback });
   }
@@ -379,6 +393,7 @@ export class AiModelsController {
   // DELETE /v1/ai-models/prometeo/memories/:id
   @Get("prometeo/memories")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   async listPrometeoMemories(
     @Req() req: { headers?: Record<string, unknown> },
     @Query("projectId") projectId?: string,
@@ -391,6 +406,7 @@ export class AiModelsController {
 
   @Post("prometeo/memories")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   async createPrometeoMemory(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const rid = resolveRequestId(req.headers ?? {});
@@ -410,6 +426,7 @@ export class AiModelsController {
 
   @Delete("prometeo/memories/:id")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   async deletePrometeoMemory(@Req() req: { headers?: Record<string, unknown> }, @Param("id") id: string) {
     const actor = resolveRequestContext(req);
     const rid = resolveRequestId(req.headers ?? {});
@@ -419,8 +436,10 @@ export class AiModelsController {
   }
 
   @Post("prometeo/chat")
+  @PrometeoPilotChatBoundary("local-chat")
   @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   async prometeoChat(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const rid = resolveRequestId(req.headers ?? {});
@@ -434,6 +453,24 @@ export class AiModelsController {
     const threadId = typeof runtimeRequest.threadId === "string" && runtimeRequest.threadId.trim().length > 0
       ? runtimeRequest.threadId.trim()
       : randomUUID();
+
+    // AC-14: decide from the authenticated tenant before reading context or
+    // invoking the decision layer, tools, memory, or the normal model router.
+    if (isRestrictedTenant(actor.tenantId)) {
+      const plainText = runtimeRequest.message?.trim();
+      if (!plainText || runtimeRequest.attachments.length || runtimeRequest.requestedAction || runtimeRequest.selectedEntities.length) {
+        throw new BadRequestException("Prometeo del piloto solo admite conversación de texto.");
+      }
+      const result = await this.gateway.generatePilotLocalChat(
+        plainText, normalizeConversationHistory(runtimeRequest.history),
+      );
+      const response = prometeoResponseSchema.parse({ message: presentPrometeoReply(result.text) });
+      return ok(rid, {
+        ...response, threadId, agentId, response: response.message,
+        mode: "runtime", provider: "ollama", model: result.model, modelSlug: "ollama-local",
+        timestamp: new Date().toISOString(),
+      });
+    }
 
     // Acciones de chat: solo propuestas (con confirmación humana); `off` por defecto y nunca rompe el chat.
     const chatActionsOnly = await this.proposeChatActions(actor, message, rid, projectId);

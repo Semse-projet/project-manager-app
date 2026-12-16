@@ -22,6 +22,7 @@ import type {
 } from "@semse/schemas";
 import { randomUUID } from "node:crypto";
 import { normalizeRoles } from "../../common/rbac.js";
+import { assertPilotPrometeoTool } from "../../common/tenant-capability.js";
 import type { RequestContext } from "../../common/request-context.js";
 import { AgroAnimalService } from "../agro/agro-animal.service.js";
 import { AgroDashboardService } from "../agro/agro-dashboard.service.js";
@@ -212,6 +213,8 @@ export class PrometeoToolExecutionService {
     if (descriptor.mode !== "read") {
       throw new BadRequestException(`Prometeo P1 can only invoke read tools. ${descriptor.namespace}.${descriptor.name} is ${descriptor.mode}.`);
     }
+    // T-02 enmienda E-P3: en un tenant restringido solo las herramientas de PILOT_PROMETEO_TOOLS.
+    assertPilotPrometeoTool({ tenantId: actor.tenantId, namespace: descriptor.namespace, name: descriptor.name });
 
     const id = `exec_${randomUUID()}`;
     const audit = this.auditCtx(actor, requestId, descriptor, id, { input: invocation.input });
@@ -296,6 +299,8 @@ export class PrometeoToolExecutionService {
     if (descriptor.mode === "read") {
       throw new BadRequestException(`${descriptor.namespace}.${descriptor.name} is a read tool. Use invokeReadTool.`);
     }
+    // T-02 enmienda E-P3: en un tenant restringido solo las herramientas de PILOT_PROMETEO_TOOLS.
+    assertPilotPrometeoTool({ tenantId: actor.tenantId, namespace: descriptor.namespace, name: descriptor.name });
 
     const id = `exec_${randomUUID()}`;
     const audit = this.auditCtx(actor, requestId, descriptor, id, { input: invocation.input });
@@ -410,6 +415,8 @@ export class PrometeoToolExecutionService {
       throw new NotFoundException(`Proposed action not found: ${actionId}`);
     }
     this.assertCanDecide(actor, action);
+    // T-02 enmienda E-P3: aprobar ejecuta la herramienta; mismo filtro que al invocarla.
+    assertPilotPrometeoTool({ tenantId: actor.tenantId, namespace: action.namespace, name: action.name });
 
     // H05: el registro de inicio va ANTES de la transición a APPROVED: si en `enforce` no se puede persistir, no se
     // cambia nada (no queda una acción aprobada sin ejecutar ni traza).

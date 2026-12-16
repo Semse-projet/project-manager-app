@@ -1,3 +1,4 @@
+import { PrometeoPilotChatGuard } from "./prometeo-pilot-chat.guard.js";
 import { forwardRef, Module } from "@nestjs/common";
 import { LLMModule } from "../../infrastructure/llm/llm.module.js";
 import { PrismaModule } from "../../infrastructure/prisma/prisma.module.js";
@@ -28,6 +29,7 @@ import { TechnicalDrawingChatService } from "./technical-drawing/technical-drawi
   imports: [LLMModule, PrismaModule, forwardRef(() => FinanceModule), forwardRef(() => IntelligenceModule), SkillsModule, forwardRef(() => PrometeoModule), DecisionLayerModule, StorageModule],
   controllers: [AiModelsController, AiPricingCatalogController],
   providers: [
+    PrometeoPilotChatGuard,
     AiModelRouterService,
     AiModelGatewayService,
     AiInteractionLoggerService,

@@ -822,6 +822,7 @@ export function AgentChatPanel() {
   const [pendingProjectPrompt, setPendingProjectPrompt] = useState<string | null>(null);
   const [chosenProject, setChosenProject] = useState<{ id: string; title: string } | null>(null);
   const [sessionRecap, setSessionRecap] = useState<string | null>(null);
+  const recapVersion = useRef(0);
   const [pendingPreference, setPendingPreference] = useState<AssistantPreferencePatch | null>(null);
   const [preferenceNotice, setPreferenceNotice] = useState<string | null>(null);
   const [attachmentDrafts, setAttachmentDrafts] = useState<AttachmentDraft[]>([]);
@@ -983,10 +984,22 @@ export function AgentChatPanel() {
 
   useEffect(() => {
     if (!isOpen) return;
+    const version = ++recapVersion.current;
+    setSessionRecap(null);
     fetchPrometeoMemories(effectiveProjectId)
-      .then((data) => setSessionRecap(formatSessionRecap(data.memories ?? [], language === "en" ? "en" : "es")))
-      .catch(() => setSessionRecap(null));
+      .then((data) => {
+        if (recapVersion.current === version) setSessionRecap(formatSessionRecap(data.memories ?? [], language === "en" ? "en" : "es"));
+      })
+      .catch(() => {
+        if (recapVersion.current === version) setSessionRecap(null);
+      });
+    return () => { recapVersion.current++; };
   }, [isOpen, effectiveProjectId, language]);
+
+  const clearMemoryRecap = useCallback(() => {
+    recapVersion.current++;
+    setSessionRecap(null);
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -1141,10 +1154,10 @@ export function AgentChatPanel() {
   }, [messages, effectiveProjectId, thinking, liveContext]);
   const suggestions = activeAgent === "assistant" && liveContext
     ? suggestionsFromContext({
-      pendingEvidence: liveContext.evidences.pendingReview,
+      pendingEvidence: liveContext.evidences?.pendingReview,
       waitingJobs: liveContext.jobs.waitingProposals,
-      openDisputes: liveContext.disputes.open,
-      pendingMilestones: liveContext.milestones.pendingApproval,
+      openDisputes: liveContext.disputes?.open,
+      pendingMilestones: liveContext.milestones?.pendingApproval,
     }, language)
     : SUGGESTIONS[activeAgent] ?? SUGGESTIONS.assistant;
   const project = liveContext?.activeProject;
@@ -1259,7 +1272,10 @@ export function AgentChatPanel() {
             )}
           </div>
 
-          <PrometeoMemoryPanel projectId={liveContext?.activeProject?.id ?? null} />
+          <p style={{ margin: "8px 16px", color: "rgba(255,255,255,0.72)", fontSize: 13 }}>
+            {t("prometeo.memory.privacy")}
+          </p>
+          <PrometeoMemoryPanel onDeleted={clearMemoryRecap} />
 
           {/* Messages area */}
           <div

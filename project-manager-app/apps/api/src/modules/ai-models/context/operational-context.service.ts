@@ -6,6 +6,7 @@ import { ResourceScopeResolver } from "../../../common/resource-scope.resolver.j
 import { computeEscrowFigures } from "../../../common/escrow-figures.js";
 import { SseEventBusService } from "../../../infrastructure/sse/sse-event-bus.service.js";
 import { HealthService } from "../../health/health.service.js";
+import { isRestrictedTenant } from "../../../common/tenant-capability.js";
 import { hasPermission } from "../../../common/rbac.js";
 import type { ProjectScope } from "../../../common/resource-scope.js";
 import { FinanceService } from "../../finance/finance.service.js";
@@ -156,9 +157,69 @@ export class OperationalContextService {
     return scope;
   }
 
+  /** AC-15: separate projection, not a redaction of the ordinary context.
+   * No sensitive reads, snapshot, update notifications or shared cache.
+   */
+  async buildPilotContext(input: {
+    tenantId: string; orgId: string; userId: string; role: string; roles?: string[]; projectId?: string;
+  }) {
+    const actor = this.scopeActor(input);
+    let activeProject: SemseOperationalContext["activeProject"] = null;
+    if (input.projectId) {
+      await this.assertProjectAccess(actor, input.projectId);
+      const project = await this.prisma.project.findFirst({
+        where: {
+          id: input.projectId, tenantId: input.tenantId, job: { deletedAt: null },
+          ...(!isOpsAdmin(actor) ? { OR: [{ assignedProOrgId: actor.orgId }, { job: { clientOrgId: actor.orgId } }] } : {}),
+        },
+        select: { id: true, jobId: true, status: true, job: { select: { title: true } } },
+      });
+      if (!project) throw new NotFoundException("Project not found");
+      activeProject = { id: project.id, jobId: project.jobId, status: project.status, title: project.job.title };
+    }
+
+    const rows = await this.prisma.job.findMany({
+      where: {
+        tenantId: input.tenantId, deletedAt: null,
+        AND: [
+          buildJobVisibilityWhere({ orgId: input.orgId, userId: input.userId, roles: actor.roles }),
+          { status: { not: "DISPUTE" } },
+          // The pilot does not surface the wider Marketplace through Prometeo.
+          { OR: [{ clientOrgId: actor.orgId }, { project: { is: { assignedProOrgId: actor.orgId } } }] },
+        ],
+      },
+      orderBy: { id: "desc" },
+      take: JOB_SUMMARY_POOL,
+      select: { id: true, title: true, status: true },
+    });
+    const jobs = rows.map(({ id, title, status }) => ({ id, title, status }));
+    return {
+      mode: resolveRuntimeMode(),
+      user: { id: input.userId, role: input.role, tenantId: input.tenantId, orgId: input.orgId },
+      assistantSettings: { unifiedMode: false, expertMode: false },
+      activeProject,
+      preferredProfessional: null,
+      jobs: {
+        active: jobs.filter(({ status }) => ["IN_PROGRESS", "RESERVED", "ACCEPTED", "AWARDED"].includes(status)).length,
+        waitingProposals: jobs.filter(({ status }) => status === "POSTED" || status === "PUBLISHED").length,
+        completed: jobs.filter(({ status }) => status === "COMPLETED").length,
+        recent: jobs.slice(0, 5),
+      },
+      notifications: [],
+      systemHealth: this.healthService?.getHealth() ?? { api: "ok", worker: "ok", redis: "ok" },
+      finance: null,
+      ecosystem5d: null,
+      risk: null,
+      generatedAt: new Date().toISOString(),
+    };
+  }
+
   async buildContext(input: {
     tenantId: string; orgId: string; userId: string; role: string; roles?: string[]; projectId?: string;
   }): Promise<SemseOperationalContext> {
+    if (isRestrictedTenant(input.tenantId)) {
+      throw new ForbiddenException("Use the restricted Prometeo pilot context");
+    }
     const actorScope = this.scopeActor(input);
     // Antes de la caché: perder la participación en un proyecto no debe seguir sirviendo su contexto.
     const projectScope = input.projectId ? await this.assertProjectAccess(actorScope, input.projectId) : null;
@@ -659,6 +720,8 @@ export class OperationalContextService {
     roles?: string[];
     projectId?: string;
   }): Promise<SemseOperationalContext | null> {
+    // Do not reintroduce the unrestricted projection via a historical snapshot.
+    if (isRestrictedTenant(input.tenantId)) return null;
     // Sin `orgId`/`roles` el actor es el más estrecho: sin org y sin OPS_ADMIN.
     const actorScope = this.scopeActor({
       tenantId: input.tenantId,

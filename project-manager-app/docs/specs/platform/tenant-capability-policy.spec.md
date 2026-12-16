@@ -32,6 +32,11 @@ related_files:
   - "apps/api/src/common/tenant-capability.ts"
   - "apps/api/src/common/tenant-capability.decorator.ts"
   - "apps/api/src/common/tenant-capability.guard.ts"
+  - "apps/api/src/modules/ai-models/ai-models.controller.ts"
+  - "apps/api/src/modules/prometeo/prometeo.controller.ts"
+  - "apps/api/src/modules/prometeo/prometeo-tool-execution.service.ts"
+  - "apps/api/src/modules/prometeo-copilot/prometeo-copilot.controller.ts"
+  - "apps/api/src/modules/labor-engine/owner-review/owner-review.controller.ts"
   - "docs/architecture/ADR-040-ws01c-identity-organization-context.md"
 related_tests:
   - "apps/api/test/tenant-capability.test.ts"
@@ -45,6 +50,10 @@ last_verified: "2026-12-11"
 ---
 
 # Spec: Política de capacidades por tenant, denegada por defecto
+
+> **Enmienda E-P (Prometeo y revisión del dueño en el piloto): APROBADA por el
+> propietario el 16-12-2026 18:23 UTC** (tarjeta de decisión en el hilo del
+> proyecto: «Aprobar y fusionar»). Ver la sección 13.
 
 > **APROBADO por el propietario el 11-12-2026 03:03 UTC** (mensaje en el hilo del
 > proyecto: «los apruebo los spec»). Es la tarea T-02 de la lista del piloto
@@ -270,3 +279,116 @@ repo (`RbacGuard`, `SEMSE_*_CANARY_TENANT_IDS`).
 2. PR en borrador con pruebas verdes (quality-gates, unit-coverage, e2e,
    integration, secret-scan).
 3. Fusión, despliegue y activación: cada uno con OK aparte.
+
+## 13. Enmienda E-P — Prometeo y revisión del dueño dentro del piloto
+
+Estado: **APROBADA** el 16-12-2026 18:23 UTC por el propietario, con OK para fusionar
+el PR #1301. Desplegar sigue el gate de `main`; activar el tenant (crear, mover la
+organización y dar valor a la variable) sigue exigiendo un OK aparte. Pedido del propietario del
+12-12-2026 15:52 UTC: «Quiero que Prometeo quede dentro del piloto Circle 8». Base
+inspeccionada: `main` = `4e22cab9cbdcffdb8abd3301019dc4f0022ab392`. Misiones fuera por
+decisión del propietario (12-12-2026 18:46 UTC).
+
+### 13.1 Verificación de los hallazgos de partida
+
+1. Las rutas `v1/prometeo`, `v1/prometeo/copilot`, `v1/prometeo/missions` y
+   `v1/organizations/:orgId/owner-review` no tenían `@TenantCapability`: **cierto**.
+   Pero el chat que usan la web (`/api/semse/cortex/chat`) y el móvil
+   (`apps/mobile/src/api/prometeo.ts`) es `POST /v1/ai-models/prometeo/chat`, con
+   su memoria, valoraciones y contexto operativo en `v1/ai-models/*`. Sin esas
+   rutas Prometeo no funciona en el piloto.
+2. `v1/prometeo` agrupa unas 30 rutas: herramientas, ingesta y documentos RAG,
+   compartir documentos con otras organizaciones, activos, órdenes de trabajo y
+   backfill de embeddings. Solo las de herramientas son necesarias para el chat.
+3. `v1/prometeo/missions` no tiene llamadas desde la web; el copiloto crea
+   misiones con `copilot/mission/create`, que abre el Workspace (también denegado).
+4. La spec 1.0 niega Prometeo en la sección 3.2, la 5 («Agente/Prometeo») y en
+   AC-01. AC-07 a AC-10 tratan de AgentRun, worker, memoria de agentes/conocimiento
+   y `aiQualityScore`; el chat no los necesita, así que **se mantienen sin cambios**.
+
+### 13.2 Capacidades nuevas
+
+| Capacidad | Rutas | Notas |
+|---|---|---|
+| `fieldops.owner-review` (E-P1) | `OrgOwnerReviewController`: crear, listar y ver ciclos; enviar; avisos; invitación; identidad del negocio (EIN); pausar recordatorios. `POST /v1/admin/owner-review/run-due` | Las rutas públicas del dueño (`v1/owner-review/*`, `v1/owner-referral/*`) son `@Public()` y no cambian (regla 3.1.5). |
+| `prometeo.chat` (E-P2) | `POST /v1/ai-models/prometeo/chat`; `GET/POST/DELETE /v1/ai-models/prometeo/memories`; `POST /v1/ai-models/prometeo/feedback`; `GET /v1/ai-models/operational-context`; `POST /v1/prometeo/copilot/{context,message,action/execute}` | `action/execute` es solo lectura o navegación (lo dice el servicio). |
+| `prometeo.tools` (E-P3) | `GET /v1/prometeo/tools`, `POST tools/invoke`, `GET tools/executions[/:id]`, `POST tools/invocations/:id/{approve,reject}` | Cada herramienta se revalida con `PILOT_PROMETEO_TOOLS` (13.3). |
+
+Siguen denegadas por defecto: misiones (`v1/prometeo/missions/*` y
+`copilot/mission/create`), orquestación y consulta de agentes, RAG, ingesta,
+documentos y compartición, activos, órdenes de trabajo, embeddings, visión y
+`chat-evidence`, `knowledge`, agentes, `v1/ai-models/generate` y demás rutas del
+gateway, Cronos (chat del Labor Engine) y la lectura de valoraciones negativas.
+
+### 13.3 Herramientas permitidas (E-P3)
+
+El registro de herramientas ejecuta en proceso capacidades que la spec 1.0
+deniega. Con el tenant restringido solo pasan: `business_os.my_assignments`,
+`my_skills`, `crew_tasks`, `crew_blocked`, `draft_report_summary` y
+`materials.calculate`. Quedan fuera `time_tracker.*` (tracker legacy de field-ops:
+un segundo registro de horas rompería la conciliación del Labor Engine), `vision.*`,
+`agro.*`, `payments.*`, `milestones.*`, `communications.*`,
+`jobs.save_drawing_budget` y las escrituras `business_os.assign_task/release_task`.
+La revalidación ocurre al invocar (lectura y escritura) y al aprobar una acción
+propuesta, también cuando el chat ejecuta una herramienta de lectura en proceso.
+
+### 13.4 Criterios de aceptación enmendados y nuevos
+
+- **AC-01 (enmendado).** Igual que en 1.0, salvo las rutas de E-P2 y E-P3, que
+  responden como hoy para T. Prueba: `tenant-capability-integration.test.ts`.
+- **AC-03 (enmendado).** El inventario admite capacidades en módulos de IA solo
+  para la lista cerrada de E-P2/E-P3 y añade `modules/ai-models/` a los módulos
+  vigilados.
+- **AC-13.** Con T restringido, una herramienta fuera de `PILOT_PROMETEO_TOOLS`
+  → 403 `tenant_capability_deny` (superficie `tool`), al invocar o al aprobar.
+- **AC-14 (precondición de activación, decisión del 13-12-2026).** El chat del
+  piloto usa exclusivamente Ollama en loopback de la API, sin proveedor alternativo.
+  La regla se aplica al tenant autenticado antes de consultar el router, agentes,
+  memoria, herramientas o el contexto de obra. En este recorrido solo se acepta
+  texto y un historial acotado; no se añaden datos operativos, adjuntos ni acciones.
+  Si el modelo falta, está fuera de loopback o no responde, devolver 503
+  `pilot_local_model_unavailable` sin hacer otra inferencia. La validación en el
+  laboratorio debe demostrar un caso exitoso y otro sin Ollama, con modelo
+  descargado, funciones de nube de Ollama deshabilitadas y egreso externo bloqueado.
+  Para el piloto, el chat queda apagado por defecto. El bloqueo del servidor se
+  aplica a la organización del piloto con una identificación que no depende de
+  la lista de tenants restringidos y se preserva durante cambios de tenant y
+  reversión. Si la política local no está activa o falta configuración, el chat
+  no realiza llamadas de inferencia. El servidor verifica el enrolamiento persistente
+  de la organización autenticada y una autorización explícita para esa misma
+  organización, además de la restricción del tenant. Nunca vuelve al router general
+  por ausencia de la restricción. Esto no bloquea las horas ni la revisión del
+  dueño. Antes de permitir acceso real, verificar también con un Worker ficticio
+  que el chat apagado, la configuración incompleta y la reversión no realizan
+  llamadas a ningún modelo; el caso con Ollama no disponible puede intentar
+  únicamente el loopback. La prueba en Windows no acredita el egreso ni el
+  despliegue en el entorno de destino.
+- **AC-15 (precondición de activación).** El contexto del piloto usa una
+  proyección independiente que consulta solo el resumen de obras visibles
+  y, si procede, el proyecto validado por tenant y participación.
+  No consulta ni representa como cero fondos, disputas ni evidencias.
+  Tampoco consulta servicios derivados de finanzas, riesgo o 5D, ni carga
+  cuerpos de notificaciones. No persiste snapshots ni lee la caché general.
+  El chat del piloto no usa esta proyección para construir el prompt. El
+  endpoint de snapshots y la suscripción SSE no se abren para el piloto.
+  Acotar o denegar el contexto no cambia los endpoints de negocio.
+- **AC-16 (precondición de activación).** La memoria guardada
+  (`PrometeoUserMemory`) pertenece al usuario dentro del tenant. AC-14 no
+  captura memoria automáticamente en el chat restringido. Una valoración
+  voluntaria guarda la pregunta, la respuesta y el comentario, si lo hay.
+  La API no guarda un snapshot del contexto operativo al valorar en el piloto.
+  Web y móvil muestran un aviso ES/EN antes de enviar mensajes, permiten
+  borrar recuerdos propios y limpian el resumen visible tras confirmar el
+  borrado. No se borran el historial de chat ni las valoraciones mediante este
+  control. Para cerrar AC-16, comprobar con una sesión ficticia del piloto
+  que el recuerdo ya no aparece al recargar, que otra cuenta conserva sus
+  recuerdos y que se informa si falla el borrado. El aviso de JUR-PILOT-01
+  y su comunicación a la cuadrilla siguen siendo precondiciones separadas;
+  este cambio no autoriza enviarlo ni activar el piloto.
+
+### 13.5 Sin cambios
+
+Regla de decisión 3.1, respuestas 3.3, AC-02 y AC-04 a AC-12, ausencia de
+migración de datos en esta enmienda y la puerta G6. La reversión de capacidades
+mantiene su mecanismo; para el piloto requiere primero un bloqueo de chat
+independiente y verificado (ver runbook).

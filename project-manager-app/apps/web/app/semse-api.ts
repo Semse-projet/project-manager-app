@@ -2367,10 +2367,10 @@ export type PrometeoOperationalContext = {
     recent: Array<{ id: string; title: string; status: string }>;
     portfolio?: Array<{ id: string; title: string; status: string }>;
   };
-  milestones: { active: number; pendingApproval: number; submitted: number };
-  payments: { escrowFunded: number; escrowReleased: number; pendingRelease: number };
-  evidences: { total: number; pendingReview: number; approved: number };
-  disputes: { open: number; urgent: number };
+  milestones?: { active: number; pendingApproval: number; submitted: number };
+  payments?: { escrowFunded: number; escrowReleased: number; pendingRelease: number };
+  evidences?: { total: number; pendingReview: number; approved: number };
+  disputes?: { open: number; urgent: number };
   notifications: Array<{ id: string; type: string; body: string; createdAt: string }>;
   systemHealth: { api: "ok" | "degraded"; worker: "ok" | "degraded"; redis: "ok" | "degraded" };
   finance: {

@@ -12,6 +12,7 @@ import { IS_PUBLIC_KEY } from "../src/common/public.decorator.ts";
 import {
   evaluateTenantCapability,
   isRestrictedTenant,
+  assertPilotPrometeoTool,
   PILOT_CAPABILITIES,
   RESTRICTED_TENANTS_ENV,
   TENANT_CAPABILITY_DENIED_ACTION
@@ -204,7 +205,35 @@ function capabilityRoutes(): string[] {
   return rows.sort();
 }
 
+/**
+ * Enmienda E-P1..E-P3 (aprobada 16-12-2026): únicas rutas de módulos de IA con capacidad del piloto.
+ * El resto de esos módulos sigue denegado por defecto.
+ */
+const PROMETEO_PILOT_ROUTES = new Set([
+  "modules/ai-models/ai-models.controller.ts#AiModelsController.createPrometeoFeedback=prometeo.chat",
+  "modules/ai-models/ai-models.controller.ts#AiModelsController.createPrometeoMemory=prometeo.chat",
+  "modules/ai-models/ai-models.controller.ts#AiModelsController.deletePrometeoMemory=prometeo.chat",
+  "modules/ai-models/ai-models.controller.ts#AiModelsController.getOperationalContext=prometeo.chat",
+  "modules/ai-models/ai-models.controller.ts#AiModelsController.listPrometeoMemories=prometeo.chat",
+  "modules/ai-models/ai-models.controller.ts#AiModelsController.prometeoChat=prometeo.chat",
+  "modules/prometeo-copilot/prometeo-copilot.controller.ts#PrometeoCopilotController.detectContext=prometeo.chat",
+  "modules/prometeo-copilot/prometeo-copilot.controller.ts#PrometeoCopilotController.executeAction=prometeo.chat",
+  "modules/prometeo-copilot/prometeo-copilot.controller.ts#PrometeoCopilotController.message=prometeo.chat",
+  "modules/prometeo/prometeo.controller.ts#PrometeoController.approveToolInvocation=prometeo.tools",
+  "modules/prometeo/prometeo.controller.ts#PrometeoController.getToolExecution=prometeo.tools",
+  "modules/prometeo/prometeo.controller.ts#PrometeoController.invokeTool=prometeo.tools",
+  "modules/prometeo/prometeo.controller.ts#PrometeoController.listTools=prometeo.tools",
+  "modules/prometeo/prometeo.controller.ts#PrometeoController.listToolExecutions=prometeo.tools",
+  "modules/prometeo/prometeo.controller.ts#PrometeoController.rejectToolInvocation=prometeo.tools"
+]);
+
 const EXPECTED_ROUTES = `
+modules/ai-models/ai-models.controller.ts#AiModelsController.createPrometeoFeedback=prometeo.chat
+modules/ai-models/ai-models.controller.ts#AiModelsController.createPrometeoMemory=prometeo.chat
+modules/ai-models/ai-models.controller.ts#AiModelsController.deletePrometeoMemory=prometeo.chat
+modules/ai-models/ai-models.controller.ts#AiModelsController.getOperationalContext=prometeo.chat
+modules/ai-models/ai-models.controller.ts#AiModelsController.listPrometeoMemories=prometeo.chat
+modules/ai-models/ai-models.controller.ts#AiModelsController.prometeoChat=prometeo.chat
 modules/auth/auth.controller.ts#AuthController.changePassword=auth.self
 modules/auth/auth.controller.ts#AuthController.logout=auth.self
 modules/auth/auth.controller.ts#AuthController.me=auth.self
@@ -232,6 +261,15 @@ modules/labor-engine/labor-policy.controller.ts#OrgLaborController.createPolicy=
 modules/labor-engine/labor-policy.controller.ts#OrgLaborController.listCorrections=fieldops.time
 modules/labor-engine/labor-policy.controller.ts#OrgLaborController.listPolicies=fieldops.time
 modules/labor-engine/labor-policy.controller.ts#OrgLaborController.reject=fieldops.time
+modules/labor-engine/owner-review/owner-review.controller.ts#OrgOwnerReviewController.businessIdentity=fieldops.owner-review
+modules/labor-engine/owner-review/owner-review.controller.ts#OrgOwnerReviewController.create=fieldops.owner-review
+modules/labor-engine/owner-review/owner-review.controller.ts#OrgOwnerReviewController.get=fieldops.owner-review
+modules/labor-engine/owner-review/owner-review.controller.ts#OrgOwnerReviewController.invitation=fieldops.owner-review
+modules/labor-engine/owner-review/owner-review.controller.ts#OrgOwnerReviewController.list=fieldops.owner-review
+modules/labor-engine/owner-review/owner-review.controller.ts#OrgOwnerReviewController.notice=fieldops.owner-review
+modules/labor-engine/owner-review/owner-review.controller.ts#OrgOwnerReviewController.pause=fieldops.owner-review
+modules/labor-engine/owner-review/owner-review.controller.ts#OrgOwnerReviewController.send=fieldops.owner-review
+modules/labor-engine/owner-review/owner-review.controller.ts#OwnerReviewSchedulerController.runDue=fieldops.owner-review
 modules/notifications/notifications.controller.ts#NotificationsController.list=notifications.ops
 modules/notifications/notifications.controller.ts#NotificationsController.markAllRead=notifications.ops
 modules/notifications/notifications.controller.ts#NotificationsController.markRead=notifications.ops
@@ -263,6 +301,15 @@ modules/organizations/task-allocations.controller.ts#CrewTasksController.create=
 modules/organizations/task-allocations.controller.ts#CrewTasksController.list=fieldops.crews
 modules/organizations/task-allocations.controller.ts#MyTaskAllocationsController.mine=fieldops.crews
 modules/organizations/task-allocations.controller.ts#MyTaskAllocationsController.status=fieldops.crews
+modules/prometeo-copilot/prometeo-copilot.controller.ts#PrometeoCopilotController.detectContext=prometeo.chat
+modules/prometeo-copilot/prometeo-copilot.controller.ts#PrometeoCopilotController.executeAction=prometeo.chat
+modules/prometeo-copilot/prometeo-copilot.controller.ts#PrometeoCopilotController.message=prometeo.chat
+modules/prometeo/prometeo.controller.ts#PrometeoController.approveToolInvocation=prometeo.tools
+modules/prometeo/prometeo.controller.ts#PrometeoController.getToolExecution=prometeo.tools
+modules/prometeo/prometeo.controller.ts#PrometeoController.invokeTool=prometeo.tools
+modules/prometeo/prometeo.controller.ts#PrometeoController.listToolExecutions=prometeo.tools
+modules/prometeo/prometeo.controller.ts#PrometeoController.listTools=prometeo.tools
+modules/prometeo/prometeo.controller.ts#PrometeoController.rejectToolInvocation=prometeo.tools
 modules/push-notifications/push-notifications.controller.ts#PushNotificationsController.register=notifications.ops
 modules/push-notifications/push-notifications.controller.ts#PushNotificationsController.unregister=notifications.ops
 modules/users/users.controller.ts#UsersController.getMe=auth.self
@@ -271,7 +318,7 @@ modules/users/users.controller.ts#UsersController.getMyProfile=auth.self
 modules/users/users.controller.ts#UsersController.updateMyProfile=auth.self
 `;
 
-test("T-02 inventario: solo capacidades de la lista y ninguna en controladores de IA (AC-03)", () => {
+test("T-02 inventario: solo capacidades de la lista; en IA solo las rutas de la enmienda (AC-03)", () => {
   const rows = capabilityRoutes();
   const allowed = new Set<string>(PILOT_CAPABILITIES);
   for (const row of rows) {
@@ -282,11 +329,45 @@ test("T-02 inventario: solo capacidades de la lista y ninguna en controladores d
     "modules/agents/", "modules/prometeo/", "modules/prometeo-copilot/", "modules/vision/",
     "modules/knowledge/", "modules/browser-agent/", "modules/orchestration/", "modules/live-sessions/",
     "modules/semse-agents/", "modules/payments/", "modules/payment-governance/", "modules/marketplace/",
-    "modules/evidence/", "modules/geofence/", "modules/field-ops/"
+    "modules/evidence/", "modules/geofence/", "modules/field-ops/", "modules/ai-models/"
   ];
   for (const row of rows) {
+    if (PROMETEO_PILOT_ROUTES.has(row)) continue;
     assert.ok(!forbiddenModules.some((m) => row.startsWith(m)), `ruta denegada por spec con capacidad: ${row}`);
   }
   if (process.env.T02_PRINT_ROUTES === "1") console.log(rows.join("\n"));
   assert.deepEqual(rows, EXPECTED_ROUTES.trim().split("\n"), "la tabla de rutas del piloto cambió: actualiza el spec y esta lista");
+});
+
+test("T-02 enmienda E-P3: herramientas de Prometeo en tenant restringido", () => {
+  const e = env();
+  // Permitidas: lecturas de cuadrilla y cálculo puro.
+  assert.doesNotThrow(() => assertPilotPrometeoTool({ tenantId: PILOT, namespace: "business_os", name: "crew_tasks", env: e }));
+  assert.doesNotThrow(() => assertPilotPrometeoTool({ tenantId: PILOT, namespace: "materials", name: "calculate", env: e }));
+  // Denegadas: tracker legacy, visión, pagos, escrituras y guardado de presupuesto.
+  for (const [namespace, name] of [
+    ["time_tracker", "start"], ["time_tracker", "create_manual_entry"], ["vision", "analyze_image"],
+    ["payments", "propose_release"], ["agro", "list_farms"], ["business_os", "assign_task"],
+    ["communications", "send_client_message"], ["jobs", "save_drawing_budget"]
+  ]) {
+    assert.throws(
+      () => assertPilotPrometeoTool({ tenantId: PILOT, namespace, name, env: e }),
+      (error: unknown) => error instanceof ForbiddenException,
+      `${namespace}.${name} debería estar denegada`
+    );
+  }
+  // Tenant no restringido o variable vacía: sin cambios (AC-12).
+  assert.doesNotThrow(() => assertPilotPrometeoTool({ tenantId: "tenant_free", namespace: "vision", name: "analyze_image", env: e }));
+  assert.doesNotThrow(() => assertPilotPrometeoTool({ tenantId: PILOT, namespace: "payments", name: "propose_release", env: {} as NodeJS.ProcessEnv }));
+});
+
+test("T-02 enmienda: las misiones, RAG/documentos, visión y orquestación siguen sin capacidad", () => {
+  const rows = capabilityRoutes();
+  for (const denied of [
+    "PrometeoMissionController.", "PrometeoCopilotController.createMission", "OrchestrationController.",
+    "ChatEvidenceAnalysisController.", "PrometeoController.ingest", "PrometeoController.ragQuery",
+    "PrometeoController.grantDocumentAccess", "AiModelsController.generate"
+  ]) {
+    assert.ok(!rows.some((row) => row.includes(`#${denied}`)), `${denied} no debe tener capacidad del piloto`);
+  }
 });

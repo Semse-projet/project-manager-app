@@ -1,0 +1,1 @@
+ALTER TABLE "Org" ADD COLUMN "prometeoPilotEnrolled" BOOLEAN NOT NULL DEFAULT false;

@@ -2,6 +2,7 @@ import { Body, Controller, ForbiddenException, Get, HttpCode, Param, Post, Query
 import { z } from "zod";
 import { ok } from "../../../common/api-response.js";
 import { RequirePermissions } from "../../../common/permissions.decorator.js";
+import { TenantCapability } from "../../../common/tenant-capability.decorator.js";
 import { normalizeRoles } from "../../../common/rbac.js";
 import { Public } from "../../../common/public.decorator.js";
 import { RateLimitTier } from "../../../common/rate-limit-tiers.js";
@@ -66,6 +67,7 @@ export class OrgOwnerReviewController {
   @Post("cycles")
   @RequirePermissions("org:labor:manage")
   @RateLimitTier("invite", { limit: 30 })
+  @TenantCapability("fieldops.owner-review")
   async create(@Req() req: Req_, @Param("orgId") orgId: string, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const input = parseWithSchema(createCycleSchema, body);
@@ -76,6 +78,7 @@ export class OrgOwnerReviewController {
 
   @Get("cycles")
   @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
   async list(@Req() req: Req_, @Param("orgId") orgId: string, @Query("crewId") crewId?: string) {
     const actor = resolveRequestContext(req);
     const crew = crewId ? parseWithSchema(idSchema, crewId) : undefined;
@@ -85,6 +88,7 @@ export class OrgOwnerReviewController {
 
   @Get("cycles/:cycleId")
   @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
   async get(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string) {
     const actor = resolveRequestContext(req);
     const data = await this.ownerReview.getCycle(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId));
@@ -95,6 +99,7 @@ export class OrgOwnerReviewController {
   @HttpCode(200)
   @RequirePermissions("org:labor:manage")
   @RateLimitTier("invite", { limit: 10 })
+  @TenantCapability("fieldops.owner-review")
   async send(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string) {
     const actor = resolveRequestContext(req);
     const requestId = resolveRequestId(req.headers ?? {});
@@ -105,6 +110,7 @@ export class OrgOwnerReviewController {
   @Post("cycles/:cycleId/notices")
   @RequirePermissions("org:labor:manage")
   @RateLimitTier("invite", { limit: 20 })
+  @TenantCapability("fieldops.owner-review")
   async notice(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const input = parseWithSchema(noticeSchema, body);
@@ -116,6 +122,7 @@ export class OrgOwnerReviewController {
   @Post("cycles/:cycleId/invitation")
   @HttpCode(200)
   @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
   async invitation(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const input = parseWithSchema(invitationSchema, body);
@@ -149,6 +156,7 @@ export class OrgOwnerReviewController {
   @Post("cycles/:cycleId/business-identity")
   @HttpCode(201)
   @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
   async businessIdentity(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const input = parseWithSchema(businessIdentitySchema, body);
@@ -211,6 +219,7 @@ export class OrgOwnerReviewController {
   @Post("cycles/:cycleId/pause-reminders")
   @HttpCode(200)
   @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
   async pause(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string) {
     const actor = resolveRequestContext(req);
     const requestId = resolveRequestId(req.headers ?? {});
@@ -290,6 +299,7 @@ export class OwnerReviewSchedulerController {
   @Post("run-due")
   @HttpCode(200)
   @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
   async runDue(@Req() req: Req_) {
     const actor = resolveRequestContext(req);
     const roles = normalizeRoles(actor.roles);
