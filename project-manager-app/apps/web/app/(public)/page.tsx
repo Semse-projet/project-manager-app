@@ -527,24 +527,26 @@ export default async function LandingPage({ searchParams }: LandingPageProps) {
         </ScrollReveal>
       </section>
 
-      {/* ── TESTIMONIALS (PASARELA INTERACTIVA) ── */}
-      <section className="relative z-10 bg-white dark:bg-slate-900/30 py-24 border-t border-b border-slate-200/50 dark:border-slate-900/50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-3xl mx-auto mb-16">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-200/50 dark:border-amber-900/30 text-xs font-bold text-amber-600 dark:text-amber-400 mb-4 uppercase tracking-wider">
-              Reseñas reales del sistema
+      {/* Only real reviews: nothing is shown while the API has none. */}
+      {overview.testimonials.length > 0 && (
+        <section className="relative z-10 bg-white dark:bg-slate-900/30 py-24 border-t border-b border-slate-200/50 dark:border-slate-900/50">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="text-center max-w-3xl mx-auto mb-16">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-200/50 dark:border-amber-900/30 text-xs font-bold text-amber-600 dark:text-amber-400 mb-4 uppercase tracking-wider">
+                Reseñas reales del sistema
+              </div>
+              <h2 className="text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white tracking-tight mb-4">
+                Valoraciones registradas en la plataforma
+              </h2>
+              <p className="text-lg text-slate-500 dark:text-slate-400">
+                Transparencia total. Calificaciones y comentarios guardados sobre transacciones e hitos reales completados.
+              </p>
             </div>
-            <h2 className="text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white tracking-tight mb-4">
-              Valoraciones registradas en la plataforma
-            </h2>
-            <p className="text-lg text-slate-500 dark:text-slate-400">
-              Transparencia total. Calificaciones y comentarios guardados sobre transacciones e hitos reales completados.
-            </p>
-          </div>
 
-          <TestimonialsCarousel testimonials={overview.testimonials} />
-        </div>
-      </section>
+            <TestimonialsCarousel testimonials={overview.testimonials} />
+          </div>
+        </section>
+      )}
 
       {/* ── FEATURED JOBS (FEED DINÁMICO) ── */}
       <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-24">
@@ -565,24 +567,43 @@ export default async function LandingPage({ searchParams }: LandingPageProps) {
         </ScrollReveal>
       </section>
 
-      {/* ── PROFESSIONALS (CARRUSEL MÓVIL/DESLIZABLE) ── */}
-      <section id="profesionales" className="relative z-10 bg-white dark:bg-slate-900/30 py-24 border-t border-b border-slate-200/50 dark:border-slate-900/50">
-        <div className="max-w-7xl mx-auto">
-          <div className="text-center max-w-3xl mx-auto mb-16 px-4">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-200/50 dark:border-emerald-900/30 text-xs font-bold text-emerald-600 dark:text-emerald-400 mb-4 uppercase tracking-wider">
-              Historial verificado
+      {/* Only real, verified profiles; the anchor stays so the header link still lands. */}
+      {overview.topProfessionals.length > 0 ? (
+        <section id="profesionales" className="relative z-10 bg-white dark:bg-slate-900/30 py-24 border-t border-b border-slate-200/50 dark:border-slate-900/50">
+          <div className="max-w-7xl mx-auto">
+            <div className="text-center max-w-3xl mx-auto mb-16 px-4">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-200/50 dark:border-emerald-900/30 text-xs font-bold text-emerald-600 dark:text-emerald-400 mb-4 uppercase tracking-wider">
+                Historial verificado
+              </div>
+              <h2 className="text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white tracking-tight mb-4">
+                Profesionales verificados del ecosistema
+              </h2>
+              <p className="text-lg text-slate-500 dark:text-slate-400">
+                Ranking alimentado por credenciales validadas, trust score e historial operativo real.
+              </p>
             </div>
-            <h2 className="text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white tracking-tight mb-4">
-              Profesionales verificados del ecosistema
-            </h2>
-            <p className="text-lg text-slate-500 dark:text-slate-400">
-              Ranking alimentado por credenciales validadas, trust score e historial operativo real.
-            </p>
-          </div>
 
-          <ProfessionalsCarousel professionals={overview.topProfessionals} />
-        </div>
-      </section>
+            <ProfessionalsCarousel professionals={overview.topProfessionals} />
+          </div>
+        </section>
+      ) : (
+        <section id="profesionales" className="relative z-10 bg-white dark:bg-slate-900/30 py-24 border-t border-b border-slate-200/50 dark:border-slate-900/50">
+          <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
+            <h2 className="text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white tracking-tight mb-4">
+              Profesionales verificados
+            </h2>
+            <p className="text-lg text-slate-500 dark:text-slate-400 mb-8">
+              Los perfiles públicos aparecen aquí cuando cada profesional completa su verificación. Si trabajas en construcción, mantenimiento o servicios, crea tu perfil.
+            </p>
+            <Link
+              href="/login?from=/worker/dashboard"
+              className="inline-flex items-center justify-center px-8 py-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-base transition-colors duration-200"
+            >
+              Unirme como profesional
+            </Link>
+          </div>
+        </section>
+      )}
 
       {/* ── NO ES SOLO UN MARKETPLACE ── */}
       <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-24">
