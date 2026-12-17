@@ -64,11 +64,13 @@ related_tests:
   - apps/api/test/owner-review-email-referral-ein.test.ts
   - apps/api/test/owner-review-flow.test.ts
   - apps/api/test/owner-review-routes.test.ts
+  - apps/api/test/owner-review-scope.test.ts
   - apps/api/test/owner-review-business-identity.test.ts
   - tests/unit/web-bff-auth-policy.test.ts
 related_endpoints:
   - POST /v1/organizations/:orgId/owner-review/cycles
   - GET /v1/organizations/:orgId/owner-review/cycles
+  - GET /v1/organizations/:orgId/owner-review/scopes
   - GET /v1/organizations/:orgId/owner-review/cycles/:cycleId
   - POST /v1/organizations/:orgId/owner-review/cycles/:cycleId/send
   - POST /v1/organizations/:orgId/owner-review/cycles/:cycleId/pause-reminders
@@ -85,6 +87,12 @@ last_verified: "2026-12-11"
 # Confirmación semanal del dueño por correo · APPROVED v0.3
 
 > **APPROVED por el encargado el 2026-12-11. Aprobar el spec no activa nada.** Todo vive detrás de `SEMSE_OWNER_EMAIL_APPROVAL_ENABLED` (apagado por defecto): con el flag apagado las rutas responden 404 y el envío programado no hace nada. El envío programado tiene además su propio interruptor en el worker, `OWNER_REVIEW_SENDS_ENABLED`, también apagado. Encender cualquiera de los dos es una decisión aparte del encargado. Los motores y las rutas (v0.2) se fusionaron en #1267 y se desplegaron con el flag apagado; la migración se aplica al arrancar la API con el despliegue y falta comprobarla en la base. La puerta global del Plan 13 sigue **cerrada** hasta G6. Ningún bloque que use el sello HMAC (D-08) o la recuperación del dueño (D-05) se implementa antes de la revisión humana externa (R-C317-31, D-F).
+
+## Enmienda: revisión semanal por obra (aprobada para laboratorio local)
+
+El encargado selecciona un vínculo activo con una obra del sitio de la cuadrilla. La API valida el vínculo con la organización, el tenant y la cuadrilla, y congela el tipo, la referencia y el nombre de la obra. El corte, la huella, el correo, la vista externa y la aprobación se refieren a esa obra, no a la nómina completa. El arrastre y relevo de recordatorios no cruzan obras ni mezclan ciclos históricos por cuadrilla con ciclos por obra. Cambios en otra obra no invalidan el enlace; cambios en el corte seleccionado obligan a actualizarlo. Se conserva la unicidad por cuadrilla y jueves y no se modifican los ciclos históricos. Las horas manuales que solo están vinculadas a una cuadrilla permanecen en el corte por cuadrilla: no se atribuyen automáticamente a una obra y una aprobación por obra no cierra el registro manual de toda la cuadrilla.
+
+Aprobación de Samuel del 14-dic-2026 para implementar y verificar en Windows con datos ficticios. No autoriza enviar correo real, activar el piloto, fusionar ni desplegar.
 
 ## 1. Origen
 

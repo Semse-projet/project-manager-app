@@ -20,7 +20,7 @@ type Preview = {
   orgName: string;
   ownerFirstName: string;
   cycleDate: string;
-  timesheet: { periodLabel: string; workerCount: number; totalHoursLabel: string; complete: boolean; overdue: boolean } | null;
+  timesheet: { scopeLabel?: string; periodLabel: string; workerCount: number; totalHoursLabel: string; complete: boolean; overdue: boolean } | null;
   planDay: { day: string; dayLabel: string; startLabel: string } | null;
   startOptions: string[] | null;
   notice: { body: string; from: string; acknowledged: boolean } | { maxLength: number } | null;
@@ -41,6 +41,8 @@ type Copy = {
   cannotUse: string;
   closePage: string;
   week: string;
+  jobLabel: string;
+  scopeDisclaimer: string;
   workers: string;
   hours: string;
   incomplete: string;
@@ -67,6 +69,8 @@ const COPY: Record<Locale, Copy> = {
     cannotUse: "No se pudo usar este enlace",
     closePage: "Ya puedes cerrar esta página.",
     week: "Semana",
+    jobLabel: "Obra",
+    scopeDisclaimer: "No es la nómina completa.",
     workers: "Trabajadores",
     hours: "Horas",
     incomplete: "Faltan registros de algún día; revisa antes de aprobar.",
@@ -110,6 +114,8 @@ const COPY: Record<Locale, Copy> = {
     cannotUse: "This link can't be used",
     closePage: "You can close this page now.",
     week: "Week",
+    jobLabel: "Job",
+    scopeDisclaimer: "This is not the full payroll total.",
     workers: "Workers",
     hours: "Hours",
     incomplete: "Some days are missing entries; please review before approving.",
@@ -277,6 +283,10 @@ export default function OwnerReviewPage() {
           <h1 style={{ margin: 0, fontSize: 20 }}>{actionTitle(state.preview, copy)}</h1>
           {state.preview.timesheet ? (
             <dl style={{ margin: 0, display: "grid", gridTemplateColumns: "auto 1fr", gap: "6px 12px", fontSize: 14 }}>
+              {state.preview.timesheet.scopeLabel ? <>
+                <dt style={{ color: "var(--muted)" }}>{copy.jobLabel}</dt>
+                <dd style={{ margin: 0 }}>{state.preview.timesheet.scopeLabel}. {copy.scopeDisclaimer}</dd>
+              </> : null}
               <dt style={{ color: "var(--muted)" }}>{copy.week}</dt>
               <dd style={{ margin: 0 }}>{state.preview.timesheet.periodLabel}</dd>
               <dt style={{ color: "var(--muted)" }}>{copy.workers}</dt>

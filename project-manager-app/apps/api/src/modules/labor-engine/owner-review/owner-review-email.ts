@@ -23,6 +23,7 @@ export type EmailLink = { label: string; url: string };
 
 export type TimesheetSection = {
   periodLabel: string;
+  scopeLabel?: string;
   workerCount: number;
   totalHoursLabel: string;
   complete: boolean;
@@ -101,6 +102,7 @@ function timesheetBlock(copy: OwnerEmailCopy, section: TimesheetSection, heading
   const integrity = section.complete ? "" : copy.timesheetIncomplete;
   const text = [
     heading,
+    ...(section.scopeLabel ? [copy.scopeLine(section.scopeLabel)] : []),
     `${section.periodLabel}: ${copy.workers(section.workerCount)}, ${section.totalHoursLabel}. ${status}${integrity}`,
     `${section.approve.label}: ${section.approve.url}`,
     `${section.returnLink.label}: ${section.returnLink.url}`,
@@ -109,6 +111,7 @@ function timesheetBlock(copy: OwnerEmailCopy, section: TimesheetSection, heading
   ];
   const html = [
     `<h2 style="font-size:18px">${escapeHtml(heading)}</h2>`,
+    ...(section.scopeLabel ? ["<p>" + escapeHtml(copy.scopeLine(section.scopeLabel)) + "</p>"] : []),
     `<p>${escapeHtml(section.periodLabel)}: ${escapeHtml(copy.workers(section.workerCount))}, ${escapeHtml(section.totalHoursLabel)}. ${escapeHtml(status + integrity)}</p>`,
     `<p>${button(section.approve)}${button(section.returnLink)}</p>`,
     `<p style="font-size:12px;color:#555">${escapeHtml(copy.fingerprint)}: <code>${escapeHtml(section.manifestSha256)}</code></p>`,

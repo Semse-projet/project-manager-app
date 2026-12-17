@@ -57,6 +57,7 @@ export type CycleSnapshot = {
   orgId: string;
   crewId: string;
   crewLabel: string;
+  scope?: { kind: "JOB" | "FREE_PROJECT"; ref: string; label: string };
   orgName: string;
   managerName: string;
   cycleDate: string;
@@ -325,6 +326,7 @@ function timesheetSection(
   const last = def.timesheetDays[def.timesheetDays.length - 1];
   return {
     periodLabel: copy.period(copy.dayLabel(first), copy.dayLabel(last)),
+    scopeLabel: manifest.header.scope?.label,
     workerCount: workerCount(manifest.jsonl),
     totalHoursLabel: copy.hours(manifest.header.totalWorkedSeconds),
     complete: manifest.header.complete,
@@ -341,6 +343,7 @@ async function freshManifest(store: OwnerReviewStore, cycle: CycleSnapshot, def:
     tenantId: cycle.tenantId,
     orgId: cycle.orgId,
     crewRef: cycle.crewId,
+    scope: cycle.scope,
     timeZone: cycle.timeZone,
     periodFrom: def.timesheetFrom,
     periodTo: def.timesheetTo,
@@ -589,7 +592,7 @@ export type LinkPreview =
       orgName: string;
       ownerFirstName: string;
       cycleDate: string;
-      timesheet: { periodLabel: string; workerCount: number; totalHoursLabel: string; complete: boolean; manifestSha256: string; overdue: boolean } | null;
+      timesheet: { scopeLabel?: string; periodLabel: string; workerCount: number; totalHoursLabel: string; complete: boolean; manifestSha256: string; overdue: boolean } | null;
       planDay: { day: string; dayLabel: string; startLabel: string } | null;
       startOptions: string[] | null;
       /** Aviso del encargado (notice.acknowledge) o límites del aviso del dueño (notice.post). */
@@ -642,6 +645,7 @@ export async function previewOwnerLink(deps: Pick<FlowDeps, "store">, token: str
       isTimesheet && manifest
         ? {
             periodLabel: copy.period(copy.dayLabel(def.timesheetDays[0]), copy.dayLabel(def.timesheetDays[def.timesheetDays.length - 1])),
+            scopeLabel: manifest.header.scope?.label,
             workerCount: workerCount(manifest.jsonl),
             totalHoursLabel: copy.hours(manifest.header.totalWorkedSeconds),
             complete: manifest.header.complete,
@@ -703,7 +707,8 @@ export async function actOnOwnerLink(deps: Pick<FlowDeps, "store">, input: ActIn
 
   if (stored.action === "timesheet.approve") {
     const current = await freshManifest(deps.store, cycle, def, now);
-    if (!cycle.manifest || current.header.rowsDigest !== cycle.manifest.header.rowsDigest) {
+    if (!cycle.manifest || current.header.rowsDigest !== cycle.manifest.header.rowsDigest ||
+        current.header.scope?.kind !== cycle.manifest.header.scope?.kind || current.header.scope?.ref !== cycle.manifest.header.scope?.ref) {
       // Pide un correo nuevo con la planilla al día, salvo que el encargado haya pausado el ciclo.
       if (!cycle.progress.paused) await deps.store.recordDelivery({ cycleId: cycle.id, events: [], nextSendAt: now, expectedVersion: cycle.version });
       return { ok: false, reason: "SUPERSEDED_MANIFEST" };

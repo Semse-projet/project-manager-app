@@ -21,6 +21,7 @@ export type OwnerEmailCopy = {
   timesheetIncomplete: string;
   workers: (count: number) => string;
   fingerprint: string;
+  scopeLine: (label: string) => string;
   previousHeading: (cycleDate: string) => string;
   currentHeading: string;
   planHeading: string;
@@ -85,6 +86,7 @@ const ES: OwnerEmailCopy = {
   timesheetIncomplete: " Hay registros sin cerrar o con diferencias; están marcados en el adjunto.",
   workers: (count) => `${count} trabajadores`,
   fingerprint: "Huella de la planilla",
+  scopeLine: (label) => "Obra: " + label + ". No es la nómina completa.",
   previousHeading: (cycleDate) => `Planilla anterior todavía pendiente (semana del ${cycleDate})`,
   currentHeading: "Planilla de esta semana",
   planHeading: "Plan de trabajo (viernes a jueves)",
@@ -136,6 +138,7 @@ const EN: OwnerEmailCopy = {
   timesheetIncomplete: " Some entries are still open or don't match; they're marked in the attachment.",
   workers: (count) => `${count} ${count === 1 ? "worker" : "workers"}`,
   fingerprint: "Timesheet fingerprint",
+  scopeLine: (label) => "Job: " + label + ". This is not the full payroll total.",
   previousHeading: (cycleDate) => `Earlier timesheet still pending (week of ${cycleDate})`,
   currentHeading: "This week's timesheet",
   planHeading: "Work plan (Friday to Thursday)",

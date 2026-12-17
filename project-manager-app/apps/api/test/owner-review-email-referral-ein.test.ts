@@ -183,3 +183,13 @@ test("correo en español: igual que antes cuando no se elige idioma", () => {
   assert.equal(implicit.bodySha256, explicit.bodySha256);
   assert.ok(implicit.text.includes("4 trabajadores"));
 });
+
+test("an owner review names the job in either email locale without changing its attachment", () => {
+  const timesheet = { ...sheet(false), scopeLabel: "Site <A>" };
+  const es = buildOwnerReviewEmail({ ...baseEmail, timesheet, locale: "es" });
+  const en = buildOwnerReviewEmail({ ...baseEmail, timesheet, locale: "en", kind: "reminder", sendSeq: 1 });
+  assert.ok(es.text.includes("Obra: Site <A>. No es la nómina completa."));
+  assert.ok(en.text.includes("Job: Site <A>. This is not the full payroll total."));
+  assert.ok(en.html.includes("Site &lt;A&gt;"));
+  assert.deepEqual(es.attachments.map(({ content, contentType }) => ({ content, contentType })), en.attachments.map(({ content, contentType }) => ({ content, contentType })));
+});

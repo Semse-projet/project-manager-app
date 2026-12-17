@@ -361,6 +361,8 @@ export function OwnerReviewWorkspace() {
 
           <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 420px), 1fr))", alignItems: "start" }}>
             <CreateCyclePanel
+              key={orgId}
+              orgId={orgId}
               crews={crews}
               busy={busy === "create"}
               onCreate={(input) =>
@@ -469,17 +471,35 @@ function CycleRow({ cycle, crewName, active, onOpen }: { cycle: OwnerCycleSummar
 }
 
 function CreateCyclePanel({
+  orgId,
   crews,
   busy,
   onCreate
 }: {
+  orgId: string;
   crews: Crew[];
   busy: boolean;
-  onCreate: (input: { crewId: string; cycleDate: string; timeZone: string; owner: { email: string; firstName: string }; plan: Array<{ day: string; start: string }> }) => void;
+  onCreate: (input: { crewId: string; scopeBindingId: string; cycleDate: string; timeZone: string; owner: { email: string; firstName: string }; plan: Array<{ day: string; start: string }> }) => void;
 }) {
   const [timeZone, setTimeZone] = useState(defaultZone);
   const thursdays = useMemo(() => upcomingThursdays(timeZone), [timeZone]);
   const [crewId, setCrewId] = useState("");
+  const [scopeId, setScopeId] = useState("");
+  const [scopes, setScopes] = useState<Array<{ bindingId: string; label: string }>>([]);
+  const [scopeState, setScopeState] = useState<"initial" | "loading" | "ready" | "error">("initial");
+  useEffect(() => {
+    if (!crewId) return;
+    const stop = new AbortController();
+    fetch(`/api/semse/organizations/${encodeURIComponent(orgId)}/owner-review/cycles?view=scopes&crewId=${encodeURIComponent(crewId)}`, { signal: stop.signal, cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("No se pudieron cargar las obras.");
+        const payload = await res.json();
+        if (!Array.isArray(payload.data)) throw new Error("Respuesta inválida.");
+        if (!stop.signal.aborted) { setScopes(payload.data); setScopeState("ready"); }
+      })
+      .catch(() => { if (!stop.signal.aborted) setScopeState("error"); });
+    return () => stop.abort();
+  }, [crewId, orgId]);
   const [cycleDate, setCycleDate] = useState("");
   const [firstName, setFirstName] = useState("");
   const [email, setEmail] = useState("");
@@ -493,9 +513,9 @@ function CreateCyclePanel({
   const planDays = Array.from({ length: 7 }, (_, i) => addDays(date, i + 1));
   const chosen = planDays.flatMap((day, i) => (plan[i]?.on ? [{ day, start: plan[i].start }] : []));
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
-  const ready = Boolean(crewId) && firstName.trim().length > 0 && emailOk;
+  const ready = Boolean(crewId) && scopes.some((scope) => scope.bindingId === scopeId) && firstName.trim().length > 0 && emailOk;
   const zoneLabel = TIME_ZONES.find((z) => z.id === timeZone)?.label ?? timeZone;
-  const input = { crewId, cycleDate: date, timeZone, owner: { email: email.trim(), firstName: firstName.trim() }, plan: chosen };
+  const input = { crewId, scopeBindingId: scopeId, cycleDate: date, timeZone, owner: { email: email.trim(), firstName: firstName.trim() }, plan: chosen };
 
   return (
     <Panel title="Nuevo ciclo" icon={Plus}>
@@ -507,13 +527,19 @@ function CreateCyclePanel({
         style={{ display: "flex", flexDirection: "column", gap: 12 }}
       >
         <Field label="Cuadrilla" hint={crews.length ? undefined : "No hay cuadrillas activas. Créalas en «Obras y cuadrillas»."}>
-          <select value={crewId} onChange={(e) => setCrewId(e.target.value)} required style={inputStyle}>
+          <select value={crewId} onChange={(e) => { setCrewId(e.target.value); setScopeId(""); setScopes([]); setScopeState(e.target.value ? "loading" : "initial"); }} required style={inputStyle}>
             <option value="">Selecciona una cuadrilla…</option>
             {crews.map((c) => (
               <option key={c.crewId} value={c.crewId}>
                 {c.name}
               </option>
             ))}
+          </select>
+        </Field>
+        <Field label="Obra" hint={scopeState === "error" ? "No se pudieron cargar las obras." : scopeState === "loading" ? "Cargando obras…" : scopeState === "ready" && !scopes.length ? "La cuadrilla no tiene una obra vinculada." : "El informe incluye solo las horas vinculadas a esta obra. Las horas manuales sin obra siguen en la planilla de cuadrilla."}>
+          <select value={scopeId} onChange={(e) => setScopeId(e.target.value)} disabled={!scopes.length} required style={inputStyle}>
+            <option value="">Selecciona una obra.</option>
+            {scopes.map((scope) => <option key={scope.bindingId} value={scope.bindingId}>{scope.label}</option>)}
           </select>
         </Field>
         <div style={{ display: "grid", gap: 10, gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
@@ -596,7 +622,7 @@ function CreateCyclePanel({
           onCreate(input);
         }}
       >
-        El jueves {dayLabel(date, true)} a las 12:00 ({zoneLabel}) le llegará a {input.owner.email} un correo con las horas de la cuadrilla y{" "}
+        El jueves {dayLabel(date, true)} a las 12:00 ({zoneLabel}) le llegará a {input.owner.email} un correo con las horas de {scopes.find((scope) => scope.bindingId === scopeId)?.label ?? "la obra elegida"} y{" "}
         {chosen.length === 0 ? "ningún día de plan" : chosen.length === 1 ? "1 día de plan" : `${chosen.length} días de plan`}. Si no responde, recibe
         recordatorios hasta que conteste o los pauses.
       </ConfirmDialog>

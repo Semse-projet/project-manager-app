@@ -62,6 +62,7 @@ export type ManifestHeader = {
   tenantId: string;
   orgId: string;
   crewRef: string;
+  scope?: { kind: "JOB" | "FREE_PROJECT"; ref: string; label: string };
   timeZone: string;
   periodFrom: string;
   periodTo: string;
@@ -118,6 +119,7 @@ export type BuildManifestInput = {
   tenantId: string;
   orgId: string;
   crewRef: string;
+  scope?: { kind: "JOB" | "FREE_PROJECT"; ref: string; label: string };
   timeZone: string;
   periodFrom: Date;
   periodTo: Date;
@@ -178,6 +180,7 @@ export function buildTimesheetManifest(input: BuildManifestInput): TimesheetMani
     tenantId: input.tenantId,
     orgId: input.orgId,
     crewRef: input.crewRef,
+    ...(input.scope ? { scope: input.scope } : {}),
     timeZone: input.timeZone,
     periodFrom: utcMillis(input.periodFrom),
     periodTo: utcMillis(input.periodTo),
