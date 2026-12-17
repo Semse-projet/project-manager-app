@@ -72,7 +72,14 @@ npx tsx scripts/pilot-tenant-move.ts --org <orgId de Circle 8> --to tenant_pilot
 
 El informe da `orgsInSourceTenant` (punto 2), miembros con otras membresías
 (punto 3, solo conteos), filas por tabla a mover y en conflicto (punto 4), el
-AuditLog que se preserva y las filas de usuario que no se mueven. No incluye
+AuditLog que se preserva y las filas de usuario que no se mueven.
+`members.primaryElsewhere` cuenta los miembros cuya membresía ACTIVE más antigua
+(la que usa el login) no es Circle 8: tras el traslado entrarían fuera del piloto.
+`linkedNotMoved` cuenta filas sin columna de org pero ligadas a la org por una
+relación directa (p. ej. `Evidence` → `Project` de la org); si hay alguna, el
+modo real aborta. `notAttributable` queda solo para tablas sin ningún enlace
+reconocible (enlaces de dos saltos, como `WorklogEntry` → `FieldUnit` → `Project`,
+no se cuentan). No incluye
 nombres, correos ni ids de personas. 🔒 Ejecutarlo contra producción, aunque
 sea solo lectura, requiere el OK del propietario.
 
@@ -90,7 +97,8 @@ durante la reversión; no se quita para apagar el chat.
 
 1. `packages/db/scripts/pilot-tenant-move.ts`: dry-run por defecto; el modo real
    (`--apply --expect <informe del dry-run>`) exige el tenant de destino creado,
-   cero filas en conflicto (filas de la org que también apuntan a otra org) y
+   cero filas en conflicto (filas de la org que también apuntan a otra org), cero
+   filas en `linkedNotMoved` y
    los mismos conteos que el dry-run. Probado con datos sintéticos en
    `apps/api/test/pilot-tenant-move-integration.test.ts`.
 2. En modo real, una sola transacción: `Org.tenantId` y el `tenantId` de cada fila

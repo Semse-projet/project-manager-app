@@ -18,7 +18,9 @@
  * revocan para que el próximo inicio de sesión tome el tenant nuevo.
  *
  * Qué NO mueve y solo reporta: filas de modelos sin columna de organización (memoria de Prometeo por
- * usuario, notificaciones, evidencias, etc.). Se listan para que el propietario decida.
+ * usuario, notificaciones, evidencias, etc.). Se listan para que el propietario decida. Si alguna de
+ * ellas está ligada a la org por una relación directa (p. ej. Evidence → Project de la org), se cuenta
+ * en linkedNotMoved y el modo real ABORTA: esas filas quedarían en el tenant de origen.
  *
  * Reversión: el mismo comando con --to <tenant de origen> y el informe de su propio dry-run.
  * No crea el tenant de destino: debe existir (paso 2 del runbook, con OK aparte).
@@ -32,6 +34,7 @@ type Tx = Prisma.TransactionClient;
 
 export type TableCount = { model: string; table: string; orgColumns: string[]; move: number; conflict: number; elsewhere: number };
 export type UserScopedCount = { model: string; table: string; rows: number };
+export type LinkedCount = { model: string; table: string; via: string; rows: number };
 export type MoveReport = {
   version: 1;
   orgId: string;
@@ -41,11 +44,18 @@ export type MoveReport = {
   targetTenantExists: boolean;
   /** Si es 1, Circle 8 ya está sola en su tenant y basta con restringir ese tenant (runbook, paso 1.2). */
   orgsInSourceTenant: number;
-  members: { total: number; withOtherMemberships: number; withOtherTenants: number };
+  /**
+   * withOtherTenants: miembros con otra org cuyo tenant no es el de destino (antes de crearlo, eso
+   * incluye las orgs del tenant de origen). primaryElsewhere: miembros cuya membresía ACTIVE más
+   * antigua (la que usa el login) no es esta org; tras el traslado entrarían fuera del piloto.
+   */
+  members: { total: number; withOtherMemberships: number; withOtherTenants: number; primaryElsewhere?: number };
   activeSessions: number;
   movable: TableCount[];
   preservedAuditLog: number;
   userScopedNotMoved: UserScopedCount[];
+  /** Filas sin columna de org pero ligadas a la org por una relación directa; no se mueven. */
+  linkedNotMoved?: LinkedCount[];
   notAttributable: string[];
   totals: { move: number; conflict: number; elsewhere: number };
 };
@@ -54,7 +64,8 @@ const ORG_COLUMN = /(^orgId$|OrgId$)/;
 /** Se preservan en el tenant de origen (históricos) o se tratan aparte (sesiones). */
 const EXCLUDED_MODELS = new Set(["AuditLog", "AuthSession", "Org", "Tenant", "TenantSettings"]);
 
-type ModelMeta = { name: string; table: string; tenantColumn: string; orgColumns: string[]; userColumn?: string };
+type Link = { field: string; target: string; from: string[]; to: string[] };
+type ModelMeta = { name: string; table: string; tenantColumn: string; orgColumns: string[]; userColumn?: string; links: Link[] };
 
 function q(identifier: string): string {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(identifier)) throw new Error(`identificador inesperado: ${identifier}`);
@@ -68,8 +79,9 @@ export function tenantScopedModels(): ModelMeta[] {
     const tenant = scalar.find((f) => f.name === "tenantId");
     if (!tenant) continue;
     const column = (f: (typeof scalar)[number]) => f.dbName ?? f.name;
-    const user = scalar.find((f) => f.name === "userId");
+    const user = scalar.find((f) => f.name === "userId") ?? scalar.find((f) => f.name === "workerId");
     out.push({
+      links: relationLinks(model),
       name: model.name,
       table: model.dbName ?? model.name,
       tenantColumn: column(tenant),
@@ -78,6 +90,53 @@ export function tenantScopedModels(): ModelMeta[] {
     });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+type DmmfModel = (typeof Prisma.dmmf.datamodel.models)[number];
+
+function dbColumn(model: DmmfModel, field: string): string {
+  const f = model.fields.find((x) => x.name === field);
+  return f?.dbName ?? field;
+}
+
+/** Relaciones en las que este modelo tiene la clave foránea, con nombres de columna reales. */
+function relationLinks(model: DmmfModel): Link[] {
+  const byName = new Map(Prisma.dmmf.datamodel.models.map((m) => [m.name, m]));
+  const links: Link[] = [];
+  for (const f of model.fields) {
+    if (f.kind !== "object" || !f.relationFromFields?.length || !f.relationToFields?.length) continue;
+    const target = byName.get(f.type);
+    if (!target) continue;
+    links.push({
+      field: f.name,
+      target: target.name,
+      from: f.relationFromFields.map((c) => dbColumn(model, c)),
+      to: f.relationToFields.map((c) => dbColumn(target, c))
+    });
+  }
+  // Columnas «<modelo>Id» sin @relation (p. ej. JobIncident.jobId): se tratan como enlace a <Modelo>.id.
+  const used = new Set(links.flatMap((l) => l.from));
+  for (const f of model.fields) {
+    if (f.kind !== "scalar" || !f.name.endsWith("Id") || f.name === "tenantId") continue;
+    const column = f.dbName ?? f.name;
+    if (used.has(column)) continue;
+    const guess = f.name.slice(0, -2);
+    const target = byName.get(guess.charAt(0).toUpperCase() + guess.slice(1));
+    if (!target || !target.fields.some((x) => x.name === "id")) continue;
+    links.push({ field: `${f.name} (sin FK)`, target: target.name, from: [column], to: [dbColumn(target, "id")] });
+  }
+  return links;
+}
+
+/** Modelos (con o sin tenantId) que tienen columna de org: sirven para atribuir filas hijas. */
+function orgScopedParents(): Map<string, { table: string; orgColumns: string[] }> {
+  const out = new Map<string, { table: string; orgColumns: string[] }>();
+  for (const m of Prisma.dmmf.datamodel.models) {
+    if (m.name === "Org") continue;
+    const cols = m.fields.filter((f) => f.kind === "scalar" && ORG_COLUMN.test(f.name)).map((f) => f.dbName ?? f.name);
+    if (cols.length > 0) out.set(m.name, { table: m.dbName ?? m.name, orgColumns: cols });
+  }
+  return out;
 }
 
 async function count(tx: Tx, sql: string, ...params: unknown[]): Promise<number> {
@@ -106,10 +165,18 @@ export async function buildReport(tx: Tx, orgId: string, targetTenantId: string,
     where: { userId: { in: memberIds }, orgId: { not: orgId } },
     select: { userId: true, org: { select: { tenantId: true } } }
   });
+  const active = await tx.membership.findMany({
+    where: { userId: { in: memberIds }, status: "ACTIVE" },
+    select: { userId: true, orgId: true },
+    orderBy: { createdAt: "asc" }
+  });
+  const primary = new Map<string, string>();
+  for (const m of active) if (!primary.has(m.userId)) primary.set(m.userId, m.orgId);
   const members = {
     total: memberIds.length,
     withOtherMemberships: new Set(others.map((o) => o.userId)).size,
-    withOtherTenants: new Set(others.filter((o) => o.org.tenantId !== targetTenantId).map((o) => o.userId)).size
+    withOtherTenants: new Set(others.filter((o) => o.org.tenantId !== targetTenantId).map((o) => o.userId)).size,
+    primaryElsewhere: memberIds.filter((id) => primary.get(id) !== orgId).length
   };
   const orgsInSourceTenant = await tx.org.count({ where: { tenantId: org.tenantId } });
   const activeSessions = await tx.authSession.count({ where: { tenantId: source, orgId, revokedAt: null } });
@@ -117,7 +184,9 @@ export async function buildReport(tx: Tx, orgId: string, targetTenantId: string,
 
   const movable: TableCount[] = [];
   const userScopedNotMoved: UserScopedCount[] = [];
+  const linkedNotMoved: LinkedCount[] = [];
   const notAttributable: string[] = [];
+  const parents = orgScopedParents();
   for (const m of tenantScopedModels()) {
     if (EXCLUDED_MODELS.has(m.name)) continue;
     const t = q(m.table);
@@ -136,7 +205,28 @@ export async function buildReport(tx: Tx, orgId: string, targetTenantId: string,
       const rows = await count(tx, `SELECT count(*) AS n FROM ${t} WHERE ${tc} = $1 AND ${q(m.userColumn)} = ANY($2::text[])`, source, memberIds);
       if (rows > 0) userScopedNotMoved.push({ model: m.name, table: m.table, rows });
     } else {
-      notAttributable.push(m.name);
+      const links = m.links.filter((l) => parents.has(l.target) || l.target === "Org");
+      if (links.length === 0) {
+        notAttributable.push(m.name);
+        continue;
+      }
+      for (const l of links) {
+        if (l.target === "Org") {
+          const rows = await count(tx, `SELECT count(*) AS n FROM ${t} WHERE ${tc} = $2 AND ${q(l.from[0])} = $1`, orgId, source);
+          if (rows > 0) linkedNotMoved.push({ model: m.name, table: m.table, via: `${l.field} → Org`, rows });
+          continue;
+        }
+        const parent = parents.get(l.target)!;
+        const on = l.from.map((c, i) => `c.${q(c)} = p.${q(l.to[i])}`).join(" AND ");
+        const owned = parent.orgColumns.map((c) => `p.${q(c)} = $1`).join(" OR ");
+        const rows = await count(
+          tx,
+          `SELECT count(*) AS n FROM ${t} c JOIN ${q(parent.table)} p ON ${on} WHERE c.${tc} = $2 AND (${owned})`,
+          orgId,
+          source
+        );
+        if (rows > 0) linkedNotMoved.push({ model: m.name, table: m.table, via: `${l.field} → ${l.target}`, rows });
+      }
     }
   }
   const totals = movable.reduce(
@@ -155,6 +245,7 @@ export async function buildReport(tx: Tx, orgId: string, targetTenantId: string,
     movable,
     preservedAuditLog,
     userScopedNotMoved,
+    linkedNotMoved,
     notAttributable,
     totals
   };
@@ -176,6 +267,8 @@ export async function applyMove(prisma: PrismaClient, expected: MoveReport): Pro
     async (tx) => {
       const now = await buildReport(tx, expected.orgId, expected.targetTenantId);
       if (now.totals.conflict > 0) throw new Error(`hay ${now.totals.conflict} filas en conflicto: no se mueve nada`);
+      const linked = (now.linkedNotMoved ?? []).reduce((n, l) => n + l.rows, 0);
+      if (linked > 0) throw new Error(`hay ${linked} filas ligadas a la org sin columna de org (linkedNotMoved): no se mueve nada`);
       if (JSON.stringify(comparable(now)) !== JSON.stringify(comparable(expected))) {
         throw new Error("los conteos cambiaron desde el dry-run: no se mueve nada; repite el dry-run");
       }

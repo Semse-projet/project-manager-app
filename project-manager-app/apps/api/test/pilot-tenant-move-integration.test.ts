@@ -1,7 +1,8 @@
 /**
  * PROM-C8-ACT-001 — script de traslado de una organización a su tenant de piloto
  * (packages/db/scripts/pilot-tenant-move.ts), con Postgres real y datos 100 % sintéticos.
- * Cubre: dry-run sin escrituras, aborto por conflicto, aborto si los conteos cambian,
+ * Cubre: dry-run sin escrituras, aborto por conflicto, aborto por filas ligadas sin columna de org,
+ * membresía principal fuera de la org, aborto si los conteos cambian,
  * traslado completo, AuditLog preservado, sesiones revocadas, otra org intacta y reversión.
  */
 import test from "node:test";
@@ -48,8 +49,9 @@ dbTest("traslado de org al tenant del piloto: dry-run, conflictos, traslado y re
     const role = (await db.role.findFirst({ where: { key: "WORKER" } }))
       ?? (await db.role.create({ data: { key: "WORKER", name: "WORKER" } }));
     await db.membership.create({ data: { userId: u1, orgId: pilot, roleId: role.id, status: "ACTIVE" } });
-    await db.membership.create({ data: { userId: u2, orgId: pilot, roleId: role.id, status: "ACTIVE" } });
-    await db.membership.create({ data: { userId: u2, orgId: other, roleId: role.id, status: "ACTIVE" } });
+    // u2 entró antes en la otra org: su login (membresía ACTIVE más antigua) cae fuera del piloto.
+    await db.membership.create({ data: { userId: u2, orgId: other, roleId: role.id, status: "ACTIVE", createdAt: new Date("2026-01-01T00:00:00Z") } });
+    await db.membership.create({ data: { userId: u2, orgId: pilot, roleId: role.id, status: "ACTIVE", createdAt: new Date("2026-02-01T00:00:00Z") } });
     await db.membership.create({ data: { userId: u3, orgId: other, roleId: role.id, status: "ACTIVE" } });
 
     // Datos de la org del piloto, de la otra org y de usuario sin org.
@@ -76,7 +78,8 @@ dbTest("traslado de org al tenant del piloto: dry-run, conflictos, traslado y re
     assert.equal(crew?.move, 2);
     assert.equal(report.movable.find((r) => r.model === "Worksite")?.move, 1);
     assert.equal(report.totals.conflict, 0);
-    assert.deepEqual(report.members, { total: 2, withOtherMemberships: 1, withOtherTenants: 1 });
+    assert.deepEqual(report.members, { total: 2, withOtherMemberships: 1, withOtherTenants: 1, primaryElsewhere: 1 });
+    assert.deepEqual(report.linkedNotMoved, []);
     assert.equal(report.activeSessions, 1);
     assert.equal(report.preservedAuditLog, 1);
     assert.deepEqual(report.userScopedNotMoved.map((r) => [r.model, r.rows]).filter(([m]) => m === "PrometeoUserMemory"), [["PrometeoUserMemory", 1]]);
@@ -90,6 +93,17 @@ dbTest("traslado de org al tenant del piloto: dry-run, conflictos, traslado y re
     await assert.rejects(script.applyMove(db, withConflict), /conflicto/);
     assert.equal((await db.org.findUnique({ where: { id: pilot } }))?.tenantId, src);
     await db.invoice.delete({ where: { id: invoice.id } });
+
+    // Fila sin columna de org ligada a la org (ComplianceDoc → Vendor de la org) → se cuenta y aborta.
+    const vendor = await db.vendor.create({ data: { tenantId: src, orgId: pilot, name: "Proveedor sintético" } });
+    const doc = await db.complianceDoc.create({ data: { tenantId: src, vendorId: vendor.id, type: "synthetic" } });
+    const withLinked = await script.dryRun(db, pilot, dst);
+    assert.deepEqual(withLinked.linkedNotMoved?.map((l) => [l.model, l.rows]), [["ComplianceDoc", 1]]);
+    assert.ok(!withLinked.notAttributable.includes("ComplianceDoc"));
+    await assert.rejects(script.applyMove(db, withLinked), /ligadas/);
+    assert.equal((await db.org.findUnique({ where: { id: pilot } }))?.tenantId, src);
+    await db.complianceDoc.delete({ where: { id: doc.id } });
+    await db.vendor.delete({ where: { id: vendor.id } });
 
     // Conteos cambiados desde el dry-run → aborta.
     await db.worksite.create({ data: { tenantId: src, orgId: pilot, name: "W2", createdBy: u1 } });
@@ -122,6 +136,8 @@ dbTest("traslado de org al tenant del piloto: dry-run, conflictos, traslado y re
     await db.auditLog.deleteMany({ where: { tenantId: { in: [src, dst] } } });
     await db.prometeoUserMemory.deleteMany({ where: { tenantId: { in: [src, dst] } } });
     await db.invoice.deleteMany({ where: { tenantId: { in: [src, dst] } } });
+    await db.complianceDoc.deleteMany({ where: { tenantId: { in: [src, dst] } } });
+    await db.vendor.deleteMany({ where: { tenantId: { in: [src, dst] } } });
     await db.crew.deleteMany({ where: { tenantId: { in: [src, dst] } } });
     await db.worksite.deleteMany({ where: { tenantId: { in: [src, dst] } } });
     await db.membership.deleteMany({ where: { orgId: { in: [pilot, other] } } });
