@@ -392,3 +392,11 @@ Regla de decisión 3.1, respuestas 3.3, AC-02 y AC-04 a AC-12, ausencia de
 migración de datos en esta enmienda y la puerta G6. La reversión de capacidades
 mantiene su mecanismo; para el piloto requiere primero un bloqueo de chat
 independiente y verificado (ver runbook).
+
+## 14. Enmienda E-P2 (PROPUESTA, INC-C8-MAIL-001) — rutas del encargado que faltaban
+
+Estado: **PROPUESTA; requiere el OK del propietario.** No cambia la tabla de §13.2 hasta que se apruebe.
+
+Hallazgo: las rutas de horas manuales, lista de trabajadores sin cuenta, nota de bienvenida e idioma del correo de `OrgOwnerReviewController` no tenían `@TenantCapability`. Con el inquilino de Circle 8 restringido responderían 403 y el encargado no podría completar la planilla.
+
+Propuesta: `fieldops.owner-review` cubre todas las rutas de `OrgOwnerReviewController`, incluidas las nuevas de INC-C8-MAIL-001 (`email-preview`, `reopen-timesheet`, `coverage`, `day-declarations`, anulación de declaración). Las pruebas de inventario (`tenant-capability.test.ts`, `owner-review-routes.test.ts`) listan las 21 rutas. Las rutas públicas del dueño no cambian.

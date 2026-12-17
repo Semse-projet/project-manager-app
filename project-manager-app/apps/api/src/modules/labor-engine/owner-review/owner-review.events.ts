@@ -21,6 +21,9 @@ export const OWNER_REVIEW_EVENTS = Object.freeze({
   orgAuthorityGranted: "org_authority.granted",
   einSubmitted: "business_identity.ein_submitted",
   einChecked: "business_identity.ein_checked",
+  // INC-C8-MAIL-001
+  sendHeldIncomplete: "owner_review.send_held_incomplete",
+  timesheetReopened: "owner_review.timesheet_reopened",
 } as const);
 
 export type OwnerReviewEventName = (typeof OWNER_REVIEW_EVENTS)[keyof typeof OWNER_REVIEW_EVENTS];

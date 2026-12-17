@@ -1,4 +1,5 @@
 import type { ClockTime } from "./thursday-cycle.js";
+import type { CsvLabels } from "./timesheet-readable.js";
 
 /**
  * Idioma del correo al dueño y de la página de sus enlaces. Se elige por ciclo; "es" es el
@@ -51,6 +52,32 @@ export type OwnerEmailCopy = {
   dayLabel: (dayKey: string) => string;
   invitationSteps: readonly string[];
   invitationFallbackName: string;
+  // INC-C8-MAIL-001: cobertura, historial y correcciones.
+  brand: string;
+  timesheetNoRecords: string;
+  timesheetMissingDays: (count: number) => string;
+  timesheetBlockedNote: string;
+  confirmedZero: string;
+  workersHeading: string;
+  workerRow: (name: string, hoursLabel: string, days: number) => string;
+  missingLine: (name: string, days: string) => string;
+  offLine: (name: string, kind: "REST" | "ABSENT", days: string) => string;
+  wholeCrew: string;
+  unknownWorker: string;
+  historyHeading: string;
+  historyRow: (closureLabel: string, periodLabel: string, hoursLabel: string, status: string) => string;
+  historyStatus: Record<"approved" | "returned" | "pending" | "incomplete" | "noRecords" | "noCycle" | "current", string>;
+  paymentNote: string;
+  outstandingHeading: string;
+  noPlan: string;
+  correctionSubject: (orgName: string, cycleDate: string) => string;
+  correctionIntro: (managerName: string, orgName: string) => string;
+  correctionHeading: string;
+  correctionReason: (reason: string) => string;
+  correctionChange: (name: string, before: string, after: string) => string;
+  correctionNoHourChanges: string;
+  csvLabels: CsvLabels;
+  csvName: (cycleDate: string) => string;
 };
 
 function capitalize(label: string): string {
@@ -117,6 +144,50 @@ const ES: OwnerEmailCopy = {
     "Desde tu cuenta verás la planilla y el plan sin esperar el correo del jueves.",
   ]),
   invitationFallbackName: "Un trabajador de tu cuadrilla",
+  brand: "SEMSEproject",
+  timesheetNoRecords:
+    "Todavía no hay horas registradas para este período. Esto NO significa que nadie trabajó: falta la información. No la apruebes hasta que esté completa.",
+  timesheetMissingDays: (count) => `Faltan datos de ${count} ${count === 1 ? "jornada" : "jornadas"} de trabajador; la planilla está incompleta.`,
+  timesheetBlockedNote: "No se puede aprobar mientras esté incompleta. Sí puedes devolverla con un comentario.",
+  confirmedZero: "El encargado confirmó que en este período no se trabajó.",
+  workersHeading: "Por trabajador",
+  workerRow: (name, hoursLabel, days) => `${name}: ${hoursLabel} en ${days} ${days === 1 ? "día" : "días"}`,
+  missingLine: (name, days) => `Falta información de ${name}: ${days}`,
+  offLine: (name, kind, days) => `${name}, ${kind === "REST" ? "descanso confirmado" : "ausencia confirmada"}: ${days}`,
+  wholeCrew: "Toda la cuadrilla",
+  unknownWorker: "Trabajador sin nombre",
+  historyHeading: "Últimas tres planillas",
+  historyRow: (closureLabel, periodLabel, hoursLabel, status) => `Cierre ${closureLabel} (${periodLabel}): ${hoursLabel}. ${status}`,
+  historyStatus: {
+    approved: "Aprobada por correo (revisión declarada).",
+    returned: "Devuelta: el encargado la está corrigiendo.",
+    pending: "Pendiente de tu revisión.",
+    incomplete: "Incompleta: falta información.",
+    noRecords: "Sin horas registradas: falta información.",
+    noCycle: "No se generó planilla para esta semana.",
+    current: "Es la planilla de este correo.",
+  },
+  paymentNote: "Los pagos se hacen fuera de SEMSEproject y no se registran aquí. Este correo no crea ninguna obligación de pago.",
+  outstandingHeading: "Planillas anteriores todavía sin resolver",
+  noPlan: "No hay un plan de trabajo confirmado para la próxima semana.",
+  correctionSubject: (orgName, cycleDate) => `Versión corregida: planilla de ${orgName}, semana del ${cycleDate}`,
+  correctionIntro: (managerName, orgName) =>
+    `${managerName} te envía una versión corregida de la planilla de la cuadrilla de ${orgName}. Reemplaza la anterior: los enlaces de correos anteriores ya no sirven.`,
+  correctionHeading: "Qué cambió",
+  correctionReason: (reason) => `Motivo: ${reason}`,
+  correctionChange: (name, before, after) => `${name}: antes ${before}, ahora ${after}`,
+  correctionNoHourChanges: "Las horas no cambiaron; cambió otra parte de la planilla (por ejemplo, días confirmados sin trabajo).",
+  csvLabels: {
+    header: ["Fecha", "Trabajador", "Estado", "Horas", "Proyecto", "Registró", "Referencia"],
+    worked: "Trabajado",
+    missing: "Falta información",
+    rest: "Descanso confirmado",
+    absent: "Ausencia confirmada",
+    byWorker: "Trabajador",
+    byManager: "Encargado",
+    noProject: "Sin proyecto",
+  },
+  csvName: (cycleDate) => `planilla-${cycleDate}.csv`,
 };
 
 function sameName(a: string, b: string): boolean {
@@ -168,6 +239,50 @@ const EN: OwnerEmailCopy = {
     "From your account you'll see the timesheet and the plan without waiting for Thursday's email.",
   ]),
   invitationFallbackName: "A worker on your crew",
+  brand: "SEMSEproject",
+  timesheetNoRecords:
+    "No hours have been recorded for this period yet. This does NOT mean nobody worked: the information is missing. Please don't approve it until it's complete.",
+  timesheetMissingDays: (count) => `Information is missing for ${count} worker-${count === 1 ? "day" : "days"}; the timesheet is incomplete.`,
+  timesheetBlockedNote: "It can't be approved while it's incomplete. You can still send it back with a comment.",
+  confirmedZero: "The crew manager confirmed that no work was done in this period.",
+  workersHeading: "By worker",
+  workerRow: (name, hoursLabel, days) => `${name}: ${hoursLabel} over ${days} ${days === 1 ? "day" : "days"}`,
+  missingLine: (name, days) => `Missing information for ${name}: ${days}`,
+  offLine: (name, kind, days) => `${name}, ${kind === "REST" ? "confirmed day off" : "confirmed absence"}: ${days}`,
+  wholeCrew: "Whole crew",
+  unknownWorker: "Unnamed worker",
+  historyHeading: "Last three timesheets",
+  historyRow: (closureLabel, periodLabel, hoursLabel, status) => `Closing ${closureLabel} (${periodLabel}): ${hoursLabel}. ${status}`,
+  historyStatus: {
+    approved: "Approved by email (declared review).",
+    returned: "Sent back: the crew manager is correcting it.",
+    pending: "Waiting for your review.",
+    incomplete: "Incomplete: information is missing.",
+    noRecords: "No hours recorded: information is missing.",
+    noCycle: "No timesheet was generated for this week.",
+    current: "This is the timesheet in this email.",
+  },
+  paymentNote: "Payments are made outside SEMSEproject and are not recorded here. This email does not create any payment obligation.",
+  outstandingHeading: "Earlier timesheets still unresolved",
+  noPlan: "No work plan has been confirmed for the coming week.",
+  correctionSubject: (orgName, cycleDate) => `Corrected version: ${orgName} timesheet, week of ${cycleDate}`,
+  correctionIntro: (managerName, orgName) =>
+    `${sameName(managerName, orgName) ? "Here is" : `${managerName} is sending you`} a corrected version of the ${orgName} crew timesheet. It replaces the earlier one: links in earlier emails no longer work.`,
+  correctionHeading: "What changed",
+  correctionReason: (reason) => `Reason: ${reason}`,
+  correctionChange: (name, before, after) => `${name}: was ${before}, now ${after}`,
+  correctionNoHourChanges: "Hours did not change; another part of the timesheet did (for example, confirmed days off).",
+  csvLabels: {
+    header: ["Date", "Worker", "Status", "Hours", "Project", "Entered by", "Reference"],
+    worked: "Worked",
+    missing: "Missing information",
+    rest: "Confirmed day off",
+    absent: "Confirmed absence",
+    byWorker: "Worker",
+    byManager: "Crew manager",
+    noProject: "No project",
+  },
+  csvName: (cycleDate) => `timesheet-${cycleDate}.csv`,
 };
 
 export function ownerEmailCopy(locale: OwnerEmailLocale | null | undefined): OwnerEmailCopy {

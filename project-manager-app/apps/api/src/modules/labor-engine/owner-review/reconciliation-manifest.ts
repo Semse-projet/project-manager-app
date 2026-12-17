@@ -1,4 +1,5 @@
 import { canonicalJson, sha256Hex, utcMillis } from "./canonical-json.js";
+import { coverageIncompleteReasons, type CoverageState, type DayDeclaration } from "./timesheet-coverage.js";
 
 /**
  * Motor 1 (corte): manifiesto verificable de la planilla que aprueba el dueño.
@@ -17,7 +18,8 @@ import { canonicalJson, sha256Hex, utcMillis } from "./canonical-json.js";
  * - No escribe ni corrige TimeEntry (R-C317-02).
  */
 
-export const MANIFEST_SCHEMA_VERSION = 1;
+/** v2 (INC-C8-MAIL-001): la cabecera lleva la cobertura y un corte vacío ya no sale "completo". */
+export const MANIFEST_SCHEMA_VERSION = 2;
 /** V-01: el corte caduca a los 15 minutos de crearse. */
 export const CUT_TTL_MS = 15 * 60 * 1000;
 
@@ -75,6 +77,22 @@ export type ManifestHeader = {
   /** `false` si falta alguna revisión o hay filas abiertas: la aprobación no puede ser final. */
   complete: boolean;
   incompleteReasons: string[];
+  /**
+   * Qué se sabe de cada trabajador y día (v2). `null` solo si quien llama no pasó la lista
+   * esperada; aun así un corte sin filas queda incompleto (NO_RECORDS).
+   */
+  coverage: ManifestCoverage | null;
+};
+
+export type ManifestCoverage = {
+  state: CoverageState;
+  expectedWorkerDays: number;
+  workedWorkerDays: number;
+  confirmedOffWorkerDays: number;
+  missingWorkerDays: number;
+  missing: Array<{ workerRef: string; dayKey: string }>;
+  /** Descansos y ausencias declarados por el encargado: entran en la huella. */
+  declarations: Array<Pick<DayDeclaration, "id" | "dayKey" | "kind" | "workerRef">>;
 };
 
 export type TimesheetManifest = {
@@ -123,6 +141,7 @@ export type BuildManifestInput = {
   periodTo: Date;
   cutAt: Date;
   entries: ManifestSourceEntry[];
+  coverage?: ManifestCoverage | null;
 };
 
 export function buildTimesheetManifest(input: BuildManifestInput): TimesheetManifest {
@@ -171,6 +190,10 @@ export function buildTimesheetManifest(input: BuildManifestInput): TimesheetMani
   if (rows.some((row) => row.revision === null)) incompleteReasons.push("REVISIONS_UNAVAILABLE");
   if (rows.some((row) => row.endedAt === null)) incompleteReasons.push("OPEN_ENTRIES");
   if (rows.some((row) => row.durationMismatch)) incompleteReasons.push("DURATION_MISMATCH");
+  // La ausencia de registros no equivale a cero horas: sin cobertura, un corte vacío es NO_RECORDS.
+  const coverage = input.coverage ?? null;
+  if (coverage) incompleteReasons.push(...coverageIncompleteReasons(coverage));
+  else if (rows.length === 0) incompleteReasons.push("NO_RECORDS");
 
   const header: ManifestHeader = {
     kind: "semse.labor.owner_review.timesheet_manifest",
@@ -190,6 +213,15 @@ export function buildTimesheetManifest(input: BuildManifestInput): TimesheetMani
     revisionSetDigest,
     complete: incompleteReasons.length === 0,
     incompleteReasons,
+    coverage: coverage
+      ? {
+          ...coverage,
+          missing: [...coverage.missing].sort((a, b) => (a.dayKey + a.workerRef).localeCompare(b.dayKey + b.workerRef)),
+          declarations: [...coverage.declarations]
+            .map((declaration) => ({ id: declaration.id, dayKey: declaration.dayKey, kind: declaration.kind, workerRef: declaration.workerRef }))
+            .sort((a, b) => (a.dayKey + a.id).localeCompare(b.dayKey + b.id)),
+        }
+      : null,
   };
   const jsonl = [canonicalJson(header), ...rowLines].join("\n") + "\n";
   return { header, rows, jsonl, contentSha256: sha256Hex(jsonl) };

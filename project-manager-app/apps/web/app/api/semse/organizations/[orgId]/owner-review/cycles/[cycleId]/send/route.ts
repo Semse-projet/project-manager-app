@@ -8,8 +8,10 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest, context: Ctx) {
   const { orgId, cycleId } = await context.params;
+  const payload = (await request.json().catch(() => ({}))) as { correctionReason?: unknown };
+  // Con motivo es una versión corregida (INC-C8-MAIL-001); sin motivo, el envío de siempre.
   return proxyAuthenticated(request, `/v1/organizations/${segment(orgId)}/owner-review/cycles/${segment(cycleId)}/send`, {
     method: "POST",
-    body: {}
+    body: typeof payload.correctionReason === "string" && payload.correctionReason.trim() ? { correctionReason: payload.correctionReason } : {}
   });
 }

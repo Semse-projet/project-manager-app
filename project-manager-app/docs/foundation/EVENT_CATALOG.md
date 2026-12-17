@@ -596,6 +596,9 @@ Spec: `docs/specs/labor/owner-email-confirmation.spec.md` (DRAFT v0.1). **Propue
 - `owner_review.roster_worker_added` / `owner_review.roster_worker_removed` (auditoría del encargado; solo ids, nunca el nombre)
 - `owner_review.manual_hours_recorded` / `owner_review.manual_hours_voided` (auditoría del encargado; día, trabajadores, minutos netos e ids)
 - `owner_review.email_locale_set` (auditoría del encargado; solo `locale`)
+- `owner_review.send_held_incomplete` (INC-C8-MAIL-001; envío programado retenido porque el corte no tiene registros; solo `sendSeq`, `manifestSha256` y los códigos de `incompleteReasons`)
+- `owner_review.timesheet_reopened` (INC-C8-MAIL-001; la planilla vuelve a pendiente para una versión corregida; `previousManifestSha256`, estados previos por día y `reasonLength`, nunca el motivo)
+- `owner_review.day_declared` / `owner_review.day_declaration_voided` (INC-C8-MAIL-001, auditoría del encargado; día, tipo REST/ABSENT, si es toda la cuadrilla e id de la declaración; nunca el nombre ni el motivo)
 - `crew_work_plan.confirmed`
 - `crew_work_plan.changed`
 - `crew_work_plan.expired`
