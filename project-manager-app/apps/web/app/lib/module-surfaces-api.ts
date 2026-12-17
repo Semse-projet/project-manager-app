@@ -120,6 +120,8 @@ export type OwnerCycleDetail = Omit<OwnerCycleSummary, "paused" | "timesheet" | 
   invitationKeyConfigured?: boolean;
   businessIdentity?: OwnerBusinessIdentity | null;
   businessIdentityKeyConfigured?: boolean;
+  /** Versiones enviadas, inmutables (INC-C8-MAIL-001). */
+  versions?: OwnerSendVersion[];
 };
 export type OwnerNotice = { id: string; author: "MANAGER" | "OWNER"; body: string; createdAt: string; acknowledgedAt: string | null };
 export type CreateOwnerCycleInput = {
@@ -131,7 +133,7 @@ export type CreateOwnerCycleInput = {
 };
 export type OwnerSendOutcome = {
   ok: true;
-  kind: "weekly" | "reminder";
+  kind: "weekly" | "reminder" | "correction";
   sendSeq: number;
   delivered: boolean;
   nextSendAt: string | null;
@@ -148,6 +150,65 @@ export const createOwnerCycle = (orgId: string, input: CreateOwnerCycleInput) =>
   post<{ cycleId: string; cycleDate: string; firstSendAt: string }>(ownerReviewBase(orgId), input);
 export const sendOwnerCycleNow = (orgId: string, cycleId: string) =>
   post<OwnerSendOutcome>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/send`);
+
+// ── INC-C8-MAIL-001: conciliación, vista previa y versiones del correo del dueño ──
+export type OwnerDayCoverageState = "WORKED" | "REST_CONFIRMED" | "ABSENT_CONFIRMED" | "MISSING";
+export type OwnerCoverage = {
+  cycleId: string;
+  cycleDate: string;
+  timeZone: string;
+  days: string[];
+  coverage: {
+    state: "COMPLETE" | "INCOMPLETE" | "NO_RECORDS" | "CONFIRMED_ZERO";
+    expectedWorkerDays: number;
+    workedWorkerDays: number;
+    confirmedOffWorkerDays: number;
+    missingWorkerDays: number;
+    workers: { workerRef: string; displayName: string; workedSeconds: number; days: { dayKey: string; state: OwnerDayCoverageState; workedSeconds: number }[] }[];
+    missing: { workerRef: string; dayKey: string }[];
+  } | null;
+  declarations: { id: string; dayKey: string; kind: "REST" | "ABSENT"; workerRef: string | null }[];
+  totalWorkedSeconds: number;
+  incompleteReasons: string[];
+  approvable: boolean;
+};
+export const fetchOwnerCoverage = (orgId: string, cycleId: string) => request<OwnerCoverage>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/coverage`);
+export const declareOwnerDay = (orgId: string, cycleId: string, input: { dayKey: string; kind: "REST" | "ABSENT"; workerRef: string | null; reason: string | null }) =>
+  post<{ declarationId: string }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/day-declarations`, input);
+export const voidOwnerDayDeclaration = (orgId: string, cycleId: string, declarationId: string, reason: string) =>
+  post<{ declarationId: string; voided: true }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/day-declarations/${seg(declarationId)}/void`, { reason });
+export type OwnerEmailPreview = {
+  ok: true;
+  kind: "weekly" | "reminder" | "correction";
+  subject: string;
+  text: string;
+  html: string;
+  attachments: { filename: string; contentType: string; bytes: number }[];
+  manifestSha256: string;
+  coverageState: string | null;
+  incompleteReasons: string[];
+  approvable: boolean;
+  wouldHold: boolean;
+};
+export const previewOwnerEmail = (orgId: string, cycleId: string, correctionReason: string | null) =>
+  post<OwnerEmailPreview>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/email-preview`, correctionReason ? { correctionReason } : {});
+export const sendOwnerCorrection = (orgId: string, cycleId: string, correctionReason: string) =>
+  post<OwnerSendOutcome>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/send`, { correctionReason });
+export const reopenOwnerTimesheet = (orgId: string, cycleId: string, reason: string) =>
+  post<{ ok: true; cycleId: string }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/reopen-timesheet`, { reason });
+export type OwnerSendVersion = {
+  sendSeq: number;
+  kind: "weekly" | "reminder" | "correction";
+  manifestSha256: string;
+  previousManifestSha256: string | null;
+  correctionReason: string | null;
+  subject: string;
+  textRedacted: string;
+  bodySha256: string;
+  coverageState: string | null;
+  createdByUserId: string | null;
+  createdAt: string;
+};
 export const pauseOwnerCycleReminders = (orgId: string, cycleId: string) =>
   post<{ cycleId: string; paused: true }>(`${ownerReviewBase(orgId)}/${seg(cycleId)}/pause-reminders`);
 export const postOwnerCycleNotice = (orgId: string, cycleId: string, body: string) =>

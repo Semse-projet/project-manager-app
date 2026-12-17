@@ -227,6 +227,8 @@ function setup(options: { deliver?: boolean } = {}) {
     },
   };
   store.entries.push(entry("te1", "w1", "2026-12-11T12:00:00.000Z", 8), entry("te2", "w2", "2026-12-14T12:00:00.000Z", 7.5));
+  // INC-C8-MAIL-001: la semana anterior también tiene horas; una semana vacía ya no se puede aprobar.
+  store.entries.push(entry("te0", "w1", "2026-12-04T13:00:00.000Z", 6));
   return { store, sent, deps: { store, mailer, webBaseUrl: BASE } };
 }
 
@@ -253,7 +255,10 @@ test("crear el ciclo: solo jueves, días del plan dentro de viernes a jueves y h
     prepareNewCycle({ cycleDate: CYCLE, plan: [{ day: "2026-12-18", start: "07:00" }, { day: "2026-12-18", start: "08:00" }] }, beforeEmail),
     { ok: false, reason: "PLAN_DAY_DUPLICATED" },
   );
-  assert.deepEqual(prepareNewCycle({ cycleDate: "2026-11-05", plan: [] }, beforeEmail), { ok: false, reason: "CYCLE_ALREADY_PAST" });
+  // Una semana pasada con plan no se crea; sin plan y dentro de 60 días sí (conciliación, INC-C8-MAIL-001).
+  assert.deepEqual(prepareNewCycle({ cycleDate: "2026-11-05", plan: [{ day: "2026-11-06", start: "07:00" }] }, beforeEmail), { ok: false, reason: "CYCLE_ALREADY_PAST" });
+  assert.deepEqual(prepareNewCycle({ cycleDate: "2026-10-01", plan: [] }, beforeEmail), { ok: false, reason: "CYCLE_ALREADY_PAST" });
+  assert.equal(prepareNewCycle({ cycleDate: "2026-12-10", plan: [] }, new Date("2026-12-19T12:00:00.000Z")).ok, true);
   const ok = prepareNewCycle({ cycleDate: CYCLE, plan: [{ day: "2026-12-21", start: "06:30" }, { day: "2026-12-18", start: "07:00" }] }, beforeEmail) as AnyRecord;
   assert.equal(ok.ok, true);
   assert.equal(ok.firstSendAt.toISOString(), atEmail.toISOString(), "el primer correo sale el jueves a las 12:00");
@@ -278,7 +283,8 @@ test("correo del jueves: enlaces nuevos, sin respaldo de Gmail, adjunto y próxi
   assert.equal(mail.to, "owner@example.com");
   assert.equal(mail.allowFallback, false);
   assert.equal(mail.idempotencyKey, `owner-review/${id}/weekly/0`);
-  assert.equal(mail.attachments.length, 1);
+  // JSONL técnico + CSV legible (INC-C8-MAIL-001).
+  assert.deepEqual(mail.attachments.map((file: AnyRecord) => file.contentType), ["application/jsonl", "text/csv"]);
   assert.match(mail.attachments[0].content.split("\n")[0], /timesheet_manifest/);
   // 2 de la planilla + 3 por cada uno de los 2 días del plan + 1 para dejar un aviso a la cuadrilla.
   assert.equal(store.links.length, 9);
@@ -454,7 +460,10 @@ test("solo viajan planillas anteriores pendientes del mismo destinatario; una de
   const html: string = sent[2].html;
   assert.match(html, /semana del 2026-12-03/);
   assert.equal(html.includes("semana del 2026-12-10"), false, "la devuelta no se vuelve a pedir");
-  assert.deepEqual(sent[2].attachments.map((file: AnyRecord) => file.filename), ["planilla-2026-12-03.jsonl", `planilla-${CYCLE}.jsonl`]);
+  assert.deepEqual(
+    sent[2].attachments.filter((file: AnyRecord) => file.filename.endsWith(".jsonl")).map((file: AnyRecord) => file.filename),
+    ["planilla-2026-12-03.jsonl", `planilla-${CYCLE}.jsonl`],
+  );
   const sentEvent = (store.ledger.get(id) as AnyRecord[]).find((row) => Array.isArray(row.payload.includedPreviousCycleIds)) as AnyRecord;
   assert.deepEqual(sentEvent.payload.includedPreviousCycleIds, [oldest]);
 
@@ -762,7 +771,7 @@ test("idioma inglés: el correo, los enlaces y la vista previa salen en inglés;
   assert.ok(text.includes("15.5 hours"));
   assert.ok(text.includes("nothing is approved unless you tap a button"));
   assert.equal(/[áéíóúñ¿]|Planilla|planilla|Hola/.test(`${sent[0].subject}\n${text}`), false, "sin restos en español");
-  assert.deepEqual((sent[0].attachments as AnyRecord[]).map((file) => file.filename), ["timesheet-2026-12-17.jsonl"]);
+  assert.deepEqual((sent[0].attachments as AnyRecord[]).map((file) => file.filename), ["timesheet-2026-12-17.jsonl", "timesheet-2026-12-17.csv"]);
 
   const token = tokenFor(sent[0].html, "Approve the timesheet");
   const preview = (await previewOwnerLink(deps, token, new Date("2026-12-17T18:00:00.000Z"))) as AnyRecord;

@@ -41,6 +41,7 @@ import {
   type Tone
 } from "../module-surface/ui";
 import { CrewManualHoursSection } from "./CrewManualHoursSection";
+import { TimesheetReconciliationSection } from "./TimesheetReconciliationSection";
 
 /**
  * Manager side of the owner's weekly email confirmation.
@@ -841,6 +842,15 @@ function CycleDetail({
               )}
             </section>
             <CrewManualHoursSection orgId={orgId} cycleId={cycleId} timesheetDays={(cycle.progress?.timesheet ?? []).map((day) => day.day)} />
+            <TimesheetReconciliationSection
+              orgId={orgId}
+              cycleId={cycleId}
+              ownerEmail={cycle.ownerEmail}
+              sentCount={cycle.sentCount}
+              timesheetAnswered={(cycle.progress?.timesheet ?? []).some((day) => day.state !== "PENDING")}
+              versions={cycle.versions ?? []}
+              onChanged={() => setReloadKey((key) => key + 1)}
+            />
             <section>
               <h3 style={{ ...sectionTitle, display: "flex", alignItems: "center", gap: 6 }}>
                 <Mail size={14} aria-hidden /> Idioma del correo

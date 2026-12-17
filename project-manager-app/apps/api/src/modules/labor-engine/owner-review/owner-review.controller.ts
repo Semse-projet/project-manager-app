@@ -54,6 +54,15 @@ const manualHoursSchema = z.object({
   breakMinutes: z.number().int().min(0).max(600).default(0),
 });
 const voidManualHoursSchema = z.object({ reason: z.string().trim().min(3).max(300) });
+// INC-C8-MAIL-001
+const sendSchema = z.object({ correctionReason: z.string().trim().min(3).max(500).optional() }).optional();
+const reopenSchema = z.object({ reason: z.string().trim().min(3).max(500) });
+const dayDeclarationSchema = z.object({
+  dayKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  kind: z.enum(["REST", "ABSENT"]),
+  workerRef: z.string().trim().min(1).max(80).nullable(),
+  reason: z.string().trim().max(300).nullable().optional(),
+});
 const referralRespondSchema = z.object({ token: z.string().trim().min(20).max(200), response: z.enum(["accept", "decline", "opt_out"]) });
 
 /**
@@ -100,10 +109,86 @@ export class OrgOwnerReviewController {
   @RequirePermissions("org:labor:manage")
   @RateLimitTier("invite", { limit: 10 })
   @TenantCapability("fieldops.owner-review")
-  async send(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string) {
+  async send(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
+    const input = parseWithSchema(sendSchema, body ?? undefined);
     const requestId = resolveRequestId(req.headers ?? {});
-    const data = await this.ownerReview.sendNow(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), requestId);
+    const data = await this.ownerReview.sendNow(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), requestId, {
+      correctionReason: input?.correctionReason ?? null,
+    });
+    return ok(requestId, data);
+  }
+
+  /** Vista previa del correo que saldría ahora. POST para que el motivo no quede en la URL; no cambia nada. */
+  @Post("cycles/:cycleId/email-preview")
+  @HttpCode(200)
+  @RequirePermissions("org:labor:manage")
+  @RateLimitTier("invite", { limit: 60 })
+  @TenantCapability("fieldops.owner-review")
+  async emailPreview(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(sendSchema, body ?? undefined);
+    const data = await this.ownerReview.previewEmail(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input?.correctionReason ?? null);
+    return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+
+  @Post("cycles/:cycleId/reopen-timesheet")
+  @HttpCode(200)
+  @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
+  async reopen(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(reopenSchema, body);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.reopenTimesheet(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), input.reason, requestId);
+    return ok(requestId, data);
+  }
+
+  @Get("cycles/:cycleId/coverage")
+  @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
+  async coverage(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string) {
+    const actor = resolveRequestContext(req);
+    const data = await this.ownerReview.getCoverage(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId));
+    return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+
+  @Get("cycles/:cycleId/day-declarations")
+  @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
+  async dayDeclarations(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string) {
+    const actor = resolveRequestContext(req);
+    const data = await this.ownerReview.listDayDeclarations(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId));
+    return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+
+  @Post("cycles/:cycleId/day-declarations")
+  @RequirePermissions("org:labor:manage")
+  @RateLimitTier("invite", { limit: 60 })
+  @TenantCapability("fieldops.owner-review")
+  async declareDay(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(dayDeclarationSchema, body);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.declareDay(
+      actor,
+      parseWithSchema(idSchema, orgId),
+      parseWithSchema(idSchema, cycleId),
+      { dayKey: input.dayKey, kind: input.kind, workerRef: input.workerRef, reason: input.reason ?? null },
+      requestId,
+    );
+    return ok(requestId, data);
+  }
+
+  @Post("cycles/:cycleId/day-declarations/:declarationId/void")
+  @HttpCode(200)
+  @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
+  async voidDayDeclaration(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Param("declarationId") declarationId: string, @Body() body: unknown) {
+    const actor = resolveRequestContext(req);
+    const input = parseWithSchema(voidManualHoursSchema, body);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.ownerReview.voidDayDeclaration(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId), parseWithSchema(idSchema, declarationId), input.reason, requestId);
     return ok(requestId, data);
   }
 
@@ -134,6 +219,7 @@ export class OrgOwnerReviewController {
   @Post("cycles/:cycleId/welcome-note")
   @HttpCode(200)
   @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
   async welcomeNote(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const input = parseWithSchema(welcomeNoteSchema, body);
@@ -145,6 +231,7 @@ export class OrgOwnerReviewController {
   @Post("cycles/:cycleId/email-locale")
   @HttpCode(200)
   @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
   async emailLocale(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const input = parseWithSchema(emailLocaleSchema, body);
@@ -167,6 +254,7 @@ export class OrgOwnerReviewController {
 
   @Get("cycles/:cycleId/manual-hours")
   @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
   async manualHours(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string) {
     const actor = resolveRequestContext(req);
     const data = await this.ownerReview.getManualHours(actor, parseWithSchema(idSchema, orgId), parseWithSchema(idSchema, cycleId));
@@ -176,6 +264,7 @@ export class OrgOwnerReviewController {
   @Post("cycles/:cycleId/manual-hours")
   @RequirePermissions("org:labor:manage")
   @RateLimitTier("invite", { limit: 60 })
+  @TenantCapability("fieldops.owner-review")
   async recordManualHours(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const input = parseWithSchema(manualHoursSchema, body);
@@ -187,6 +276,7 @@ export class OrgOwnerReviewController {
   @Post("cycles/:cycleId/manual-hours/:entryId/void")
   @HttpCode(200)
   @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
   async voidManualHours(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Param("entryId") entryId: string, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const input = parseWithSchema(voidManualHoursSchema, body);
@@ -198,6 +288,7 @@ export class OrgOwnerReviewController {
   @Post("cycles/:cycleId/roster")
   @RequirePermissions("org:labor:manage")
   @RateLimitTier("invite", { limit: 30 })
+  @TenantCapability("fieldops.owner-review")
   async addRosterWorker(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
     const input = parseWithSchema(rosterWorkerSchema, body);
@@ -209,6 +300,7 @@ export class OrgOwnerReviewController {
   @Post("cycles/:cycleId/roster/:rosterWorkerId/remove")
   @HttpCode(200)
   @RequirePermissions("org:labor:manage")
+  @TenantCapability("fieldops.owner-review")
   async removeRosterWorker(@Req() req: Req_, @Param("orgId") orgId: string, @Param("cycleId") cycleId: string, @Param("rosterWorkerId") rosterWorkerId: string) {
     const actor = resolveRequestContext(req);
     const requestId = resolveRequestId(req.headers ?? {});

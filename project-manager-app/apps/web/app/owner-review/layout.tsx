@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { OWNER_PAGE_PALETTE } from "../../components/owner-review/ownerPagePalette";
 
 export const metadata: Metadata = {
   title: "Revisión semanal",
@@ -8,5 +9,5 @@ export const metadata: Metadata = {
 };
 
 export default function OwnerReviewLayout({ children }: { children: ReactNode }) {
-  return <div style={{ minHeight: "100vh", background: "var(--bg)", color: "var(--ink)" }}>{children}</div>;
+  return <div style={OWNER_PAGE_PALETTE}>{children}</div>;
 }

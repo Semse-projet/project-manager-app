@@ -20,7 +20,7 @@ type Preview = {
   orgName: string;
   ownerFirstName: string;
   cycleDate: string;
-  timesheet: { periodLabel: string; workerCount: number; totalHoursLabel: string; complete: boolean; overdue: boolean } | null;
+  timesheet: { periodLabel: string; workerCount: number; totalHoursLabel: string; complete: boolean; overdue: boolean; approvable?: boolean; coverageState?: string | null } | null;
   planDay: { day: string; dayLabel: string; startLabel: string } | null;
   startOptions: string[] | null;
   notice: { body: string; from: string; acknowledged: boolean } | { maxLength: number } | null;
@@ -44,6 +44,7 @@ type Copy = {
   workers: string;
   hours: string;
   incomplete: string;
+  blocked: string;
   overdue: string;
   start: string;
   noticeFrom: (name: string) => string;
@@ -70,6 +71,7 @@ const COPY: Record<Locale, Copy> = {
     workers: "Trabajadores",
     hours: "Horas",
     incomplete: "Faltan registros de algún día; revisa antes de aprobar.",
+    blocked: "Esta planilla está incompleta: falta información de algún trabajador o día. No se puede aprobar hasta que el encargado la complete. Puedes devolverla con un comentario desde el correo.",
     overdue: "Ya pasó la hora pedida para responder, pero todavía puedes hacerlo.",
     start: "entrada",
     noticeFrom: (name) => `Aviso de ${name}`,
@@ -113,6 +115,7 @@ const COPY: Record<Locale, Copy> = {
     workers: "Workers",
     hours: "Hours",
     incomplete: "Some days are missing entries; please review before approving.",
+    blocked: "This timesheet is incomplete: information is missing for some worker or day. It can't be approved until the crew manager completes it. You can send it back with a comment from the email.",
     overdue: "The requested reply time has passed, but you can still answer.",
     start: "start",
     noticeFrom: (name) => `Notice from ${name}`,
@@ -246,6 +249,7 @@ export default function OwnerReviewPage() {
       const { status, data } = await post<{ ok: boolean; reason?: string; action?: string }>("act", body);
       if (status === 429) return setState({ kind: "error", message: copy.busy });
       if (!data || !data.ok) {
+        if (data?.reason === "TIMESHEET_INCOMPLETE") return setState({ kind: "error", message: copy.blocked });
         return setState({ kind: "error", message: data?.reason === "SUPERSEDED_MANIFEST" ? copy.superseded : copy.invalid });
       }
       setState({ kind: "done", message: copy.done[state.preview.action] ?? copy.done["plan.confirm_all"] });
@@ -258,6 +262,7 @@ export default function OwnerReviewPage() {
 
   return (
     <main style={{ maxWidth: 520, margin: "0 auto", padding: "32px 16px", display: "grid", gap: 16 }}>
+      <div style={{ padding: "10px 14px", borderRadius: 10, background: "var(--accent)", color: "#ffffff", fontWeight: 700 }}>SEMSEproject</div>
       {state.kind === "loading" ? <p style={{ color: "var(--muted)" }}>{copy.checking}</p> : null}
       {state.kind === "error" ? (
         <section role="alert" style={card}>
@@ -285,7 +290,11 @@ export default function OwnerReviewPage() {
               <dd style={{ margin: 0 }}>{state.preview.timesheet.totalHoursLabel}</dd>
             </dl>
           ) : null}
-          {state.preview.timesheet && !state.preview.timesheet.complete ? (
+          {state.preview.action === "timesheet.approve" && state.preview.timesheet?.approvable === false ? (
+            <p role="alert" style={{ margin: 0, padding: "10px 12px", borderLeft: "4px solid var(--warn)", background: "#fff7ed", color: "#7c2d12", fontSize: 14 }}>
+              {copy.blocked}
+            </p>
+          ) : state.preview.timesheet && !state.preview.timesheet.complete ? (
             <span style={{ fontSize: 13, color: "var(--warn, #b45309)" }}>{copy.incomplete}</span>
           ) : null}
           {state.preview.timesheet?.overdue ? (
@@ -346,7 +355,11 @@ export default function OwnerReviewPage() {
               </select>
             </label>
           ) : null}
-          <button type="submit" disabled={busy} style={button(true)}>
+          <button
+            type="submit"
+            disabled={busy || (state.preview.action === "timesheet.approve" && state.preview.timesheet?.approvable === false)}
+            style={button(true)}
+          >
             {busy ? copy.sending : actionTitle(state.preview, copy)}
           </button>
           <span style={{ fontSize: 12, color: "var(--muted)", textAlign: "center" }}>

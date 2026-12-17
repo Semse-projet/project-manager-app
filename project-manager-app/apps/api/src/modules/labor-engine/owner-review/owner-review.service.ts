@@ -11,7 +11,7 @@ import { EmailService } from "../../../infrastructure/email/email.service.js";
 import { SemseLoggerService } from "../../../infrastructure/observability/semse-logger.service.js";
 import { PrismaService } from "../../../infrastructure/prisma/prisma.service.js";
 import { NotificationsService } from "../../notifications/notifications.service.js";
-import { isValidTimeZone } from "../labor-summary-timezone.js";
+import { calendarDayKey, isValidTimeZone } from "../labor-summary-timezone.js";
 import { isOwnerEmailApprovalEnabled } from "./owner-review.flags.js";
 import { OwnerReviewRepository } from "./owner-review.repository.js";
 import {
@@ -27,6 +27,9 @@ import {
   type ActInput,
   type FlowDeps,
   type OwnerReviewMailer,
+  cycleCoverage,
+  previewCycleEmail,
+  reopenTimesheet,
 } from "./owner-review-flow.js";
 import { normalizeOwnerEmail } from "./owner-referral.js";
 import { verifyLedgerChain } from "./owner-review-ledger.js";
@@ -191,10 +194,11 @@ export class OwnerReviewService {
   async getCycle(actor: OwnerReviewActor, orgId: string, cycleId: string) {
     this.assertEnabled();
     await this.requireCycle(actor, orgId, cycleId);
-    const [view, extras, businessIdentity] = await Promise.all([
+    const [view, extras, businessIdentity, versions] = await Promise.all([
       this.repository.managerView(cycleId),
       this.repository.noticesAndInvitation(cycleId),
       this.repository.latestBusinessIdentityCheck(actor.tenantId, cycleId),
+      this.repository.listSendSnapshots(cycleId),
     ]);
     if (!view) throw new NotFoundException();
     const progress = view.row.progressJson as unknown as CycleProgress;
@@ -222,6 +226,8 @@ export class OwnerReviewService {
       invitationKeyConfigured: resolveOwnerReferralHashKey() !== null,
       businessIdentity,
       businessIdentityKeyConfigured: resolveBusinessIdentityHashKey() !== null,
+      // Versiones enviadas: copias inmutables con los tokens tachados (INC-C8-MAIL-001).
+      versions,
       ledger: {
         entries: view.ledger.map((entry) => ({ seq: entry.seq, eventName: entry.eventName, actor: entry.actor, occurredAt: entry.occurredAt })),
         integrity: verifyLedgerChain(view.ledger),
@@ -229,10 +235,14 @@ export class OwnerReviewService {
     };
   }
 
-  async sendNow(actor: OwnerReviewActor, orgId: string, cycleId: string, requestId: string) {
+  /**
+   * Manda ahora. Con `correctionReason` es una versión corregida: reemplaza la anterior, queda
+   * como copia inmutable y no cambia el horario de los jueves de otros ciclos.
+   */
+  async sendNow(actor: OwnerReviewActor, orgId: string, cycleId: string, requestId: string, options: { correctionReason?: string | null } = {}) {
     this.assertEnabled();
     await this.requireCycle(actor, orgId, cycleId);
-    const outcome = await sendCycleEmail(this.deps(), cycleId, new Date());
+    const outcome = await sendCycleEmail(this.deps(), cycleId, new Date(), { correctionReason: options.correctionReason ?? undefined, actorUserId: actor.userId });
     if (!outcome.ok) {
       if (outcome.reason === "NOT_FOUND") throw new NotFoundException();
       if (outcome.reason === "CONFLICT") throw new ConflictException("CYCLE_CHANGED");
@@ -244,6 +254,97 @@ export class OwnerReviewService {
       delivered: outcome.delivered,
     });
     return outcome;
+  }
+
+  /** Vista previa exacta del correo que saldría ahora (tokens tachados). No escribe ni envía. */
+  async previewEmail(actor: OwnerReviewActor, orgId: string, cycleId: string, correctionReason?: string | null) {
+    this.assertEnabled();
+    await this.requireCycle(actor, orgId, cycleId);
+    const preview = await previewCycleEmail(this.deps(), cycleId, new Date(), { correctionReason: correctionReason ?? undefined });
+    if (!preview.ok) {
+      if (preview.reason === "NOT_FOUND") throw new NotFoundException();
+      throw new UnprocessableEntityException(preview.reason);
+    }
+    return preview;
+  }
+
+  /** Reabre una planilla aprobada o devuelta para corregirla; la aprobación anterior queda en el registro. */
+  async reopenTimesheet(actor: OwnerReviewActor, orgId: string, cycleId: string, reason: string, requestId: string) {
+    this.assertEnabled();
+    await this.requireCycle(actor, orgId, cycleId);
+    const outcome = await reopenTimesheet({ store: this.repository }, cycleId, { reason }, new Date());
+    if (!outcome.ok) {
+      if (outcome.reason === "NOT_FOUND") throw new NotFoundException();
+      if (outcome.reason === "CONFLICT") throw new ConflictException("CYCLE_CHANGED");
+      throw new UnprocessableEntityException(outcome.reason);
+    }
+    await this.record(actor, orgId, "owner_review.timesheet_reopened", cycleId, requestId, { reasonLength: reason.trim().length });
+    return outcome;
+  }
+
+  /** Cobertura en vivo del período del ciclo: quién trabajó, qué falta y qué está declarado. */
+  async getCoverage(actor: OwnerReviewActor, orgId: string, cycleId: string) {
+    this.assertEnabled();
+    await this.requireCycle(actor, orgId, cycleId);
+    const view = await cycleCoverage(this.repository, cycleId, new Date());
+    if (!view) throw new NotFoundException();
+    return view;
+  }
+
+  /** Descanso o ausencia de un día sin horas. No borra ni tapa horas registradas. */
+  async declareDay(
+    actor: OwnerReviewActor,
+    orgId: string,
+    cycleId: string,
+    input: { dayKey: string; kind: "REST" | "ABSENT"; workerRef: string | null; reason: string | null },
+    requestId: string,
+  ) {
+    const cycle = await this.cycleForHours(actor, orgId, cycleId);
+    const today = calendarDayKey(new Date(), cycle.timeZone);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.dayKey) || input.dayKey > today) throw new UnprocessableEntityException("INVALID_DAY");
+    const oldest = calendarDayKey(new Date(Date.now() - MAX_BACKDATE_DAYS * 86_400_000), cycle.timeZone);
+    if (input.dayKey < oldest) throw new UnprocessableEntityException("TOO_OLD");
+    if (input.kind === "ABSENT" && !input.workerRef) throw new UnprocessableEntityException("ABSENCE_NEEDS_WORKER");
+    if (input.workerRef) {
+      const def = cycleDefinition(cycle.cycleDate, cycle.timeZone);
+      const known = await this.repository.expectedWorkers(cycle, new Date(def.timesheetFrom.getTime() - MAX_BACKDATE_DAYS * 86_400_000), new Date(Date.now() + 1));
+      if (!known.some((worker) => worker.workerRef === input.workerRef)) throw new UnprocessableEntityException("WORKER_NOT_IN_CREW");
+    }
+    const approved = await this.repository.approvedTimesheetDays(cycle.tenantId, cycle.orgId, cycle.crewId);
+    if (approved.has(input.dayKey)) throw new UnprocessableEntityException("DAY_ALREADY_APPROVED");
+    const result = await this.repository.recordDayDeclaration({
+      tenantId: cycle.tenantId,
+      orgId: cycle.orgId,
+      crewId: cycle.crewId,
+      dayKey: input.dayKey,
+      kind: input.kind,
+      workerRef: input.workerRef,
+      reason: input.reason?.trim() || null,
+      declaredBy: actor.userId,
+    });
+    if (!result.ok) throw new ConflictException(result.reason);
+    // El motivo no va al registro de auditoría; solo el día, el tipo y si es de toda la cuadrilla.
+    await this.record(actor, orgId, "owner_review.day_declared", cycleId, requestId, { crewId: cycle.crewId, dayKey: input.dayKey, kind: input.kind, wholeCrew: input.workerRef === null, declarationId: result.id });
+    return { declarationId: result.id };
+  }
+
+  async listDayDeclarations(actor: OwnerReviewActor, orgId: string, cycleId: string) {
+    const cycle = await this.cycleForHours(actor, orgId, cycleId);
+    const today = calendarDayKey(new Date(), cycle.timeZone);
+    const oldest = calendarDayKey(new Date(Date.now() - (MAX_BACKDATE_DAYS + 1) * 86_400_000), cycle.timeZone);
+    return { cycleId, declarations: await this.repository.listDayDeclarations(cycle.tenantId, cycle.orgId, cycle.crewId, oldest, today) };
+  }
+
+  async voidDayDeclaration(actor: OwnerReviewActor, orgId: string, cycleId: string, declarationId: string, reason: string, requestId: string) {
+    const cycle = await this.cycleForHours(actor, orgId, cycleId);
+    const found = await this.repository.findDayDeclaration(cycle.tenantId, cycle.orgId, cycle.crewId, declarationId);
+    if (!found) throw new NotFoundException("DECLARATION_NOT_FOUND");
+    const approved = await this.repository.approvedTimesheetDays(cycle.tenantId, cycle.orgId, cycle.crewId);
+    if (approved.has(found.dayKey)) throw new UnprocessableEntityException("DAY_ALREADY_APPROVED");
+    const voided = await this.repository.voidDayDeclaration(cycle.tenantId, cycle.orgId, cycle.crewId, declarationId, actor.userId, reason);
+    if (!voided) throw new NotFoundException("DECLARATION_NOT_FOUND");
+    await this.record(actor, orgId, "owner_review.day_declaration_voided", cycleId, requestId, { crewId: cycle.crewId, dayKey: found.dayKey, declarationId });
+    return { declarationId, voided: true };
   }
 
   async pauseReminders(actor: OwnerReviewActor, orgId: string, cycleId: string, requestId: string) {

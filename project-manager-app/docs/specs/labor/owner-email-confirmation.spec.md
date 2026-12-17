@@ -236,3 +236,35 @@ Problema: la planilla solo cuenta `TimeEntry` creadas por cada trabajador desde 
 - Riesgo conocido: si un trabajador registra sus horas en el Time Tracker y además el encargado las registra aquí, se cuentan dos veces. La pantalla lo advierte; no hay cruce automático entre las dos fuentes.
 - Auditoría: `owner_review.roster_worker_added`, `owner_review.roster_worker_removed`, `owner_review.manual_hours_recorded` (día, número de trabajadores, minutos netos, ids) y `owner_review.manual_hours_voided`. Ninguna guarda nombres.
 - Pantalla: sección «Horas registradas por el encargado» en el detalle del ciclo.
+
+## 14. v0.9 (PROPUESTA, INC-C8-MAIL-001): planilla vacía, cobertura y versión corregida
+
+Estado: **PROPUESTA en PR borrador; requiere aprobación del propietario antes de fusionar.** No cambia flags, Railway ni datos reales.
+
+Incidente: el 17-dic-2026 el ciclo semanal de Circle 8 envió al dueño una planilla del 10 al 16 de diciembre con «0 trabajadores, 0.0 horas», botón de aprobar y sin plan, aunque el encargado declara 3 trabajadores × 10 h los días 10, 11 y 12.
+
+Causa raíz verificada en código (categoría F del informe): `reconciliation-manifest.ts` solo marcaba la planilla incompleta por problemas de las filas (`REVISIONS_UNAVAILABLE`, `OPEN_ENTRIES`, `DURATION_MISMATCH`). Un corte sin filas salía `complete = true`, con enlace de aprobar, y el correo mostraba el cero como si fuera un hecho. El plan vacío se omitía sin decirlo. La causa de datos (por qué no había filas del 10 al 12) queda **UNVERIFIED** hasta leer producción en modo solo lectura.
+
+Cambios:
+
+- Cobertura de la planilla (`timesheet-coverage.ts`): por trabajador esperado (miembros de la cuadrilla y trabajadores sin cuenta activos en el día) y por día del corte, cada celda es `WORKED`, `REST_CONFIRMED`, `ABSENT_CONFIRMED` o `MISSING`. Estado global: `COMPLETE`, `INCOMPLETE`, `NO_RECORDS` o `CONFIRMED_ZERO`. Las horas registradas ganan sobre una declaración.
+- Manifiesto v2 (`MANIFEST_SCHEMA_VERSION = 2`): la cabecera lleva `coverage` (estado, conteos, días faltantes y declaraciones por id). Motivos que bloquean la aprobación: `NO_RECORDS`, `DAYS_WITHOUT_RECORDS`, `OPEN_ENTRIES`. Un corte sin filas y sin cobertura calculada también es `NO_RECORDS`.
+- Con un motivo bloqueante el correo no lleva enlace de aprobar, solo el de devolver; dice qué días faltan y explica que no se puede aprobar todavía. Un enlace de aprobar antiguo responde `TIMESHEET_INCOMPLETE` y la página lo explica.
+- El envío programado de un corte `NO_RECORDS` se retiene (`HELD_INCOMPLETE`, evento `owner_review.send_held_incomplete`, `nextSendAt = null`). El encargado puede enviarlo a mano.
+- Declaraciones de día (`CrewDayDeclaration`, migración `20261217180000_owner_review_reconciliation`, solo crea tablas): el encargado marca un día como descanso de toda la cuadrilla o ausencia de un trabajador. No se editan: se anulan con motivo. Un día ya aprobado no admite declaraciones.
+- Historial en cada correo: el corte actual y los dos cierres anteriores (estado aprobado, devuelto, pendiente, incompleto, sin registros), y aparte los cierres más antiguos sin resolver. Nota fija: «los pagos se hacen fuera de SEMSE».
+- Plan vacío: el correo dice explícitamente que no hay plan para la semana.
+- Versión corregida: `reopen-timesheet` (motivo obligatorio) devuelve la planilla a pendiente; el envío con `correctionReason` es tipo `correction`, con asunto «Corrected version», motivo, cambios de horas por trabajador frente a la versión anterior y nueva aprobación. Los enlaces anteriores se revocan al enviar. Reintento (mismo contenido), reenvío (mismo manifiesto, nuevo `sendSeq`) y versión corregida (manifiesto nuevo) quedan separados.
+- Instantánea inmutable de cada envío (`OwnerReviewSendSnapshot`): `sendSeq`, tipo, `manifestSha256`, JSONL, `previousManifestSha256`, motivo de corrección, asunto, texto con los tokens tapados (`#t=[redacted]`), `bodySha256`, estado de cobertura y autor.
+- Vista previa del correo sin enviar (`email-preview`) y cobertura en vivo (`coverage`) para el encargado.
+- Adjuntos legibles: además del JSONL, un CSV de la planilla (con protección contra inyección de fórmulas). PDF/Excel quedan para una decisión aparte.
+- Ciclos atrasados: se puede crear un ciclo de hasta 60 días atrás solo con el plan vacío, para enviar la planilla de un corte pasado (por ejemplo el del 10-dic).
+- Rutas nuevas del encargado (todas `org:labor:manage`, detrás del flag): `POST cycles/:id/email-preview`, `POST cycles/:id/reopen-timesheet`, `GET cycles/:id/coverage`, `GET|POST cycles/:id/day-declarations`, `POST cycles/:id/day-declarations/:declarationId/void`. `POST cycles/:id/send` acepta `{ correctionReason }`.
+- Capacidad de inquilino: todas las rutas del controlador del encargado llevan `@TenantCapability("fieldops.owner-review")`, también las de horas manuales, lista de trabajadores, nota de bienvenida e idioma que no la tenían. **Esto amplía la tabla aprobada en `tenant-capability-policy.spec.md` §13.2 y requiere el OK del propietario.**
+- Página del dueño: paleta clara fija (`ownerPagePalette.ts`) en `/owner-review` y `/owner-invitation`. Antes heredaba el tema oscuro por defecto y `--panel`/`--soft` no existían, así que la tarjeta quedaba blanca con letra casi blanca.
+
+Fuera de alcance: las 110 horas pagadas por otro proyecto (no hay modelo de pagos; se quedan fuera del cálculo y se citan solo como historial), envío real de la versión corregida a Circle 8, asistencia de Prometeo (solo evaluación documental), PDF.
+
+Eventos nuevos en `EVENT_CATALOG.md`: `owner_review.send_held_incomplete`, `owner_review.timesheet_reopened`, `owner_review.day_declared`, `owner_review.day_declaration_voided`.
+
+Pruebas: `apps/api/test/owner-review-inc-c8.test.ts` (AC-01…AC-18 con datos ficticios).

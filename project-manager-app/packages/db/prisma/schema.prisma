@@ -389,6 +389,57 @@ model CrewManualHours {
   @@index([rosterWorkerId, status, startedAt])
 }
 
+// INC-C8-MAIL-001: lo que el encargado declara de un día sin horas. La ausencia de registros no es
+// cero horas: un día solo cuenta como "no se trabajó" si alguien lo declaró. No se edita: una
+// corrección anula la fila (VOIDED) y registra otra, con responsable y motivo.
+model CrewDayDeclaration {
+  id             String    @id @default(cuid())
+  tenantId       String
+  orgId          String
+  crewId         String
+  /// Día de calendario, YYYY-MM-DD en la zona del ciclo.
+  dayKey         String
+  /// REST = descanso de toda la cuadrilla o del trabajador; ABSENT = el trabajador no vino.
+  kind           String
+  /// null = toda la cuadrilla. Si no, el workerRef del manifiesto (userId o crew-worker:<id>).
+  workerRef      String?
+  reason         String?
+  declaredBy     String
+  status         String    @default("RECORDED") // RECORDED | VOIDED
+  voidedAt       DateTime?
+  voidedBy       String?
+  voidReason     String?
+  createdAt      DateTime  @default(now())
+
+  @@index([tenantId, orgId, crewId, status, dayKey])
+}
+
+// INC-C8-MAIL-001: copia inmutable de cada versión enviada (o retenida) del correo del dueño.
+// Nunca se actualiza el contenido: una corrección es otra fila con su motivo y la huella anterior.
+// El texto se guarda con los tokens de los enlaces tachados.
+model OwnerReviewSendSnapshot {
+  id                     String   @id @default(cuid())
+  tenantId               String
+  orgId                  String
+  cycleId                String
+  sendSeq                Int
+  /// weekly | reminder | correction
+  kind                   String
+  manifestSha256         String
+  manifestJsonl          String
+  previousManifestSha256 String?
+  correctionReason       String?
+  subject                String
+  textRedacted           String
+  bodySha256             String
+  coverageState          String?
+  createdByUserId        String?
+  createdAt              DateTime @default(now())
+
+  @@unique([cycleId, sendSeq])
+  @@index([tenantId, orgId, cycleId])
+}
+
 // Enlace de un solo uso del correo del dueño. Solo se guarda el hash del token.
 model OwnerApprovalLink {
   id             String           @id @default(cuid())

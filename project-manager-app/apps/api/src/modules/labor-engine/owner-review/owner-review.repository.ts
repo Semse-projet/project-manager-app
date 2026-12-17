@@ -20,8 +20,9 @@ import {
 import type { OwnerReferral, ReferralStatus } from "./owner-referral.js";
 import type { BusinessIdentityReport } from "@semse/agents/business-identity";
 import type { BusinessIdentityStore, StoredBusinessIdentityCheck } from "./business-identity.js";
-import { manualHoursToManifestEntry, shiftsOverlap, type ParsedManualHours } from "./crew-manual-hours.js";
+import { manualHoursToManifestEntry, ROSTER_WORKER_PREFIX, shiftsOverlap, type ParsedManualHours } from "./crew-manual-hours.js";
 import { normalizeOwnerLocale, type OwnerEmailLocale } from "./owner-review-locale.js";
+import type { DayDeclaration, ExpectedWorker } from "./timesheet-coverage.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -216,6 +217,114 @@ export class OwnerReviewRepository implements OwnerReviewStore {
       if (pending.length >= MAX_PREVIOUS_TIMESHEETS) break;
     }
     return pending;
+  }
+
+  /**
+   * INC-C8-MAIL-001: quién debía trabajar en el período. Miembros con cuenta de la cuadrilla y
+   * trabajadores de la lista del encargado, cada uno solo en los días en que fue parte de ella.
+   */
+  async expectedWorkers(cycle: CycleSnapshot, from: Date, to: Date): Promise<ExpectedWorker[]> {
+    const [members, roster] = await Promise.all([
+      this.prisma.crewMember.findMany({
+        where: { crewId: cycle.crewId, addedAt: { lt: to }, OR: [{ removedAt: null }, { removedAt: { gt: from } }] },
+        select: { userId: true, addedAt: true, removedAt: true },
+      }),
+      this.prisma.crewRosterWorker.findMany({
+        where: { tenantId: cycle.tenantId, orgId: cycle.orgId, crewId: cycle.crewId, addedAt: { lt: to }, OR: [{ removedAt: null }, { removedAt: { gt: from } }] },
+        select: { id: true, displayName: true, addedAt: true, removedAt: true },
+      }),
+    ]);
+    const profiles = members.length
+      ? await this.prisma.userProfile.findMany({ where: { userId: { in: members.map((member) => member.userId) } }, select: { userId: true, displayName: true } })
+      : [];
+    const nameOf = new Map(profiles.map((profile) => [profile.userId, profile.displayName?.trim() || ""]));
+    const window = (addedAt: Date, removedAt: Date | null) => {
+      const start = new Date(Math.max(from.getTime(), addedAt.getTime()));
+      const end = new Date(Math.min(to.getTime(), (removedAt ?? to).getTime()) - 1);
+      return { fromDay: calendarDayKey(start, cycle.timeZone), toDay: calendarDayKey(end, cycle.timeZone) };
+    };
+    return [
+      ...members.map((member) => ({ workerRef: member.userId, displayName: nameOf.get(member.userId) || "", ...window(member.addedAt, member.removedAt) })),
+      ...roster.map((worker) => ({ workerRef: `${ROSTER_WORKER_PREFIX}${worker.id}`, displayName: worker.displayName, ...window(worker.addedAt, worker.removedAt) })),
+    ];
+  }
+
+  async dayDeclarations(cycle: CycleSnapshot, fromDay: string, toDay: string): Promise<DayDeclaration[]> {
+    const rows = await this.prisma.crewDayDeclaration.findMany({
+      where: { tenantId: cycle.tenantId, orgId: cycle.orgId, crewId: cycle.crewId, status: "RECORDED", dayKey: { gte: fromDay, lte: toDay } },
+      orderBy: [{ dayKey: "asc" }, { id: "asc" }],
+      select: { id: true, dayKey: true, kind: true, workerRef: true },
+    });
+    return rows.map((row) => ({ id: row.id, dayKey: row.dayKey, kind: row.kind === "ABSENT" ? "ABSENT" : "REST", workerRef: row.workerRef }));
+  }
+
+  async recentCycles(cycle: CycleSnapshot, limit: number): Promise<CycleSnapshot[]> {
+    const rows = await this.prisma.ownerReviewCycle.findMany({
+      where: { tenantId: cycle.tenantId, orgId: cycle.orgId, crewId: cycle.crewId, ownerEmail: cycle.ownerEmail, cycleDate: { lt: cycle.cycleDate } },
+      orderBy: [{ cycleDate: "desc" }, { createdAt: "desc" }],
+      take: limit,
+      select: { id: true },
+    });
+    const out: CycleSnapshot[] = [];
+    for (const row of rows) {
+      const snapshot = await this.getCycle(row.id);
+      if (snapshot) out.push(snapshot);
+    }
+    return out;
+  }
+
+  async listDayDeclarations(tenantId: string, orgId: string, crewId: string, fromDay: string, toDay: string) {
+    return this.prisma.crewDayDeclaration.findMany({
+      where: { tenantId, orgId, crewId, dayKey: { gte: fromDay, lte: toDay } },
+      orderBy: [{ dayKey: "asc" }, { createdAt: "asc" }],
+      select: { id: true, dayKey: true, kind: true, workerRef: true, reason: true, declaredBy: true, status: true, createdAt: true, voidedAt: true, voidedBy: true, voidReason: true },
+    });
+  }
+
+  /** Una declaración por día y trabajador (o cuadrilla): si ya hay una vigente, no se duplica. */
+  async recordDayDeclaration(input: { tenantId: string; orgId: string; crewId: string; dayKey: string; kind: "REST" | "ABSENT"; workerRef: string | null; reason: string | null; declaredBy: string }): Promise<{ ok: true; id: string } | { ok: false; reason: "ALREADY_DECLARED" }> {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.crewDayDeclaration.findFirst({
+        where: { tenantId: input.tenantId, orgId: input.orgId, crewId: input.crewId, dayKey: input.dayKey, workerRef: input.workerRef, status: "RECORDED" },
+        select: { id: true },
+      });
+      if (existing) return { ok: false as const, reason: "ALREADY_DECLARED" as const };
+      const row = await tx.crewDayDeclaration.create({ data: { ...input }, select: { id: true } });
+      return { ok: true as const, id: row.id };
+    });
+  }
+
+  async findDayDeclaration(tenantId: string, orgId: string, crewId: string, id: string) {
+    return this.prisma.crewDayDeclaration.findFirst({ where: { id, tenantId, orgId, crewId, status: "RECORDED" }, select: { id: true, dayKey: true } });
+  }
+
+  async voidDayDeclaration(tenantId: string, orgId: string, crewId: string, id: string, voidedBy: string, reason: string): Promise<boolean> {
+    const updated = await this.prisma.crewDayDeclaration.updateMany({
+      where: { id, tenantId, orgId, crewId, status: "RECORDED" },
+      data: { status: "VOIDED", voidedAt: new Date(), voidedBy, voidReason: reason },
+    });
+    return updated.count === 1;
+  }
+
+  /** Versiones enviadas del ciclo, de la más vieja a la más nueva. Nunca se modifican. */
+  async listSendSnapshots(cycleId: string) {
+    return this.prisma.ownerReviewSendSnapshot.findMany({
+      where: { cycleId },
+      orderBy: { sendSeq: "asc" },
+      select: {
+        sendSeq: true,
+        kind: true,
+        manifestSha256: true,
+        previousManifestSha256: true,
+        correctionReason: true,
+        subject: true,
+        textRedacted: true,
+        bodySha256: true,
+        coverageState: true,
+        createdByUserId: true,
+        createdAt: true,
+      },
+    });
   }
 
   async findLinkByTokenHash(tokenHash: string): Promise<StoredLink | null> {
@@ -499,6 +608,11 @@ export class OwnerReviewRepository implements OwnerReviewStore {
               },
             });
           }
+          if (commit.snapshot) {
+            const cycleRow = await tx.ownerReviewCycle.findUnique({ where: { id: commit.cycleId }, select: { tenantId: true, orgId: true } });
+            if (!cycleRow) throw new WriteConflict();
+            await tx.ownerReviewSendSnapshot.create({ data: { tenantId: cycleRow.tenantId, orgId: cycleRow.orgId, cycleId: commit.cycleId, ...commit.snapshot } });
+          }
           await this.appendEvents(tx, commit.cycleId, commit.events);
         }
       });
@@ -542,7 +656,12 @@ export class OwnerReviewRepository implements OwnerReviewStore {
       await this.prisma.$transaction(async (tx) => {
         const updated = await tx.ownerReviewCycle.updateMany({
           where: { id: input.cycleId, version: input.expectedVersion },
-          data: { version: { increment: 1 }, progressJson: input.progress as unknown as Prisma.InputJsonValue, nextSendAt: input.nextSendAt },
+          data: {
+            version: { increment: 1 },
+            progressJson: input.progress as unknown as Prisma.InputJsonValue,
+            nextSendAt: input.nextSendAt,
+            ...(input.status ? { status: input.status } : {}),
+          },
         });
         if (updated.count !== 1) throw new WriteConflict();
         await this.appendEvents(tx, input.cycleId, input.events);
