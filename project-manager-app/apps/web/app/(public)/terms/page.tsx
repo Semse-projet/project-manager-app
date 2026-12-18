@@ -11,7 +11,7 @@ const SECTIONS = [
     title: "1. Aceptación de los Términos",
     content: `Al acceder o usar la plataforma SEMSE Project (el "Servicio"), ya sea como cliente o como contratista, aceptas quedar vinculado por estas Condiciones del Servicio. Si no estás de acuerdo con alguno de los términos aquí establecidos, no debes utilizar el Servicio.
 
-Estos términos constituyen un acuerdo legal entre tú y SEMSE Project LLC ("SEMSE", "nosotros", "nuestro"). Nos reservamos el derecho de modificar estos términos en cualquier momento, con notificación previa a los usuarios registrados.`,
+Estos términos constituyen un acuerdo legal entre tú y SEMSEPROJET L.L.C., sociedad de responsabilidad limitada de Florida (Florida document number L25000413368) que opera con el nombre comercial SEMSE Project ("SEMSE", "nosotros", "nuestro"). Nos reservamos el derecho de modificar estos términos en cualquier momento, con notificación previa a los usuarios registrados.`,
   },
   {
     id: "descripcion",
@@ -24,6 +24,7 @@ El Servicio incluye:
 • Herramientas de gestión de proyectos por hitos
 • Sistema de escrow para protección de pagos
 • Módulo de evidencias y documentación
+• Herramientas de operación en campo para empresas: cuadrillas, tareas, registro de horas y parte diario
 • Asistente de IA "Prometeo" para análisis y soporte
 • Herramientas profesionales para contratistas (ProTools)`,
   },
@@ -52,7 +53,9 @@ El Servicio incluye:
 
 4.4 Reembolsos: Los reembolsos se procesan únicamente en los casos previstos en la política de disputas. Los pagos ya liberados al contratista no son reembolsables salvo orden judicial.
 
-4.5 Impuestos: Cada usuario es responsable de declarar y pagar los impuestos que correspondan a sus ingresos obtenidos a través de la plataforma.`,
+4.5 Impuestos: Cada usuario es responsable de declarar y pagar los impuestos que correspondan a sus ingresos obtenidos a través de la plataforma.
+
+4.6 Pagos entre una empresa y sus trabajadores: El escrow descrito en este apartado aplica a la contratación entre clientes y profesionales dentro del Servicio. Cuando una empresa usa SEMSE para organizar a sus trabajadores o cuadrillas (tareas, registro de horas y parte diario), SEMSE no paga salarios ni honorarios, no retiene ni custodia esos fondos y no interviene en ellos. La empresa paga a sus trabajadores por los medios que acuerde con ellos (por ejemplo, cheque, transferencia bancaria, Zelle, Cash App o efectivo), y es la única responsable de esos pagos, de su cálculo y de sus obligaciones laborales y fiscales. Las horas y los partes diarios registrados en SEMSE son información de apoyo para la empresa y no constituyen una nómina ni una orden de pago.`,
   },
   {
     id: "contratistas",
@@ -88,7 +91,7 @@ El Servicio incluye:
   {
     id: "propiedad",
     title: "8. Propiedad Intelectual",
-    content: `8.1 El software, diseño, marca y contenido de SEMSE Project son propiedad exclusiva de SEMSE Project LLC y están protegidos por leyes de propiedad intelectual.
+    content: `8.1 El software, diseño, marca y contenido de SEMSE Project son propiedad exclusiva de SEMSEPROJET L.L.C. y están protegidos por leyes de propiedad intelectual.
 
 8.2 Los usuarios conservan la propiedad de los contenidos que publican (fotos, descripiciones de proyectos, documentos), pero otorgan a SEMSE una licencia no exclusiva para usar ese contenido con el propósito de operar y mejorar el Servicio.
 
@@ -151,14 +154,14 @@ Cualquier disputa relacionada con el Servicio se resolverá mediante arbitraje v
     title: "14. Contacto",
     content: `Si tienes preguntas sobre estas Condiciones del Servicio puedes contactarnos en:
 
-SEMSE Project LLC
+SEMSEPROJET L.L.C. (SEMSE Project)
 Email: legal@semseproject.com
 Web: semseproject.com`,
   },
 ];
 
 export default function TermsPage() {
-  const lastUpdated = "28 de mayo de 2026";
+  const lastUpdated = "6 de diciembre de 2026";
 
   return (
     <main style={{ maxWidth: 860, margin: "0 auto", padding: "48px 24px 80px" }}>
