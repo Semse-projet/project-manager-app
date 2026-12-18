@@ -176,3 +176,7 @@ La unica matriz vigente es `docs/SPEC_INDEX.md`, regenerada con
 3. revisar contratos, tests, delivery metadata y `last_verified`;
 4. detenerse y completar el flujo SDD si el spec está `DRAFT` o `REVIEW`;
 5. no inferir activación desde código, merge, deploy o healthcheck.
+
+## Política de inicio de obra y flujos de pago
+
+La fuente canónica para D1–D7 y los 15 casos es [Inicio de obra y flujos de pago](docs/specs/payments/job-start-payment-flows.spec.md). El inicio siempre exige dos firmas; solo exige fondeo previo en el flujo pactado que lo requiera, al activar Fase B. Contratos anteriores sin flujo: dos firmas. No hay salto de Operaciones. Para el PRO, usar exclusivamente `canStartJob` del backend; nunca consultar ni inferir saldos. Inicio, fondeo y liberación no son lo mismo. Fase A aprobada; B y extensiones no están autorizadas para activación.

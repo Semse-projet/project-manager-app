@@ -62,7 +62,7 @@ type JobTransitionAccess = {
 type JobTransitionAccessRow = {
   clientOrgId: string;
   project: { assignedProOrgId: string | null } | null;
-  contract: { professionalOrgId: string | null } | null;
+  contract: { professionalOrgId: string | null; deletedAt: Date | null } | null;
   reservations: Array<{ professionalOrgId: string | null }>;
 };
 
@@ -467,6 +467,7 @@ export class JobsRepository {
   async getTransitionAccess(input: {
     tenantId: string;
     jobId: string;
+    requireCurrentAssignment?: boolean;
   }): Promise<JobTransitionAccess> {
     const job = (await this.prisma.job.findFirst({
       where: {
@@ -483,7 +484,8 @@ export class JobsRepository {
         },
         contract: {
           select: {
-            professionalOrgId: true
+            professionalOrgId: true,
+            deletedAt: true
           }
         },
         reservations: {
@@ -511,8 +513,8 @@ export class JobsRepository {
       clientOrgId: job.clientOrgId,
       professionalOrgId:
         job.project?.assignedProOrgId ??
-        job.contract?.professionalOrgId ??
-        job.reservations[0]?.professionalOrgId ??
+        (input.requireCurrentAssignment && job.contract?.deletedAt ? null : job.contract?.professionalOrgId) ??
+        (input.requireCurrentAssignment ? null : job.reservations[0]?.professionalOrgId) ??
         null
     };
   }

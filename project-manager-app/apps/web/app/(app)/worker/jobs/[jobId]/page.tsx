@@ -17,7 +17,7 @@ import {
 import { ErrorState } from "@semse/ui";
 import {
   fetchJob,
-  fetchJobEscrow,
+  fetchJobStartReadiness,
   fetchJobMilestones,
   fetchJobEvidence,
   mutateMilestone,
@@ -27,6 +27,7 @@ import { JobDisputeHistory } from "../../../../components/disputes/JobDisputeHis
 import { NotificationBanner } from "../../../../components/notifications/NotificationBanner";
 import { EvidenceChecklistCard } from "@/components/semse/EvidenceChecklistCard";
 import { ActionErrorBanner, RetryButton } from "../../../../components/feedback/ActionErrorBanner";
+import { useLanguage } from "@/lib/language-context";
 import { normalizeMilestoneStatus } from "@/lib/milestone-status";
 import { ProjectTwin } from "@/components/projects/twin/ProjectTwin";
 
@@ -118,11 +119,13 @@ function EvidenceIcon({ kind }: { kind: string }) {
 export default function WorkerJobDetailPage() {
   const params = useParams<{ jobId: string }>();
   const jobId = params?.jobId ?? "";
+  const { language } = useLanguage();
+  const en = language === "en";
 
   const [job,        setJob]        = useState<JobDetail | null>(null);
   const [milestones, setMilestones] = useState<JobMilestone[]>([]);
   const [evidence,   setEvidence]   = useState<JobEvidence[]>([]);
-  const [escrow,     setEscrow]     = useState<Record<string, unknown> | null>(null);
+  const [startReadiness, setStartReadiness] = useState<{ jobId: string; allowed: boolean } | null>(null);
   const [loading,    setLoading]    = useState(true);
   const [error,      setError]      = useState<string | null>(null);
   // Errores de acciones: se muestran sobre el contenido sin ocultar la página
@@ -136,17 +139,20 @@ export default function WorkerJobDetailPage() {
     if (!jobId) return;
     setLoading(true);
     setError(null);
+    setStartReadiness(null);
     try {
-      const [jobResult, milestonesResult, evidenceResult, escrowResult] = await Promise.all([
+      const [jobResult, milestonesResult, evidenceResult] = await Promise.all([
         fetchJob(jobId),
         fetchJobMilestones(jobId),
         fetchJobEvidence(jobId).catch(() => [] as Record<string, unknown>[]),
-        fetchJobEscrow(jobId).catch(() => null),
       ]);
       setJob(jobResult as unknown as JobDetail);
       setMilestones(milestonesResult);
       setEvidence(evidenceResult);
-      setEscrow(escrowResult);
+      if (jobResult.status === "accepted" || jobResult.status === "awarded") {
+        const allowed = await fetchJobStartReadiness(jobId).catch(() => null);
+        if (allowed !== null) setStartReadiness({ jobId, allowed });
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "No se pudo cargar el trabajo.");
     } finally {
@@ -157,14 +163,15 @@ export default function WorkerJobDetailPage() {
   useEffect(() => { void load(); }, [load]);
 
   const handleStartJob = async () => {
-    if (pendingAction) return;
+    if (pendingAction || startReadiness?.jobId !== jobId || !startReadiness.allowed) return;
     setPendingAction("start-job");
     setActionError(null);
     try {
       await transitionJobStatus(jobId, "in_progress");
       await load();
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : "No se pudo iniciar el trabajo. Inténtalo de nuevo.");
+    } catch {
+      await load();
+      setActionError(en ? "Could not start the work. Check its current status and try again." : "No se pudo iniciar el trabajo. Revisa su estado e inténtalo de nuevo.");
     } finally {
       setPendingAction(null);
     }
@@ -188,14 +195,15 @@ export default function WorkerJobDetailPage() {
 
   const normalizedStatus = asString(job?.status) ?? "posted";
   const jobStatusMeta = JOB_STATUS_META[normalizedStatus] ?? JOB_STATUS_META.posted;
-  const escrowStatus = String(escrow?.status ?? "").toUpperCase();
-  const escrowFunded = escrowStatus === "FUNDED" || escrowStatus === "ACTIVE";
+  const readiness = startReadiness?.jobId === jobId ? startReadiness.allowed : null;
+  const firstStart = normalizedStatus === "accepted" || normalizedStatus === "awarded";
+  const acceptedGuide = readiness === true
+    ? { label: en ? "Ready to start" : "Todo listo para iniciar", detail: en ? "You can start the work." : "Ya puedes iniciar el trabajo.", tone: "var(--ok)" }
+    : readiness === false
+      ? { label: en ? "Not ready to start" : "Aún no puedes iniciar", detail: en ? "Review the contract and check again." : "Revisa el contrato y vuelve a comprobar.", tone: "var(--violet)" }
+      : { label: en ? "Could not verify start status" : "No pudimos comprobar si puedes iniciar", detail: en ? "Try checking again." : "Vuelve a intentarlo.", tone: "var(--violet)" };
 
-  const acceptedGuide = escrowFunded
-    ? { label: "Escrow fondeado — puedes iniciar el trabajo", detail: "Los fondos ya están protegidos. Presiona 'Iniciar trabajo' cuando estés listo.", tone: "var(--ok)" }
-    : { label: "Aceptado — espera el fondeo del escrow", detail: "El cliente debe fondear el escrow antes de que puedas comenzar. Te notificaremos cuando esté listo.", tone: "var(--violet)" };
-
-  const nextAction = normalizedStatus === "accepted"
+  const nextAction = firstStart
     ? acceptedGuide
     : (WORKER_NEXT_ACTION[normalizedStatus] ?? null);
 
@@ -264,24 +272,18 @@ export default function WorkerJobDetailPage() {
               <div>
                 <strong style={{ fontSize: "14px", color: nextAction.tone, display: "block", marginBottom: "2px" }}>{nextAction.label}</strong>
                 <span style={{ fontSize: "12px", color: "var(--muted)" }}>{nextAction.detail}</span>
-                {normalizedStatus === "accepted" && escrowFunded ? (
+                {firstStart ? (
                   <div style={{ marginTop: 10 }}>
                     <button
                       onClick={() => void handleStartJob()}
-                      disabled={pendingAction !== null}
-                      style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 10, border: "none", background: "var(--ok)", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", opacity: pendingAction ? 0.7 : 1 }}
+                      disabled={pendingAction !== null || readiness !== true}
+                      style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 10, border: "none", background: "var(--ok)", color: "#fff", fontSize: 12, fontWeight: 700, cursor: readiness === true ? "pointer" : "not-allowed", opacity: readiness !== true || pendingAction ? 0.6 : 1 }}
                     >
-                      {pendingAction === "start-job" ? "Iniciando…" : "Iniciar trabajo"}
+                      {pendingAction === "start-job" ? (en ? "Starting…" : "Iniciando…") : (en ? "Start work" : "Iniciar trabajo")}
                     </button>
-                  </div>
-                ) : normalizedStatus === "accepted" && !escrowFunded ? (
-                  <div style={{ marginTop: 10 }}>
-                    <button
-                      disabled
-                      style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 10, border: "1px solid var(--border)", background: "transparent", color: "var(--muted)", fontSize: 12, fontWeight: 700, cursor: "not-allowed", opacity: 0.6 }}
-                    >
-                      Esperando fondeo del cliente
-                    </button>
+                    {readiness !== true && <button type="button" onClick={() => void load()} disabled={pendingAction !== null}>
+                      {en ? "Check again" : "Volver a comprobar"}
+                    </button>}
                   </div>
                 ) : null}
                 {normalizedStatus === "in_progress" ? (

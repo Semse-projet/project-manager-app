@@ -49,6 +49,20 @@ export class JobsController {
     return ok(resolveRequestId(req.headers ?? {}), toVisibleJob(job));
   }
 
+  @Get(":jobId/start-readiness")
+  @RequirePermissions("jobs:read")
+  async startReadiness(@Req() req: { headers?: Record<string, unknown> }, @Param("jobId") jobId: string) {
+    const actor = resolveRequestContext(req);
+    const data = await this.jobsService.startReadiness({
+      tenantId: actor.tenantId,
+      orgId: actor.orgId,
+      userId: actor.userId,
+      roles: actor.roles,
+      jobId,
+    });
+    return ok(resolveRequestId(req.headers ?? {}), data);
+  }
+
   @Get(":jobId/agent-signals")
   @RequirePermissions("jobs:read")
   async agentSignals(@Req() req: { headers?: Record<string, unknown> }, @Param("jobId") jobId: string) {

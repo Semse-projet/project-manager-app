@@ -49,9 +49,14 @@ export function EvidenceChecklistCard({
         signal: controller.signal,
         body: JSON.stringify({ milestoneTitle, trade, locale: effectiveLocale }),
       });
-      const json = await resp.json() as { data: Checklist };
+      const json = await resp.json() as { data?: Checklist } | null;
       if (controller.signal.aborted) return;
-      if (resp.ok && json.data) setResponse({ locale: effectiveLocale, payload: json.data });
+      if (resp.ok && json?.data &&
+          typeof json.data.milestoneTitle === "string" && typeof json.data.disputeRisk === "string" &&
+          Array.isArray(json.data.required) && json.data.required.every(item => item &&
+            typeof item.label === "string" && typeof item.kind === "string" && typeof item.description === "string")) {
+        setResponse({ locale: effectiveLocale, payload: json.data });
+      }
       else setError(true);
     } catch { if (!controller.signal.aborted) setError(true); }
     finally { if (!controller.signal.aborted) setLoading(false); }
