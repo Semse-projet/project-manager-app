@@ -22,6 +22,7 @@ test-results/
 **/artifacts/evidence/playwright/report.json
 **/artifacts/evidence/playwright/*.json
 coverage/
+!apps/web/app/api/**/coverage/
 .nyc_output/
 apps/api/skills/.curator_state.json
 _governance/
