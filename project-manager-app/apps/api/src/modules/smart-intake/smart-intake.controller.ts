@@ -20,6 +20,8 @@ import { resolveRequestId } from "../../common/request-id.js";
 import { SatellitesService } from "../satellites/satellites.service.js";
 import { SmartIntakeService } from "./smart-intake.service.js";
 import { categoryNeedsConfirmation, getAccuracyDetail } from "./smart-intake.logic.js";
+import { withMultiTrade } from "./smart-intake-multitrade.js";
+import { lineItemsSchema } from "./smart-intake-multitrade.schema.js";
 
 const analyzeSchema = z.object({
   intakeId: z.string().min(1).optional(),
@@ -30,6 +32,8 @@ const analyzeSchema = z.object({
   modality: z.enum(["on_site", "remote", "hybrid"]).optional(),
   city: z.string().optional(),
   urgency: z.enum(["low", "medium", "high", "urgent"]).optional(),
+  /** Optional structured line items; adds an additive `multiTrade` block to the response. */
+  lineItems: lineItemsSchema.optional(),
 });
 
 const answerSchema = z.object({
@@ -137,7 +141,7 @@ export class SmartIntakeController {
     });
 
     const detail = getAccuracyDetail(result.intake);
-    return ok(resolveRequestId(req.headers ?? {}), {
+    const response = {
       intakeId: result.intake.id,
       detectedCategory: result.intake.detectedCategory,
       categoryConfidence: result.intake.categoryConfidence,
@@ -153,7 +157,8 @@ export class SmartIntakeController {
       estimateUnlocked: result.estimateUnlocked,
       voicePrompt: result.voicePrompt,
       status: result.intake.status,
-    });
+    };
+    return ok(resolveRequestId(req.headers ?? {}), withMultiTrade(response, parsed.data.lineItems));
   }
 
   @Patch(":id/answer")

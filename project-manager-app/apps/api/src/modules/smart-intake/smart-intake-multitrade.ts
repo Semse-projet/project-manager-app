@@ -26,6 +26,15 @@ export type SourceLineItem = {
   unit: string | null;
   status: LineItemStatus;
   group?: string;
+  /** Origin of the line (e.g. a document reference or file id). Passed through untouched. */
+  source?: string;
+};
+
+/** A source line plus the trade it was assigned to. Every input line yields exactly one of these. */
+export type ClassifiedLine = SourceLineItem & {
+  trade: TradeKey;
+  /** Smart Intake category the trade maps to, or null when the engine has no category for it. */
+  intakeCategory: SmartIntakeCategory | null;
 };
 
 /** Trades with a Smart Intake category, plus scope buckets that have no category today. */
@@ -51,6 +60,8 @@ export type TradeBucket = {
 export type ExcludedLine = SourceLineItem & { trade: TradeKey };
 
 export type MultiTradeClassification = {
+  /** Flat list in input order: every source line once, with its trade and original data. */
+  lines: ClassifiedLine[];
   trades: TradeBucket[];
   /** Struck-out lines: kept for traceability, never priced. */
   excluded: ExcludedLine[];
@@ -105,9 +116,11 @@ export function classifyLineItemsMultiTrade(lines: readonly SourceLineItem[]): M
   const excluded: ExcludedLine[] = [];
   const open: SourceLineItem[] = [];
   const unclassified: SourceLineItem[] = [];
+  const flat: ClassifiedLine[] = [];
 
   for (const line of lines) {
     const trade = classifyLineItemTrade(line.description);
+    flat.push({ ...line, trade, intakeCategory: CATEGORY_OF[trade] ?? null });
 
     if (line.status === "excluded") {
       excluded.push({ ...line, trade });
@@ -140,6 +153,7 @@ export function classifyLineItemsMultiTrade(lines: readonly SourceLineItem[]): M
     .map((bucket) => bucket.intakeCategory);
 
   return {
+    lines: flat,
     trades,
     excluded,
     open,
@@ -154,4 +168,119 @@ export function classifyLineItemsMultiTrade(lines: readonly SourceLineItem[]): M
       unclassified: unclassified.length,
     },
   };
+}
+
+// ── Integrity ────────────────────────────────────────────────────────────────
+
+export type IntegrityIssue = {
+  code: "line_lost" | "line_duplicated" | "line_altered" | "unit_total_mismatch" | "duplicate_source_id" | "count_mismatch";
+  message: string;
+};
+
+export type ClassificationIntegrity = { ok: boolean; issues: IntegrityIssue[] };
+
+const lineKey = (l: SourceLineItem): string =>
+  JSON.stringify([l.item, l.page, l.source ?? null, l.description, l.quantity, l.unit, l.status, l.group ?? null]);
+
+const idKey = (l: SourceLineItem): string => JSON.stringify([l.source ?? null, l.page, l.item]);
+
+function multiset(keys: string[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const k of keys) m.set(k, (m.get(k) ?? 0) + 1);
+  return m;
+}
+
+/**
+ * Verifies that a classification neither lost, duplicated nor altered any source line, and that the
+ * per-unit quantity totals of the included lines are conserved. Also reports source ids that appear more
+ * than once in the input (a data problem, not a classifier fault).
+ */
+export function verifyClassificationIntegrity(
+  input: readonly SourceLineItem[],
+  result: MultiTradeClassification,
+): ClassificationIntegrity {
+  const issues: IntegrityIssue[] = [];
+  const strip = (l: ClassifiedLine | ExcludedLine | SourceLineItem): SourceLineItem => {
+    const { item, page, description, quantity, unit, status, group, source } = l as SourceLineItem;
+    return { item, page, description, quantity, unit, status, ...(group !== undefined ? { group } : {}), ...(source !== undefined ? { source } : {}) };
+  };
+
+  const expected = multiset(input.map(lineKey));
+  const placements: Array<[string, SourceLineItem[]]> = [
+    ["lines", result.lines.map(strip)],
+    ["trades+excluded+open+unclassified", [
+      ...result.trades.flatMap((b) => b.items),
+      ...result.excluded.map(strip),
+      ...result.open,
+      ...result.unclassified,
+    ]],
+  ];
+  for (const [where, placed] of placements) {
+    if (placed.length !== input.length) {
+      issues.push({ code: "count_mismatch", message: `${where}: ${placed.length} lines placed for ${input.length} source lines` });
+    }
+    const got = multiset(placed.map(lineKey));
+    for (const [k, n] of expected) {
+      const g = got.get(k) ?? 0;
+      if (g < n) issues.push({ code: "line_lost", message: `${where}: line missing ${k}` });
+      if (g > n) issues.push({ code: "line_duplicated", message: `${where}: line duplicated ${k}` });
+    }
+    for (const k of got.keys()) {
+      if (!expected.has(k)) issues.push({ code: "line_altered", message: `${where}: line not present in the source ${k}` });
+    }
+  }
+
+  const totals = (ls: readonly SourceLineItem[]): Record<string, number> => {
+    const t: Record<string, number> = {};
+    for (const l of ls) if (l.status === "included" && l.quantity !== null && l.unit) t[l.unit] = round2((t[l.unit] ?? 0) + l.quantity);
+    return t;
+  };
+  const before = totals(input);
+  const after = totals(result.trades.flatMap((b) => b.items).concat(result.unclassified));
+  for (const unit of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (Math.abs((before[unit] ?? 0) - (after[unit] ?? 0)) > 0.011) {
+      issues.push({ code: "unit_total_mismatch", message: `unit ${unit}: source ${before[unit] ?? 0} vs classified ${after[unit] ?? 0}` });
+    }
+  }
+
+  const seen = new Set<string>();
+  const dup = new Set<string>();
+  for (const l of input) { const k = idKey(l); if (seen.has(k)) dup.add(k); seen.add(k); }
+  for (const k of dup) issues.push({ code: "duplicate_source_id", message: `source id repeated in the input: ${k}` });
+
+  return { ok: issues.length === 0, issues };
+}
+
+// ── API response (additive) ───────────────────────────────────────────────────
+
+export type MultiTradeResponse = {
+  isMultiTrade: boolean;
+  counts: MultiTradeClassification["counts"];
+  /** Smart Intake categories found in the lines, most lines first. Informational: scoring is unchanged. */
+  suggestedCategories: SmartIntakeCategory[];
+  trades: Array<{ trade: TradeKey; intakeCategory: SmartIntakeCategory | null; lineCount: number; totalsByUnit: Record<string, number>; pages: number[] }>;
+  /** Every source line once, in input order, with its trade and original data. */
+  lines: ClassifiedLine[];
+  integrity: ClassificationIntegrity;
+};
+
+/** Pure: builds the optional `multiTrade` block of the analyze response. Prices nothing, persists nothing. */
+export function buildMultiTradeResponse(lines: readonly SourceLineItem[]): MultiTradeResponse {
+  const result = classifyLineItemsMultiTrade(lines);
+  return {
+    isMultiTrade: result.isMultiTrade,
+    counts: result.counts,
+    suggestedCategories: result.categoriesByLineCount,
+    trades: result.trades.map((b) => ({ trade: b.trade, intakeCategory: b.intakeCategory, lineCount: b.items.length, totalsByUnit: b.totalsByUnit, pages: b.pages })),
+    lines: result.lines,
+    integrity: verifyClassificationIntegrity(lines, result),
+  };
+}
+
+/** Adds the `multiTrade` block to an analyze response only when line items were sent; otherwise returns `base` untouched. */
+export function withMultiTrade<T extends object>(
+  base: T,
+  lineItems: readonly SourceLineItem[] | undefined,
+): T | (T & { multiTrade: MultiTradeResponse }) {
+  return lineItems ? { ...base, multiTrade: buildMultiTradeResponse(lineItems) } : base;
 }
