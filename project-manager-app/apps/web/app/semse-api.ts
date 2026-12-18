@@ -1250,6 +1250,30 @@ export async function publishDailyReport(reportId: string): Promise<{ status: st
   return mutateSemse(`/api/semse/daily-reports/${reportId}/publish`, {});
 }
 
+/** T-11: revisión del dueño hecha fuera de SEMSE; siempre «declarada por» quien la registra. */
+export type ExternalReviewMethod = "IN_PERSON" | "PHONE" | "PAPER" | "EMAIL";
+export type ExternalReviewView = {
+  reportId: string;
+  method: ExternalReviewMethod;
+  reviewedOn: string;
+  reviewerLabel: string;
+  note: string | null;
+  declaredByUserId: string;
+  contentHash: string;
+  declaredAt: string;
+};
+
+export async function fetchExternalReview(reportId: string): Promise<ExternalReviewView | null> {
+  return fetchSemse<ExternalReviewView | null>(`/api/semse/daily-reports/${reportId}/external-review`);
+}
+
+export async function declareExternalReview(
+  reportId: string,
+  input: { method: ExternalReviewMethod; reviewedOn: string; reviewerLabel: string; note?: string }
+): Promise<ExternalReviewView> {
+  return mutateSemse(`/api/semse/daily-reports/${reportId}/external-review`, input);
+}
+
 export type TaskAllocationView = {
   allocationId: string;
   taskTitle: string | null;
