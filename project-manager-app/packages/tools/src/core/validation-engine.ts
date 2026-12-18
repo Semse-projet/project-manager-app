@@ -68,6 +68,28 @@ export function collect(...results: (ValidationIssue | null)[]): ValidationIssue
   return results.filter((r): r is ValidationIssue => r !== null);
 }
 
+const COST_SUMMARY_COMPONENTS = ["materials", "labor", "overhead", "profit", "semseFee", "taxes", "total"] as const;
+
+/**
+ * Output-side invariant: every component of a cost summary must be a finite, non-negative number.
+ * Input validation alone cannot catch an engine that derives a component by subtraction (a "plug"
+ * figure) and goes negative; without this check such a result is reported as valid.
+ */
+export function costSummaryIssues(costs: Partial<Record<(typeof COST_SUMMARY_COMPONENTS)[number], number>>): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  for (const key of COST_SUMMARY_COMPONENTS) {
+    const value = costs[key];
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+      issues.push({
+        field: `costs.${key}`,
+        severity: "error" as ValidationSeverity,
+        message: `El componente de costo "${key}" no es un monto finito y no negativo (${String(value)}).`,
+      });
+    }
+  }
+  return issues;
+}
+
 export function isValid(issues: ValidationIssue[]): boolean {
   return !issues.some((i) => i.severity === "error");
 }

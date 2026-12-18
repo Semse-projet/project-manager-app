@@ -1,5 +1,6 @@
-import { collect, isValid, oneOf, range, warn } from "../core/validation-engine.js";
+import { collect, costSummaryIssues, isValid, oneOf, range, warn } from "../core/validation-engine.js";
 import { buildCostSummary, material, materialTotal } from "../core/cost-engine.js";
+import { buildCostBreakdown, pricingConfigIssues, type PricingConfig } from "../core/cost-guard.js";
 import { computeRisk, factor } from "../core/risk-engine.js";
 import { buildMilestones } from "../core/milestone-engine.js";
 import { estimateLabor } from "../core/labor-engine.js";
@@ -44,6 +45,12 @@ export type CleaningInput = {
   mode: ToolMode;
   prices?: MaterialPriceMap;
   location?: LocationMultipliers;
+  /**
+   * Optional pricing configuration (margin, overhead, contingency, equipment, transport, offered price).
+   * It feeds the cost breakdown and the below-cost guard only; the original calculated price
+   * (`costs.total`) is never changed by it.
+   */
+  pricing?: PricingConfig;
 };
 
 const SERVICE_TYPES = ["standard", "deep", "move_inout", "post_construction", "commercial"] as const;
@@ -194,9 +201,20 @@ export function calculateCleaning(input: CleaningInput): SemseToolResult {
     ],
   });
 
+  // Materials are only real material lines. Previously the materials slot was a plug figure
+  // (`mats + adders + baseLabor - labor.totalCost`) that went negative whenever the crew-hour
+  // estimate exceeded the per-sqft service charge (e.g. -$105 on a ~250 sqft post-construction job).
+  // Now materials are exactly the material lines and the per-sqft service charge is priced as
+  // labor. The direct cost (materials + labor) is identical to the old formula for every input,
+  // so quoted totals do not change; only the split is now truthful. Whether the quote should be
+  // floored at the crew-hour estimate (labor.totalCost) is a pricing-policy decision: instead of
+  // changing prices silently, we surface it as a warning below.
+  const serviceCharge = baseLabor + bathroomAdder + addOnTotal;
+  const laborCost     = serviceCharge;
+
   const costs = buildCostSummary(
-    materialTotal(mats) + bathroomAdder + addOnTotal + baseLabor - labor.totalCost,
-    labor.totalCost,
+    materialTotal(mats),
+    laborCost,
     {
       overhead:       0.10,
       profit:         0.18,
@@ -205,6 +223,48 @@ export function calculateCleaning(input: CleaningInput): SemseToolResult {
       perUnitDivisor: squareFt || 1,
     }
   );
+
+  // Output invariant: an engine result with a negative/non-finite cost component must not be valid.
+  issues.push(...costSummaryIssues(costs));
+  if (labor.totalCost > serviceCharge) {
+    issues.push(warn(
+      "costs.labor",
+      `El costo laboral estimado por horas ($${labor.totalCost.toFixed(2)}) supera el cargo por tarifa ($${serviceCharge.toFixed(2)}); el precio actual usa el cargo por tarifa.`,
+      "Revisar tarifa por pie² / horas mínimas antes de cotizar.",
+    ));
+  }
+
+  // ── cost breakdown + below-cost guard ─────────────────────────────────────
+  // Direct labor is the crew-hour estimate (what the crew costs), not the per-sqft service charge
+  // (which is a price component). `costs.*` keeps the original calculated price for audit.
+  // Double-counting check: `labor.totalCost` is never added to `costs.total` (only `serviceCharge` is),
+  // and materials are exactly the material lines, so no cost is counted twice in the price. One
+  // possible overlap remains and is NOT changed silently: the carpet/disinfection add-on charges
+  // (priced in `addOnTotal`) and their supply lines in `mats` may both include the same supplies.
+  const costBreakdown = buildCostBreakdown({
+    laborCost: labor.totalCost,
+    materials: materialTotal(mats),
+    originalCalculatedPrice: costs.total,
+    originalTaxes: costs.taxes,
+    originalPlatformFee: costs.semseFee,
+    platformFeeRate: 0.05,
+    taxRate: 0.07,
+    defaults: { marginRate: 0.18, overheadRate: 0.10 },
+    pricing: input.pricing,
+  });
+  issues.push(...pricingConfigIssues(input.pricing));
+  if (costBreakdown.guard.status === "critical_below_direct_cost") {
+    // Critical but not an input-validity error: `isValid` keeps meaning "inputs are valid and the output is
+    // well formed" (a large share of ordinary inputs price below crew cost, see tests). Approval is blocked
+    // through `safeToProceed` and `costBreakdown.guard.autoApprovalBlocked`.
+    issues.push(warn(
+      "pricing.belowDirectCost",
+      costBreakdown.guard.reasons[0],
+      `Precio mínimo para el margen configurado: $${costBreakdown.bottomUpPrice.toFixed(2)}. No aprobar automáticamente.`,
+    ));
+  } else if (costBreakdown.guard.status !== "ok") {
+    issues.push(warn("pricing.margin", costBreakdown.guard.reasons[0], `Precio mínimo para el margen configurado: $${costBreakdown.bottomUpPrice.toFixed(2)}.`));
+  }
 
   // ── risk ─────────────────────────────────────────────────────────────────
   const risk = computeRisk(
@@ -512,12 +572,15 @@ export function calculateCleaning(input: CleaningInput): SemseToolResult {
     recurringPricing,
     safeToProceed: {
       canEstimate:           squareFt > 0,
-      canPublish:            readinessScore.score >= 40,
-      canCreateBuildOpsPlan: milestones.length > 0 && evidence.items.length > 0,
-      canCreateContract:     confidenceScore.score >= 65,
+      canPublish:            readinessScore.score >= 40 && !costBreakdown.guard.autoApprovalBlocked,
+      canCreateBuildOpsPlan: milestones.length > 0 && evidence.items.length > 0 && !costBreakdown.guard.autoApprovalBlocked,
+      canCreateContract:     confidenceScore.score >= 65 && !costBreakdown.guard.autoApprovalBlocked,
       canRequestPayment:     false,
-      reasons:               readinessScore.blockers,
+      reasons:               costBreakdown.guard.autoApprovalBlocked
+        ? [...readinessScore.blockers, costBreakdown.guard.reasons[0]]
+        : readinessScore.blockers,
     },
+    costBreakdown,
     algorithmTrace,
     inspectionGate,
     hiddenDamageAssessment: hiddenDamage,

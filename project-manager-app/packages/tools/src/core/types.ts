@@ -254,4 +254,6 @@ export type SemseToolResult = {
   inspectionGate?: import("./extended-metrics.js").InspectionGate;
   /** Algorithm trace for auditing and learning */
   algorithmTrace?: import("./extended-metrics.js").AlgorithmTrace;
+  /** Explicit direct/indirect/margin breakdown + below-cost guard (cleaning engine). */
+  costBreakdown?: import("./cost-guard.js").CostBreakdown;
 };
