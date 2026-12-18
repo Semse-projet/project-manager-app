@@ -1,5 +1,6 @@
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import type { AdminTabParamList } from "./types";
+import { TAB_ICONS } from "./tabIcons";
 import AdminDashboardScreen from "../screens/admin/AdminDashboardScreen";
 import AdminDisputesStackNavigator from "./AdminDisputesStackNavigator";
 import AdminLaborOverviewScreen from "../screens/admin/AdminLaborOverviewScreen";
@@ -37,15 +38,15 @@ const Tab = createBottomTabNavigator<AdminTabParamList>();
 export default function AdminTabNavigator() {
   return (
     <Tab.Navigator>
-      <Tab.Screen name="Dashboard" component={AdminDashboardScreen} options={{ title: "SEMSE — Admin" }} />
+      <Tab.Screen name="Dashboard" component={AdminDashboardScreen} options={{ tabBarIcon: TAB_ICONS.dashboard, title: "SEMSE — Admin" }} />
       {/* headerShown: false -- AdminDisputesStackNavigator renders its own per-screen headers, avoiding a double header bar. */}
-      <Tab.Screen name="Disputes" component={AdminDisputesStackNavigator} options={{ title: "Disputas", headerShown: false }} />
-      <Tab.Screen name="Labor" component={AdminLaborOverviewScreen} options={{ title: "Labor Engine" }} />
-      <Tab.Screen name="Users" component={AdminUsersScreen} options={{ title: "Usuarios" }} />
-      <Tab.Screen name="Contractors" component={AdminContractorsScreen} options={{ title: "Contractors" }} />
-      <Tab.Screen name="Trust" component={AdminTrustScreen} options={{ title: "Trust" }} />
-      <Tab.Screen name="Reputation" component={AdminReputationScreen} options={{ title: "Reputación" }} />
-      <Tab.Screen name="Settings" component={AdminSettingsScreen} options={{ title: "Ajustes" }} />
+      <Tab.Screen name="Disputes" component={AdminDisputesStackNavigator} options={{ tabBarIcon: TAB_ICONS.disputes, title: "Disputas", headerShown: false }} />
+      <Tab.Screen name="Labor" component={AdminLaborOverviewScreen} options={{ tabBarIcon: TAB_ICONS.labor, title: "Labor Engine" }} />
+      <Tab.Screen name="Users" component={AdminUsersScreen} options={{ tabBarIcon: TAB_ICONS.users, title: "Usuarios" }} />
+      <Tab.Screen name="Contractors" component={AdminContractorsScreen} options={{ tabBarIcon: TAB_ICONS.contractors, title: "Contractors" }} />
+      <Tab.Screen name="Trust" component={AdminTrustScreen} options={{ tabBarIcon: TAB_ICONS.trust, title: "Trust" }} />
+      <Tab.Screen name="Reputation" component={AdminReputationScreen} options={{ tabBarIcon: TAB_ICONS.reputation, title: "Reputación" }} />
+      <Tab.Screen name="Settings" component={AdminSettingsScreen} options={{ tabBarIcon: TAB_ICONS.settings, title: "Ajustes" }} />
     </Tab.Navigator>
   );
 }

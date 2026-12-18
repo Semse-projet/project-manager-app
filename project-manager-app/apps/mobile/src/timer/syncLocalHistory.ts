@@ -62,6 +62,8 @@ export async function syncLocalHistory(
         startTime,
         endTime,
         breakMinutes: entry.breakMinutes,
+        jobId: entry.jobId ?? undefined,
+        freeProjectId: entry.freeProjectId ?? undefined,
         notes: entry.notes ?? undefined,
         clientEventId: entry.clientEventId ?? entry.id,
       });
