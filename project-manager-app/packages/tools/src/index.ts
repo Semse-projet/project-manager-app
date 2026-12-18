@@ -6,6 +6,7 @@ export * from "./core/material-engine.js";
 export * from "./core/validation-engine.js";
 export * from "./core/risk-engine.js";
 export * from "./core/cost-engine.js";
+export * from "./core/cost-guard.js";
 export * from "./core/milestone-engine.js";
 export * from "./core/evidence-engine.js";
 export * from "./core/export-engine.js";
