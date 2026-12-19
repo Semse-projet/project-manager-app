@@ -19,7 +19,7 @@ const r2 = (n: number): number => Math.round(n * 100) / 100;
 
 /** Classification of each activity into a trade. A label for assignment only; carries no rate. */
 export const DEFAULT_ACTIVITY_TRADES: Record<string, string> = {
-  insulation_r13: "insulation", drywall_lf: "drywall", plastic_protection: "general",
+  insulation_r13: "insulation", drywall_lf: "drywall", protection_plastic: "general",
   baseboard_install: "carpentry", bifold_reset: "carpentry", cabinet_lower: "carpentry", appliance_move: "general",
   trim_mask: "painting", trim_finish: "painting", primer_pva: "painting", wall_paint_2coats: "painting",
 };
@@ -102,6 +102,10 @@ export function comparePricing(input: PricingInput) {
   const { modes } = input;
   for (const [k, v] of Object.entries({ closedPrice: input.closedPrice, dailyRate: input.dailyRate, dayLimit: input.dayLimit, unitMarkup: input.unitMarkup }))
     if (v !== undefined && (!Number.isFinite(v) || v < 0)) throw new RangeError(`${k} must be a non-negative number`);
+  if (input.dayLimit !== undefined && !Number.isSafeInteger(input.dayLimit)) throw new RangeError("dayLimit must be whole days");
+  for (const days of Object.values(input.scheduleDays ?? {})) {
+    if (days !== undefined && (!Number.isSafeInteger(days) || days < 1)) throw new RangeError("scheduleDays must be positive whole days");
+  }
   const dayCost = modes.dailyCost?.total ?? (modes.scenarios[0] ? modes.scenarios[0].directCost / modes.scenarios[0].paidDays : null);
   const complete = modes.scopeStatus === "complete";
   const note = complete ? null : "Alcance incompleto: las cifras cubren solo lo estimado; no son un precio para el proyecto.";
@@ -116,7 +120,22 @@ export function comparePricing(input: PricingInput) {
   const daily = input.dailyRate === undefined ? null : {
     ratePerDay: input.dailyRate, bearsRisk: "client" as const,
     breakEvenRate: dayCost, belowCost: dayCost !== null && input.dailyRate < dayCost,
-    byScenario: modes.scenarios.map((s) => ({ scenario: s.name, days: daysFor(s), billed: r2(input.dailyRate! * daysFor(s)), cost: costFor(s), margin: r2(input.dailyRate! * daysFor(s) - costFor(s)), exceedsLimit: input.dayLimit !== undefined && daysFor(s) > input.dayLimit })),
+    // Simulations only. The cap limits revenue, never the cost of the entire simulated job.
+    byScenario: modes.scenarios.map((s) => {
+      const days = daysFor(s);
+      const cost = costFor(s);
+      const rateCents = Math.round(input.dailyRate! * 100);
+      const withinLimitDays = input.dayLimit === undefined ? null : Math.min(days, input.dayLimit);
+      const billed = withinLimitDays === null ? null : rateCents * withinLimitDays / 100;
+      const full = rateCents * days / 100;
+      return {
+        scenario: s.name, days, cost, billed, margin: billed === null ? null : r2(billed - cost),
+        withinLimitDays, exceedsLimit: input.dayLimit !== undefined && days > input.dayLimit,
+        pendingApprovalDays: days - (withinLimitDays ?? 0),
+        pendingApprovalAmount: r2(full - (billed ?? 0)),
+        ifAllDaysApproved: { billed: full, margin: r2(full - cost) },
+      };
+    }),
     dayLimit: input.dayLimit ?? null,
   };
 
@@ -138,7 +157,7 @@ export function comparePricing(input: PricingInput) {
     scopeStatus: modes.scopeStatus, note, closed, daily, unit,
     guidance: {
       closed: "Transfiere el riesgo de duración al contratista; solo cotizable con alcance completo y sin bloqueos.",
-      daily: "Transfiere el riesgo de duración al cliente; exige tope de jornadas y autorización previa para superarlo.",
+      daily: "Simulación de cobro hasta el límite indicado. Sin límite confirmado, solo se muestra la proyección condicional. Los días adicionales requieren autorización previa.",
       unit: "Reparte el riesgo según cantidades medidas; las partidas sin horas quedan sin precio unitario.",
     },
   };
@@ -153,7 +172,15 @@ export type Question = {
 };
 export type Answers = Record<string, unknown>;
 
-const has = (a: Answers | undefined, id: string): boolean => a !== undefined && a[id] !== undefined && a[id] !== null && a[id] !== "";
+function validAnswer(q: Question, answers?: Answers): boolean {
+  // A free-form answer must never stand in for validation of the underlying schedule.
+  if (q.kind === "validation" || !answers || !Object.hasOwn(answers, q.id)) return false;
+  const v = answers[q.id];
+  if (q.kind === "measurement") return typeof v === "number" && Number.isFinite(v) && v > 0;
+  if (q.kind === "wait_time") return typeof v === "number" && Number.isFinite(v) && v >= 0;
+  if (q.id.startsWith("admin:")) return typeof v === "boolean";
+  return typeof v === "string" && ["include", "exclude", "quote_separately", "incluir", "excluir", "cotizar aparte", "quote separately"].includes(v.trim().toLowerCase());
+}
 
 export function buildQuestionnaire(modes: ModesResult, schedule?: Pick<ScheduleResult, "unknownWaits" | "excluded">, answers?: Answers): { questions: Question[]; answered: number; complete: boolean } {
   const qs: Question[] = [];
@@ -169,7 +196,7 @@ export function buildQuestionnaire(modes: ModesResult, schedule?: Pick<ScheduleR
         text: { es: `Decide cómo tratar «${a.label}»: incluir, excluir o cotizar aparte.`, en: `Decide how to treat "${a.label}": include, exclude or quote separately.` },
         why: { es: "Partida pendiente de decisión; mantiene el alcance incompleto.", en: "Line item awaiting a decision; keeps the scope incomplete." }, unblocks: "scopeStatus" });
     if (a.status === "administrative")
-      add({ id: `admin:${a.activity}`, kind: "decision", required: false, unit: null,
+      add({ id: `admin:${a.activity}`, kind: "decision", required: true, unit: null,
         text: { es: `«${a.label}» es administrativa/abierta. ¿Tiene costo en obra?`, en: `"${a.label}" is administrative/open. Does it carry an on-site cost?` },
         why: { es: "No se puede clasificar sin tu confirmación.", en: "It cannot be classified without your confirmation." }, unblocks: "scopeStatus" });
   }
@@ -182,7 +209,7 @@ export function buildQuestionnaire(modes: ModesResult, schedule?: Pick<ScheduleR
       text: { es: "Una persona responsable debe validar la secuencia, el secado y la disponibilidad del equipo.", en: "A responsible person must validate the sequence, drying and crew availability." },
       why: { es: "Sin validación humana no se permite aprobación definitiva.", en: "Without human validation no definitive approval is allowed." }, unblocks: "approval" });
 
-  const pending = qs.filter((q) => !has(answers, q.id));
+  const pending = qs.filter((q) => !validAnswer(q, answers));
   pending.sort((a, b) => Number(b.required) - Number(a.required));
   return { questions: pending, answered: qs.length - pending.length, complete: pending.every((q) => !q.required) };
 }
@@ -203,7 +230,11 @@ export function validateObservation(o: YieldObservation, tenantId: string): { ok
   if (!tenantId || o.tenantId !== tenantId) reasons.push("otra organización");
   if (!Number.isFinite(o.units) || o.units <= 0) reasons.push("unidades inválidas");
   if (!Number.isFinite(o.personHours) || o.personHours <= 0) reasons.push("horas-persona inválidas");
-  if (!o.timeEntryIds?.length) reasons.push("sin registros de Time Tracker");
+  if (!o.unit?.trim()) reasons.push("sin unidad");
+  if (!Array.isArray(o.timeEntryIds) || !o.timeEntryIds.length || o.timeEntryIds.some((id) => typeof id !== "string" || !id.trim()))
+    reasons.push("sin registros válidos de Time Tracker");
+  else if (new Set(o.timeEntryIds.map((id) => id.trim())).size !== o.timeEntryIds.length)
+    reasons.push("registro de tiempo repetido dentro de la medición");
   if (!o.conditions?.trim()) reasons.push("sin condiciones");
   if (!o.confirmedBy?.trim()) reasons.push("sin confirmación humana");
   return { ok: reasons.length === 0, reasons };
@@ -220,15 +251,36 @@ export function specFromObservations(
 ): { spec: YieldSpec | null; accepted: number; rejected: { index: number; reasons: string[] }[] } {
   const rejected: { index: number; reasons: string[] }[] = [];
   const usable: Observation[] = [];
+  // Deduplicate exact replays. Conflicting allocations cannot be resolved by input order.
+  const owners = new Map<string, string>();
+  const conflicts = new Set<string>();
+  const candidates: { index: number; ids: string[]; key: string; o: YieldObservation }[] = [];
   let unit: string | null = null;
   observations.forEach((o, index) => {
     const reasons = validateObservation(o, tenantId).reasons;
     if (o.activity !== activity) reasons.push("otra actividad");
-    if (unit && o.unit !== unit) reasons.push("unidad distinta");
     if (reasons.length) { rejected.push({ index, reasons }); return; }
+    const ids = o.timeEntryIds.map((id) => id.trim()).sort();
+    const key = JSON.stringify([ids, o.buildOpsTaskId, o.units, o.personHours, o.unit, o.conditions]);
+    for (const id of ids) {
+      if (owners.has(id) && owners.get(id) !== key) conflicts.add(id);
+      owners.set(id, key);
+    }
+    candidates.push({ index, ids, key, o });
+  });
+  const seen = new Set<string>();
+  for (const { index, ids, key, o } of candidates) {
+    if (ids.some((id) => conflicts.has(id))) {
+      rejected.push({ index, reasons: ["asignaciones incompatibles del mismo registro de tiempo"] });
+      continue;
+    }
+    if (seen.has(key)) { rejected.push({ index, reasons: ["medición duplicada"] }); continue; }
+    if (unit && o.unit !== unit) { rejected.push({ index, reasons: ["unidad distinta"] }); continue; }
+    seen.add(key);
     unit = unit ?? o.unit;
     usable.push({ units: o.units, personHours: o.personHours });
-  });
+  }
+  rejected.sort((a, b) => a.index - b.index);
   if (!usable.length) return { spec: null, accepted: 0, rejected };
   const y = yieldFromObservations(usable);
   const calibrated = !!meta.calibrationConfirmedBy?.trim();
