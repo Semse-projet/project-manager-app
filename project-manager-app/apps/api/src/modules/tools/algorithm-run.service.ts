@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 import type { SemseToolResult } from "../../../../../packages/tools/dist/index.js";
 import { ToolsService } from "./tools.service.js";
+import { resolveApprovalFlags, summarizeGuard } from "./approval-flags.js";
 
 type AlgorithmRunContext = {
   tenantId?: string;
@@ -41,6 +42,9 @@ export class AlgorithmRunService {
         algorithmTrace?:  { algorithmVersion?: string };
       };
 
+      const flags = resolveApprovalFlags(result as Parameters<typeof resolveApprovalFlags>[0]);
+      const guard = summarizeGuard(result as Parameters<typeof summarizeGuard>[0]);
+
       await this.prisma.algorithmRun.create({
         data: {
           id:                `arn_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
@@ -60,6 +64,7 @@ export class AlgorithmRunService {
             risk:         { score: result.risk.score, level: result.risk.level },
             warnings:     result.warnings?.slice(0, 10) ?? [],
             isValid:      result.isValid,
+            ...(guard ? { pricingGuard: guard } : {}),
           } as Prisma.InputJsonValue,
           confidenceScore:  extended.confidenceScore?.score ?? null,
           riskScore:        result.risk.score,
@@ -68,9 +73,9 @@ export class AlgorithmRunService {
           priceBandLow:     extended.priceBands ? new Prisma.Decimal(extended.priceBands.low) : null,
           priceBandMid:     extended.priceBands ? new Prisma.Decimal(extended.priceBands.mid) : null,
           priceBandHigh:    extended.priceBands ? new Prisma.Decimal(extended.priceBands.high) : null,
-          canPublish:       extended.safeToProceed?.canPublish ?? true,
-          canCreateBuildOps: extended.safeToProceed?.canCreateBuildOpsPlan ?? false,
-          canCreateContract: extended.safeToProceed?.canCreateContract ?? false,
+          canPublish:       flags.canPublish,
+          canCreateBuildOps: flags.canCreateBuildOps,
+          canCreateContract: flags.canCreateContract,
         },
       });
     } catch (error) {

@@ -47,7 +47,9 @@ export type CostBreakdown = {
   originalCalculatedPrice: number;
   /** Price under evaluation: the offered price if one was given, else the original calculated price. */
   commercialPrice: number;
-  /** Commercial price minus taxes and platform fee, minus direct+indirect+contingency. Can be negative. */
+  /** Net revenue the professional keeps: commercial price minus taxes and platform fee. Can be below cost. */
+  netRevenue: number;
+  /** netRevenue minus (direct + indirect + contingency). Can be negative. */
   realizedMargin: number;
   realizedMarginRate: number | null;
   rates: {
@@ -63,6 +65,11 @@ export type CostBreakdown = {
     transportSource: RateSource;
   };
   guard: {
+    /**
+     * ok = rentabilidad aceptable; below_target = margen inferior al objetivo;
+     * below_full_cost = pérdida sobre costo completo; critical_below_direct_cost = pérdida sobre costo directo
+     * (precio bruto O ingreso neto por debajo del costo directo).
+     */
     status: "ok" | "below_target" | "below_full_cost" | "critical_below_direct_cost";
     autoApprovalBlocked: boolean;
     reasons: string[];
@@ -140,23 +147,30 @@ export function buildCostBreakdown(input: CostBreakdownInput): CostBreakdown {
   const commercialPrice = typeof quoted === "number" && Number.isFinite(quoted) && quoted >= 0 ? quoted : input.originalCalculatedPrice;
 
   // Net revenue the professional keeps: the price minus pass-through taxes and the platform fee.
-  const taxShare = input.originalCalculatedPrice > 0 ? input.originalTaxes / input.originalCalculatedPrice : 0;
-  const feeShare = input.originalCalculatedPrice > 0 ? input.originalPlatformFee / input.originalCalculatedPrice : 0;
-  const netRevenue = commercialPrice * (1 - taxShare - feeShare);
+  // Taxes are a rate on the pre-tax amount (price = preTax × (1 + taxRate)), so they are removed with the
+  // rate, which stays correct when an offered price replaces the calculated one. The platform fee is
+  // fixed by the engine's cost base (not by the offered price), so the original fee amount is kept.
+  const preTaxRevenue = commercialPrice / (1 + input.taxRate);
+  const netRevenue = preTaxRevenue - input.originalPlatformFee;
   const realizedMargin = netRevenue - fullCost;
   const realizedMarginRate = netRevenue > 0 ? realizedMargin / netRevenue : null;
 
   const reasons: string[] = [];
   let status: CostBreakdown["guard"]["status"] = "ok";
-  if (commercialPrice < directCost) {
+  // Half a cent of tolerance: amounts are compared at cent precision, so float noise never flips a status.
+  const EPS = 0.005;
+  if (commercialPrice + EPS < directCost) {
     status = "critical_below_direct_cost";
-    reasons.push(`CRÍTICO: el precio ($${commercialPrice.toFixed(2)}) es inferior al costo directo ($${directCost.toFixed(2)}): se vende con pérdida antes de gastos indirectos.`);
-  } else if (netRevenue < fullCost) {
+    reasons.push(`CRÍTICO: el precio (${commercialPrice.toFixed(2)}) es inferior al costo directo (${directCost.toFixed(2)}): se vende con pérdida antes de gastos indirectos.`);
+  } else if (netRevenue + EPS < directCost) {
+    status = "critical_below_direct_cost";
+    reasons.push(`CRÍTICO: el ingreso neto (${netRevenue.toFixed(2)}, después de impuestos y comisión de plataforma) es inferior al costo directo (${directCost.toFixed(2)}) aunque el precio bruto (${commercialPrice.toFixed(2)}) lo supere.`);
+  } else if (netRevenue + EPS < fullCost) {
     status = "below_full_cost";
     reasons.push(`El ingreso neto ($${netRevenue.toFixed(2)}, sin impuestos ni tarifa de plataforma) no cubre el costo completo ($${fullCost.toFixed(2)}: directo + indirectos + contingencia).`);
-  } else if (commercialPrice < bottomUpPrice) {
+  } else if (netRevenue + EPS < fullCost + profitMargin) {
     status = "below_target";
-    reasons.push(`El precio ($${commercialPrice.toFixed(2)}) queda por debajo del precio mínimo para el margen configurado ($${bottomUpPrice.toFixed(2)}).`);
+    reasons.push(`El ingreso neto (${netRevenue.toFixed(2)}) cubre el costo completo pero no el margen configurado (se requieren ${(fullCost + profitMargin).toFixed(2)}; precio mínimo ${bottomUpPrice.toFixed(2)}).`);
   }
   if (equipment.source === "not_provided") reasons.push("Equipos: no informado (se asume $0; confirmar).");
   if (transport.source === "not_provided") reasons.push("Transporte: no informado (se asume $0; confirmar).");
@@ -176,6 +190,7 @@ export function buildCostBreakdown(input: CostBreakdownInput): CostBreakdown {
     bottomUpPrice: round2(bottomUpPrice),
     originalCalculatedPrice: round2(input.originalCalculatedPrice),
     commercialPrice: round2(commercialPrice),
+    netRevenue: round2(netRevenue),
     realizedMargin: round2(realizedMargin),
     realizedMarginRate: realizedMarginRate === null ? null : Math.round(realizedMarginRate * 10000) / 10000,
     rates: {

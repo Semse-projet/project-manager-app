@@ -5,7 +5,8 @@ import { buildCostSummary, calculateCleaning, pricingConfigIssues } from "../dis
 
 type CleaningArgs = Parameters<typeof calculateCleaning>[0];
 
-// Synthetic post-construction job whose crew-hour labor ($280) exceeds the per-sqft service charge.
+// Synthetic post-construction job. Labor is priced in person-hours: 5 person-hours × $28 = $140
+// (the legacy hours×crew formula gave $280 for the same job; see labor-person-hours.test.ts).
 const BELOW_COST: CleaningArgs = {
   serviceType: "post_construction",
   squareFt: 250,
@@ -30,15 +31,15 @@ const HEALTHY: CleaningArgs = {
   mode: "professional",
 };
 
-test("below direct cost: critical issue, invalid, auto-approval blocked, original price preserved", () => {
-  const r = calculateCleaning(BELOW_COST);
+test("below direct cost: critical issue, auto-approval blocked, original price preserved", () => {
+  const r = calculateCleaning({ ...BELOW_COST, pricing: { quotedPrice: 100 } });
   const b = r.costBreakdown!;
   assert.equal(r.costs.total, 252.41, "original calculated price is unchanged");
   assert.equal(b.originalCalculatedPrice, 252.41);
-  assert.equal(b.commercialPrice, 252.41);
-  assert.equal(b.laborCost, 280);
+  assert.equal(b.commercialPrice, 100);
+  assert.equal(b.laborCost, 140);
   assert.equal(b.materials, 35);
-  assert.equal(b.directCost, 315);
+  assert.equal(b.directCost, 175);
   assert.equal(b.guard.status, "critical_below_direct_cost");
   assert.equal(b.guard.autoApprovalBlocked, true);
   assert.ok(b.realizedMargin < 0);
@@ -50,6 +51,59 @@ test("below direct cost: critical issue, invalid, auto-approval blocked, origina
   assert.equal(r.safeToProceed?.canCreateContract, false);
   assert.equal(r.safeToProceed?.canCreateBuildOpsPlan, false);
   assert.ok(r.safeToProceed?.reasons.some((x) => /CRÍTICO/.test(x)));
+});
+
+// One regression per profitability state, driven by the offered price (direct cost = $175, full cost = $192.50,
+// target = $227.15 net; net revenue = price / 1.07 − $8.75 platform fee).
+const quote = (quotedPrice: number) => calculateCleaning({ ...BELOW_COST, pricing: { quotedPrice } });
+
+test("state 1 — loss on direct cost (gross price below direct cost)", () => {
+  const b = quote(150).costBreakdown!;
+  assert.equal(b.guard.status, "critical_below_direct_cost");
+  assert.equal(b.guard.autoApprovalBlocked, true);
+});
+
+test("state 1b — loss on direct cost by NET revenue: gross price above direct cost, net below it", () => {
+  const r = quote(180);
+  const b = r.costBreakdown!;
+  assert.ok(b.commercialPrice > b.directCost, "gross price covers the direct cost");
+  assert.ok(b.netRevenue < b.directCost, "but taxes and the platform fee leave less than the direct cost");
+  assert.equal(b.guard.status, "critical_below_direct_cost");
+  assert.equal(b.guard.autoApprovalBlocked, true);
+  assert.match(b.guard.reasons[0], /ingreso neto/);
+  assert.equal(r.safeToProceed?.canCreateContract, false);
+  assert.equal(r.validationIssues.find((i) => i.field === "pricing.belowDirectCost")?.severity, "warning");
+});
+
+test("state 2 — loss on full cost: net revenue covers direct cost but not indirects", () => {
+  const r = quote(207);
+  const b = r.costBreakdown!;
+  assert.ok(b.netRevenue >= b.directCost && b.netRevenue < b.directCost + b.indirectCosts + b.contingency);
+  assert.equal(b.guard.status, "below_full_cost");
+  assert.equal(b.guard.autoApprovalBlocked, false);
+  assert.equal(r.safeToProceed?.canPublish, true);
+});
+
+test("state 3 — margin below target: covers full cost, not the configured margin", () => {
+  const b = quote(234).costBreakdown!;
+  assert.equal(b.guard.status, "below_target");
+  assert.equal(b.guard.autoApprovalBlocked, false);
+  assert.ok(b.realizedMargin >= 0);
+});
+
+test("state 4 — acceptable profitability, including the engine's own calculated price", () => {
+  assert.equal(quote(400).costBreakdown!.guard.status, "ok");
+  const own = calculateCleaning(BELOW_COST).costBreakdown!;
+  assert.equal(own.guard.status, "ok", "the engine price equals the bottom-up price once labor is in person-hours");
+  assert.equal(own.guard.autoApprovalBlocked, false);
+  assert.equal(own.bottomUpPrice, own.originalCalculatedPrice);
+});
+
+test("the configured margin moves the below_target boundary (no universal percentage)", () => {
+  const low = calculateCleaning({ ...BELOW_COST, pricing: { quotedPrice: 234, marginRate: 0.05 } }).costBreakdown!;
+  const high = calculateCleaning({ ...BELOW_COST, pricing: { quotedPrice: 234, marginRate: 0.40 } }).costBreakdown!;
+  assert.equal(low.guard.status, "ok");
+  assert.notEqual(high.guard.status, "ok");
 });
 
 test("breakdown separates every line and the identities hold", () => {
@@ -103,10 +157,9 @@ test("an offered price is evaluated against cost without replacing the calculate
   assert.equal(fine.validationIssues.some((i) => i.field === "pricing.belowDirectCost"), false);
 });
 
-test("price above direct cost but below full cost warns without blocking", () => {
-  const r = calculateCleaning({ ...BELOW_COST, pricing: { quotedPrice: 320 } });
-  assert.equal(r.costBreakdown!.directCost, 315);
-  assert.equal(r.costBreakdown!.guard.status, "below_full_cost");
+test("below-full-cost and below-target warn without blocking", () => {
+  const r = quote(207);
+  assert.equal(r.costBreakdown!.directCost, 175);
   assert.equal(r.costBreakdown!.guard.autoApprovalBlocked, false);
   assert.equal(r.validationIssues.find((i) => i.field === "pricing.margin")?.severity, "warning");
 });
@@ -133,6 +186,6 @@ test("no double counting: the price is a pure function of the material lines and
     const b = r.costBreakdown!;
     assert.equal(b.originalCalculatedPrice, r.costs.total);
     assert.ok(Math.abs(b.directCost - (b.laborCost + b.materials + b.equipment + b.transport)) < 0.011);
-    assert.equal(b.guard.autoApprovalBlocked, b.commercialPrice < b.directCost);
+    assert.equal(b.guard.autoApprovalBlocked, b.commercialPrice + 0.005 < b.directCost || b.netRevenue + 0.005 < b.directCost);
   }
 });
