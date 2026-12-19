@@ -90,6 +90,7 @@ export function calculateDemolition(input: DemolitionInput): SemseToolResult {
   ];
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours: 4 + (areaSqft / 85) * DIFFICULTY_MULT[difficulty]
       + LABOR_BONUS[demolitionType] + (input.utilitiesPresent ? 1.5 : 0)
       + (input.hazardousMaterialSuspected ? 2.25 : 0) + (input.structuralElementsPresent ? 2 : 0)

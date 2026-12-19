@@ -189,11 +189,12 @@ export function calculateCleaning(input: CleaningInput): SemseToolResult {
   ];
 
   const labor = estimateLabor({
-    // `estimatedHours` is total effort (person-hours): it is built from area / bedrooms / bathrooms /
-    // add-ons with no reference to crew, and the crew size is *derived from it* (>8 h → 3, >4 h → 2).
-    // Verified unit, so this trade opts in to the canonical person-hours contract.
+    // UNIT NOT CALIBRATED — open question, see docs/labor-person-hours-migration.md. The in-code description says
+    // the crew finishes in `estimatedHours` (elapsed crew time), which is what "crew" means and what the legacy
+    // price assumed, so the legacy cost is kept. Counter-evidence: the crew size is derived from these same hours,
+    // which would make them effort. Choosing the lower-cost reading without field data would under-state cost.
     baseHours:  estimatedHours,
-    hoursBasis: "person_hours",
+    hourUnit:   "crew",
     crewSize,
     ratePerHour: 28,
     difficulty: condition === "heavy" || condition === "post_construction" ? "complex" : "moderate",
@@ -473,7 +474,7 @@ export function calculateCleaning(input: CleaningInput): SemseToolResult {
 
   const explained = buildExplainedOutput(
     `Your ${serviceType.replace("_", " ")} cleaning (${freqLabel}) for ${squareFt} sqft is estimated at $${Math.round(costs.total).toLocaleString()}. ` +
-    `The crew of ${crewSize} will complete the work in approximately ${Math.round(labor.elapsedHours ?? estimatedHours)} hours (${Math.round(estimatedHours)} person-hours). ` +
+    `The crew of ${crewSize} will complete the work in approximately ${Math.round(labor.elapsedHours ?? estimatedHours)} hours (${Math.round(labor.personHours ?? estimatedHours)} person-hours). ` +
     `Before and after photos are required for each visit to protect both client and professional.`,
     [
       `Service: ${serviceType} — condition: ${condition} — freq: ${frequency}`,

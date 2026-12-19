@@ -67,6 +67,7 @@ export function calculateInsulation(input: InsulationInput): SemseToolResult {
   ];
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours: 3 + adjustedArea / 100 + (input.airSealing ? 1.5 : 0)
       + (input.removeExisting ? 2.5 : 0) + (input.accessType === "crawlspace" ? 2.5 : 0)
       + (input.accessType === "exterior" ? 2 : 0) + (input.accessType === "walls" ? 1.5 : 0)

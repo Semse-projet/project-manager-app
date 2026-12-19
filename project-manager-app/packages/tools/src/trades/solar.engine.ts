@@ -67,6 +67,7 @@ export function calculateSolar(input: SolarInput): SemseToolResult {
   ];
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours: 6 + input.systemKw * 2.25 + panelsToUse * 0.3 + input.roofAreaSqft / 320
       + (input.batteryIncluded ? 6 : 0) + (input.electricalUpgradeNeeded ? 5 : 0)
       + (input.roofCondition !== "good" ? 4 : 0) + (input.roofType === "tile" ? 3 : 0)

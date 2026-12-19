@@ -100,6 +100,7 @@ export function calculateDeck(input: DeckInput): SemseToolResult {
   ];
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours: 5 + adjustedArea / 28 + postCount * 0.5
       + (railingLinearFt > 0 ? railingLinearFt / 18 : 0)
       + stairsCount * 1.4 + (input.demoExisting ? 3 : 0)

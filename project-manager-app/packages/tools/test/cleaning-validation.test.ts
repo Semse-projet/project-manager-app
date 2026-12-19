@@ -30,10 +30,8 @@ test("cleaning never reports negative materials: small post-construction case", 
   assert.equal(result.isValid, true);
   // Price is unchanged from the pre-fix engine (252.41); only the materials/labor split was wrong.
   assert.equal(result.costs.total, 252.41);
-  // Labor is priced in person-hours (5 h × $28 = $140), equal to the per-sqft service charge: no labor-exceeds-charge warning.
-  assert.equal(result.labor.personHours, 5);
-  assert.equal(result.labor.laborCost, 140);
-  assert.equal(result.validationIssues.some((issue) => issue.field === "costs.labor"), false);
+  // The crew-hour estimate exceeds the per-sqft charge: surfaced as a warning, not a silent price change.
+  assert.ok(result.validationIssues.some((issue) => issue.field === "costs.labor" && issue.severity === "warning"));
 });
 
 test("cleaning cost components are finite and non-negative across the input grid", () => {

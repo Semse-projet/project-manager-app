@@ -117,6 +117,7 @@ export function calculateDrywall(input: DrywallInput): SemseToolResult {
   ];
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours:
       3.5 +
       adjustedArea / 90 +

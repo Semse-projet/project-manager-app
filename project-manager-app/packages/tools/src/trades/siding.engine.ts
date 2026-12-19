@@ -178,6 +178,7 @@ export function calculateSiding(input: SidingInput): SemseToolResult {
     (input.soffitFasciaIncluded ? 6 : 0);
 
   const laborBase = estimateLabor({
+    hourUnit: "crew",
     baseHours:   laborHours,
     crewSize:    stories >= 2 ? 3 : 2,
     ratePerHour: sidingType === "fiber_cement" ? 85 : 70,

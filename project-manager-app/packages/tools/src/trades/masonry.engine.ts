@@ -72,6 +72,7 @@ export function calculateMasonry(input: MasonryInput): SemseToolResult {
   ];
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours: 5 + wallAreaSqFt / 35 + (input.unitType === "brick" ? 1.5 : 0)
       + (input.unitType === "stone-veneer" ? 2.25 : 0)
       + (input.reinforced ? 1.75 : 0) + (input.groutFill ? 1 : 0)

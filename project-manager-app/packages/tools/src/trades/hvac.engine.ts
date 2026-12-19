@@ -129,6 +129,7 @@ export function calculateHvac(input: HvacInput): SemseToolResult {
     + (input.airQualityUpgrade ? 1.5 : 0);
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours,
     crewSize: tonnage >= 5 || zoneCount > 2 ? 3 : 2,
     ratePerHour: 82,

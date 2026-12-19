@@ -1,64 +1,33 @@
 # Labor contract: person-hours as the canonical unit
 
-Status: contract added, **one trade migrated (cleaning)**. All other trades keep their legacy numbers until their hour formula is verified.
+Two independent analyses (local work and an external review) found the same defect and proposed compatible contracts; this document describes the merged result.
 
-## The problem
+## The defect
+`estimateLabor()` used `baseHours` as total effort for the schedule (`days = ceil(hours / (8 × crew))`) but as per-member hours for the cost (`hours × crew × rate`). Both cannot be right; one of the two was wrong for every trade.
 
-`estimateLabor()` (`packages/tools/src/core/labor-engine.ts`) used one input, `baseHours`, in two incompatible ways:
+## Contract (`packages/tools/src/core/labor-engine.ts`)
+`hourUnit` states what `baseHours` means:
 
-| Output | Formula | Treats `baseHours` as |
+| hourUnit | baseHours is | personHours | elapsedHours | days |
+|---|---|---|---|---|
+| `person` (default) | total effort | hours | hours / (crew × productivity) | ceil(elapsed / 8) |
+| `crew` | elapsed time of the whole crew | hours × crew | hours | ceil(hours / 8) |
+| `legacy-crew` | like `crew`, hours never calibrated; adds a "sin calibrar" note | hours × crew | hours | ceil(hours / 8) |
+
+`laborCost = paid person-hours × individual rate`, never multiplied by crew again. `productivityFactor` (0, 1], default 1, applies to `person` only. Invalid input (non-finite amounts, negative rate, unknown unit) throws `RangeError`.
+
+Check: 2 workers at $28/h, 16 person-hours = $448 and 1 day; 16 crew-hours = $896 and 2 days.
+
+## Audit of the 24 callers
+| Engine | Unit | Basis |
 |---|---|---|
-| `days` | `ceil(hours / (8 × crewSize))` | total effort (person-hours) |
-| `totalCost` | `hours × crewSize × rate` | hours **per crew member** |
+| `labor`, `project-manager` | `crew` | hours are shift / travel / cleanup time and crewSize is an input: elapsed crew time (verified from the formula) |
+| `siding` | `crew` | the engine's own description (external review) |
+| `cleaning` | `crew` | the code describes the crew finishing in `estimatedHours`; **unresolved**: the crew size is derived from the same hours, which points to effort. Legacy cost kept (the higher-cost reading); needs field calibration |
+| 18 other trades | `legacy-crew` | formulas built from area × production rates that are not documented as per-person or per-crew; cost kept, duration is now elapsed time, flagged uncalibrated |
+| `concrete` | inline formula, not routed through `estimateLabor` | unchanged; still to migrate |
 
-If `baseHours` is total effort, the cost is multiplied by `crewSize` twice (once inside the hours, once in the formula). If it is per-member hours, the schedule divides by `crewSize` twice. Both cannot be right.
+A warning note does not block publishing by itself. `legacy-crew` trades must not be used to promise dates or prices until calibrated.
 
-## The contract
-
-Canonical unit: **person-hours**.
-
-```
-personHours   = total labor effort
-elapsedHours  = personHours / (crewSize × productivityFactor)
-laborCost     = (personHours / productivityFactor) × hourlyRate
-```
-
-`productivityFactor` is in (0, 1]; **1 = proportional productivity** (the default), where the user-approved formulas hold exactly: `elapsedHours = personHours / crewSize`, `laborCost = personHours × hourlyRate`. A factor below 1 models diminishing returns (longer elapsed time, more paid person-hours). Invalid values fall back to 1.
-
-`LaborEstimate` gained optional fields `hoursBasis`, `personHours`, `elapsedHours`, `laborCost`, `productivityFactor`. Existing fields (`hours`, `crewSize`, `days`, `ratePerHour`, `totalCost`) keep their names.
-
-## Compatibility
-
-`LaborProfile.hoursBasis` selects the unit of `baseHours`:
-
-- omitted / `"per_crew_member"` (**default, legacy**): `hours`, `days` and `totalCost` are byte-identical to before. The new fields are filled to describe what the legacy cost actually pays for (`personHours = hours × crew`).
-- `"person_hours"`: canonical behaviour. `hours` = person-hours; `totalCost = laborCost`.
-
-Only degenerate input differs: a non-finite `baseHours` now yields 0 instead of NaN.
-
-## Audit of consumers (units verified before changing anything)
-
-The shared function is called by 24 trade engines; `concrete` re-implements the same formula inline. Hours are declared nowhere, so the unit was inferred from how each formula is built.
-
-| Engine | `baseHours` is built from | Crew size is | Verdict |
-|---|---|---|---|
-| **cleaning** | area, rooms, add-ons (no crew) | **derived from the hours** (>8 h → 3, >4 h → 2) | **person-hours: migrated** |
-| `labor`, `project-manager` | `shiftHours`, `cleanupHours`, `travelMinutes`, … per shift | an **input** | **per-member hours: legacy is correct. Do NOT migrate** |
-| deck, drywall, fencing, flooring, insulation, landscaping, masonry, painting, tile, windows-doors, roofing, solar, demolition, carpentry | area / production-rate formulas | derived from area | probably person-hours; production rates not declared → **unverified, not migrated** |
-| bathroom, kitchen, siding, hvac, plumbing, electrical | task-hour sums | scope / input flags | **unverified, not migrated** |
-| concrete | area formulas (inline cost formula, bypasses `estimateLabor`) | derived from area | **unverified, not migrated** |
-
-Why not migrate the rest now: the `labor` and `project-manager` engines are the counter-example (hours are per shift, per worker), so a blanket change would under-price them by a factor of `crewSize`. For the area-driven trades, the sensitivity is a factor of `1 / crewSize` (2–4× lower labor) on every quote; that is a pricing decision that needs a production-rate source, not a refactor.
-
-To migrate a trade: confirm its production rates are per person, add `hoursBasis: "person_hours"` to its `estimateLabor` call, update its expected numbers in tests, run `packages/tools` tests, compare before/after with a sweep of the engine over the same input grid.
-
-## Cleaning: measured effect (same 3,840-input grid before and after)
-
-| | Before (hours × crew) | After (person-hours) |
-|---|---|---|
-| Critical (net revenue or price below direct cost) | 1,623 (42.3 %) | 34 (0.9 %) |
-| Below full cost | 721 | 26 |
-| Margin below target | 632 | 230 |
-| Acceptable | 864 | 3,550 |
-
-The quoted price (`costs.total`) is unchanged for every input: only the direct-cost reference moved. The remaining 34 critical cases are real: small `standard` / `commercial` jobs whose minimum hours cost more than the per-sqft service charge.
+## Consequence
+The unit of each trade is a calibration question, not something the code can prove. Until production rates are measured (finished units per person-hour with the people who did the work), durations from these engines are tentative.

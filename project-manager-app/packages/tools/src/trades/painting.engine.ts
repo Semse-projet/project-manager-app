@@ -126,6 +126,7 @@ export function calculatePainting(input: PaintingInput): SemseToolResult {
   ];
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours: 4 + (adjustedArea / 100) * 1.6 + doors * 0.35 + windows * 0.45 + (input.includeCeiling ? 1.75 : 0) + (surfaceType === "textured" ? 1.5 : 0),
     crewSize: adjustedArea > 1200 ? 3 : 2,
     ratePerHour: surfaceType === "exterior" ? 58 : 52,

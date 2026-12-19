@@ -142,6 +142,7 @@ export function calculatePlumbing(input: PlumbingInput): SemseToolResult {
     + (plumbingScope === "full-repipe" ? fixtureCount * 0.5 : 0);
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours,
     crewSize: input.slabAccess || plumbingScope === "full-repipe" ? 2 : 1,
     ratePerHour: 76,

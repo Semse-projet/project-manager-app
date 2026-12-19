@@ -144,6 +144,7 @@ export function calculateBathroomRemodel(input: BathroomInput): SemseToolResult 
     (input.demoRequired ? 4 : 0);
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours:  laborHours,
     crewSize:   bathroomScope === "full_remodel" ? 3 : 2,
     ratePerHour: 72,

@@ -68,6 +68,7 @@ export function calculateFlooring(input: FlooringInput): SemseToolResult {
   ];
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours: 4 + adjustedArea / 120 + (input.removeOldFloor ? 2.5 : 0)
       + (input.floorPrepLevel === "minor" ? 1.5 : 0) + (input.floorPrepLevel === "major" ? 4 : 0)
       + (input.pattern === "diagonal" ? 1.75 : 0) + (input.pattern === "herringbone" ? 3.5 : 0)

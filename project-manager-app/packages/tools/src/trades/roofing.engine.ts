@@ -128,6 +128,7 @@ export function calculateRoofing(input: RoofingInput): SemseToolResult {
   const gutterHours   = input.guttersIncluded ? Math.ceil(roofAreaSqFt / 40) * 0.15 : 0;
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours: tearOffHours + installHours + skylightCount * 2.5 + gutterHours + 2,
     crewSize: roofAreaSqFt > 2500 ? 4 : 3,
     ratePerHour: 64,

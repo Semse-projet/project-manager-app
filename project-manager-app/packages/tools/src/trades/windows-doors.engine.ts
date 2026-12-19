@@ -64,6 +64,7 @@ export function calculateWindowsDoors(input: WindowsDoorsInput): SemseToolResult
 
   const unitHours = LABOR_PER_UNIT[input.installType];
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours: 2 + unitCount * unitHours + (input.exteriorWork ? 2 : 0) + (input.flashingRequired ? 1.25 : 0)
       + (input.trimIncluded ? unitCount * 0.4 : 0) + (input.roughOpeningRepair ? unitCount * 0.8 : 0),
     crewSize: unitCount > 6 ? 3 : 2,

@@ -69,6 +69,7 @@ export function calculateLandscaping(input: LandscapingInput): SemseToolResult {
   ];
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours: 4 + input.landscapeAreaSqft / 120 + sodSqFt / 180
       + input.mulchYards * 0.75 + input.plantCount * 0.22
       + input.irrigationLinesFt / 45 + input.hardscapeSqft / 75

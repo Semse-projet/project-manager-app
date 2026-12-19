@@ -67,6 +67,8 @@ export function calculateLabor(input: LaborInput): SemseToolResult {
   ];
 
   const labor = estimateLabor({
+    // Hours are shift / travel / cleanup time of the crew (crewSize is an input): elapsed crew time, so "crew" is verified here.
+    hourUnit: "crew",
     baseHours,
     crewSize: Math.max(1, input.crewSize),
     ratePerHour: 38 + (input.weatherRisk === "high" ? 4 : 0) + (input.dailyWorkType === "service" ? 3 : 0),

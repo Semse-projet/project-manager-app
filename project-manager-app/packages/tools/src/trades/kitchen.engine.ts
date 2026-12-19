@@ -174,6 +174,7 @@ export function calculateKitchenRemodel(input: KitchenInput): SemseToolResult {
     (plumbingElectrical === "relocate" ? 16 : plumbingElectrical === "minor" ? 6 : 0);
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours:  laborHours,
     crewSize:   kitchenScope === "full_remodel" ? 3 : 2,
     ratePerHour: 68,

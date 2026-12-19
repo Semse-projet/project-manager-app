@@ -72,6 +72,8 @@ export function calculateProjectManager(input: ProjectManagerInput): SemseToolRe
   ];
 
   const labor = estimateLabor({
+    // Hours are shift / travel / cleanup time of the crew (crewSize is an input): elapsed crew time, so "crew" is verified here.
+    hourUnit: "crew",
     baseHours:
       3 +
       input.projectedDurationDays * 0.45 +

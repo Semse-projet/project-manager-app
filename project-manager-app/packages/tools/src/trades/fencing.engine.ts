@@ -71,6 +71,7 @@ export function calculateFencing(input: FencingInput): SemseToolResult {
   ];
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours: 4 + fenceAreaSqFt / 30 + input.gateCount * 1.5
       + (input.demoExisting ? 2.5 : 0) + (input.terrainType === "sloped" ? 2 : 0)
       + (input.terrainType === "rocky" ? 3.5 : 0)

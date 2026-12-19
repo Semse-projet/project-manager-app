@@ -109,6 +109,7 @@ export function calculateCarpentry(input: CarpentryInput): SemseToolResult {
   ];
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours: 3 + adjBoardFeet / 12 + quantity * 0.6 + hardwareCount * 0.08
       + (complexity === "medium" ? 2 : 0) + (complexity === "complex" ? 4 : 0)
       + (projectType === "repair" ? 1.5 : 0) + (projectType === "door" ? 1.25 : 0)

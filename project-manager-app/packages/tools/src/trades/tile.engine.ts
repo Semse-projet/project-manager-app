@@ -75,6 +75,7 @@ export function calculateTile(input: TileInput): SemseToolResult {
   ];
 
   const labor = estimateLabor({
+    hourUnit: "legacy-crew",
     baseHours: 4 + adjustedArea / 90 + (input.pattern === "diagonal" ? 2 : 0)
       + (input.pattern === "herringbone" ? 4 : 0) + (input.areaType === "wall" ? 1.5 : 0)
       + (input.areaType === "shower" ? 4.5 : 0) + (input.waterproofing ? 2 : 0)

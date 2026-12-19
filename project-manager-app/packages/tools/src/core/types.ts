@@ -84,11 +84,11 @@ export type LaborEstimate = {
   difficulty: "simple" | "moderate" | "complex" | "specialist";
   notes: string[];
   // ── Explicit labor-unit fields (additive; see core/labor-engine.ts) ──────────
-  /** Unit `hours` was interpreted in when pricing. Legacy engines: "per_crew_member". */
-  hoursBasis?: "per_crew_member" | "person_hours";
-  /** Total labor effort in person-hours (canonical unit). */
+  /** Unit `hours` was given in. Legacy crew profiles keep historical pricing pending calibration. */
+  hourUnit?: "person" | "crew" | "legacy-crew";
+  /** Total labor effort in person-hours (canonical unit); cost = personHours × rate. */
   personHours?: number;
-  /** Wall-clock hours for the crew to finish: personHours / (crewSize × productivityFactor). */
+  /** Wall-clock hours for the crew to finish. */
   elapsedHours?: number;
   /** Direct labor cost in USD; equals `totalCost`. */
   laborCost?: number;
