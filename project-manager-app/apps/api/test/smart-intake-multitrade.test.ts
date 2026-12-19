@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildMultiTradeResponse,
   classifyLineItemTrade,
   classifyLineItemsMultiTrade,
+  verifyClassificationIntegrity,
+  withMultiTrade,
 } from "../dist/modules/smart-intake/smart-intake-multitrade.js";
+import { lineItemsSchema } from "../dist/modules/smart-intake/smart-intake-multitrade.schema.js";
 import { detectCategoryFromText } from "../dist/modules/smart-intake/config/category-registry.js";
 
 type Line = Parameters<typeof classifyLineItemsMultiTrade>[0][number];
@@ -116,4 +120,84 @@ test("input array is not mutated and empty input is safe", () => {
   const empty = classifyLineItemsMultiTrade([]);
   assert.equal(empty.isMultiTrade, false);
   assert.deepEqual(empty.counts, { total: 0, included: 0, excluded: 0, open: 0, unclassified: 0 });
+});
+
+// ── Integration: origin, trade per line, integrity, additive response ────────
+
+const SOURCED: Line[] = SCOPE.map((l) => ({ ...l, source: "doc-A" }));
+
+test("flat lines keep input order and carry source, page, id, quantity, unit, status and trade", () => {
+  const result = classifyLineItemsMultiTrade(SOURCED);
+  assert.equal(result.lines.length, SOURCED.length);
+  result.lines.forEach((line, i) => {
+    const src = SOURCED[i];
+    assert.equal(line.item, src.item);
+    assert.equal(line.page, src.page);
+    assert.equal(line.source, "doc-A");
+    assert.equal(line.quantity, src.quantity);
+    assert.equal(line.unit, src.unit);
+    assert.equal(line.status, src.status);
+    assert.equal(line.description, src.description);
+    assert.equal(typeof line.trade, "string");
+  });
+  assert.equal(result.lines.find((l) => l.item === 7)?.status, "excluded");
+  assert.equal(result.lines.find((l) => l.item === 12)?.status, "open");
+});
+
+test("integrity: a faithful classification has no lost, duplicated or altered lines", () => {
+  const result = classifyLineItemsMultiTrade(SOURCED);
+  const integrity = verifyClassificationIntegrity(SOURCED, result);
+  assert.deepEqual(integrity, { ok: true, issues: [] });
+});
+
+test("integrity detects a lost line, a duplicated line and an altered quantity", () => {
+  const good = classifyLineItemsMultiTrade(SOURCED);
+
+  const lost = { ...good, lines: good.lines.slice(1) };
+  assert.ok(verifyClassificationIntegrity(SOURCED, lost).issues.some((i) => i.code === "line_lost"));
+
+  const dup = { ...good, lines: [...good.lines, good.lines[0]] };
+  assert.ok(verifyClassificationIntegrity(SOURCED, dup).issues.some((i) => i.code === "line_duplicated"));
+
+  const altered = classifyLineItemsMultiTrade(SOURCED);
+  altered.trades[0].items[0] = { ...altered.trades[0].items[0], quantity: 999 };
+  const issues = verifyClassificationIntegrity(SOURCED, altered).issues.map((i) => i.code);
+  assert.ok(issues.includes("line_altered") && issues.includes("unit_total_mismatch"));
+});
+
+test("integrity reports a source id repeated in the input without blaming the classifier", () => {
+  const input: Line[] = [...SOURCED, { ...SOURCED[0] }];
+  const result = classifyLineItemsMultiTrade(input);
+  const integrity = verifyClassificationIntegrity(input, result);
+  assert.deepEqual(integrity.issues.map((i) => i.code), ["duplicate_source_id"]);
+});
+
+test("response block: counts, per-trade totals and zero loss", () => {
+  const block = buildMultiTradeResponse(SOURCED);
+  assert.equal(block.integrity.ok, true);
+  assert.equal(block.counts.total, SOURCED.length);
+  assert.equal(block.lines.length, SOURCED.length);
+  assert.equal(block.counts.included + block.counts.excluded + block.counts.open, SOURCED.length);
+  const includedLines = block.trades.reduce((n, t) => n + t.lineCount, 0) + block.counts.unclassified;
+  assert.equal(includedLines, block.counts.included);
+  assert.ok(block.suggestedCategories.length >= 4);
+});
+
+test("backward compatible: without line items the analyze response is returned untouched", () => {
+  const base = { intakeId: "x", detectedCategory: "interior_painting" };
+  assert.equal(withMultiTrade(base, undefined), base);
+  assert.deepEqual(Object.keys(withMultiTrade(base, undefined)), ["intakeId", "detectedCategory"]);
+  const withLines = withMultiTrade(base, SOURCED) as typeof base & { multiTrade: { integrity: { ok: boolean } } };
+  assert.deepEqual(Object.keys(withLines), ["intakeId", "detectedCategory", "multiTrade"]);
+  assert.equal(withLines.intakeId, "x");
+  assert.equal(withLines.multiTrade.integrity.ok, true);
+});
+
+test("line item schema accepts well-formed lines and rejects malformed ones", () => {
+  assert.equal(lineItemsSchema.safeParse(SOURCED).success, true);
+  assert.equal(lineItemsSchema.safeParse([]).success, false);
+  assert.equal(lineItemsSchema.safeParse([{ ...SOURCED[0], status: "approved" }]).success, false);
+  assert.equal(lineItemsSchema.safeParse([{ ...SOURCED[0], quantity: Number.NaN }]).success, false);
+  assert.equal(lineItemsSchema.safeParse([{ ...SOURCED[0], description: "" }]).success, false);
+  assert.equal(lineItemsSchema.safeParse(Array.from({ length: 2001 }, () => SOURCED[0])).success, false);
 });
