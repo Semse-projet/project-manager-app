@@ -99,3 +99,4 @@ export type {
   MaterialsLumberInput,
   MaterialsMulchInput,
 } from "./materials/materials-calculator.js";
+export * from "./core/restoration-planning.js";

@@ -69,7 +69,7 @@ export type ScheduleResult = {
   idlePaidPersonHours: number;
   utilization: number;
   directCost: number;
-  dayPlan: { day: number; personHours: number; byActivity: Record<string, number> }[];
+  dayPlan: { day: number; personHours: number; byActivity: Record<string, number>; byZone: Record<string, Record<string, number>> }[];
   unknownWaits: { waitKey: string; between: string; why: string }[];
   excluded: string[];
   lowerBound: boolean;
@@ -127,6 +127,7 @@ export function simulateSchedule(input: ScheduleInput): ScheduleResult {
   const dayLen = 24; // clock hours per calendar day; work happens in the first `hoursPerDay`
   const sorted = [...tasks.values()].sort((a, b) => a.prio - b.prio);
   const perDay = new Map<number, Map<string, number>>();
+  const perDayZone = new Map<number, Map<string, Map<string, number>>>();
   let clock = 0, guard = 0, remainingTasks = sorted.length;
   while (remainingTasks > 0) {
     if (++guard > 200000) throw new Error("schedule did not converge");
@@ -142,6 +143,7 @@ export function simulateSchedule(input: ScheduleInput): ScheduleResult {
       if (t.start === null) t.start = clock;
       t.remaining -= work; free -= w;
       const m = perDay.get(day) ?? new Map<string, number>(); m.set(t.activity, (m.get(t.activity) ?? 0) + work); perDay.set(day, m);
+      const mz = perDayZone.get(day) ?? new Map<string, Map<string, number>>(); const za = mz.get(zones[t.zone].name) ?? new Map<string, number>(); za.set(t.activity, (za.get(t.activity) ?? 0) + work); mz.set(zones[t.zone].name, za); perDayZone.set(day, mz);
       if (t.remaining <= 1e-9) { t.remaining = 0; t.end = clock + work / w; remainingTasks--; }
     }
     clock += step;
@@ -163,7 +165,7 @@ export function simulateSchedule(input: ScheduleInput): ScheduleResult {
   return {
     scenario: input.scenario, personHoursWorked: r2(worked), elapsedWorkingDays: elapsed, paidDays, siteDays: days.map((d) => d - days[0] + 1), returnTrips,
     idlePaidPersonHours: r2(Math.max(0, idle)), utilization: paidDays ? r2(worked / (paidDays * crewSize * hoursPerDay)) : 0, directCost: r2(paidDays * input.dailyCost),
-    dayPlan: days.map((d) => ({ day: d - days[0] + 1, personHours: r2([...perDay.get(d)!.values()].reduce((a, b) => a + b, 0)), byActivity: Object.fromEntries([...perDay.get(d)!].map(([k, v]) => [k, r2(v)])) })),
+    dayPlan: days.map((d) => ({ day: d - days[0] + 1, personHours: r2([...perDay.get(d)!.values()].reduce((a, b) => a + b, 0)), byActivity: Object.fromEntries([...perDay.get(d)!].map(([k, v]) => [k, r2(v)])), byZone: Object.fromEntries([...perDayZone.get(d)!].map(([z, m]) => [z, Object.fromEntries([...m].map(([k, v]) => [k, r2(v)]))])) })),
     unknownWaits, excluded, lowerBound: unknownWaits.length > 0 || excluded.length > 0,
     assumptions: [
       "Horas perfectamente divisibles entre los trabajadores (paralelismo optimista).",
