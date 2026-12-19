@@ -136,3 +136,86 @@ test("the shipped reference catalog is entirely referential and complete in its 
   const r = estimateRestorationModes({ base: BASE([L(1, "baseboard", 100, "LF")]), specs: REFERENCE_YIELDS_V1 });
   assert.equal(r.mode, "referential");
 });
+
+const calibratedSpecs = SPECS.map((s) => ({ ...s, level: "calibrated" as const, confirmed: true, sampleSize: 6 }));
+const reviewed = (lines: ScopeLine[]) =>
+  estimateRestorationModes({ base: BASE(lines), specs: calibratedSpecs, policy: { scheduleValidated: true } });
+
+test("open labor lines block even with calibrated rates and a reviewed schedule", () => {
+  const r = reviewed([L(1, "baseboard", 100, "LF", "open")]);
+  assert.equal(r.approval.definitiveAllowed, false);
+  assert.ok(r.approval.blockers.some((b) => /abierta/i.test(b)));
+  assert.equal(r.price.recommended, null);
+});
+
+test("unknown or zero labor quantity cannot disappear into a calibrated subtotal", () => {
+  for (const qty of [null, 0]) {
+    const r = reviewed([...CLEAN, L(4, "baseboard", qty, "LF")]);
+    assert.equal(r.approval.definitiveAllowed, false);
+    assert.deepEqual(r.reconciliation.invalidQuantities, [4]);
+    assert.equal(r.price.minimumViable, null);
+    assert.equal(r.price.recommended, null);
+  }
+});
+
+test("missing yields preserve known costs but suppress a whole-job price", () => {
+  const r = estimateRestorationModes({ base: BASE(CLEAN), specs: SPECS.slice(0, 2), policy: { desiredProfit: 800 } });
+  assert.equal(r.scenarios[1].directCost, 710);
+  assert.equal(r.price.recommended, null);
+  assert.equal(r.price.minimumViable, null);
+  assert.equal(r.price.riskReserve, null);
+  assert.equal(r.scopeStatus, "partial");
+  assert.equal(r.approval.autoPublishBlocked, true);
+});
+
+test("no quantified hours means no synthetic one-day charge or zero-dollar bid", () => {
+  for (const rows of [[], CLEAN, [L(1, "baseboard", 100, "LF", "excluded")], [L(1, "debris", 1, "EA")]]) {
+    const r = estimateRestorationModes({ base: BASE(rows), specs: [], prices: [{ label: "A", price: 900 }] });
+    assert.deepEqual(r.scenarios, []);
+    assert.equal(r.scopeStatus, "unestimated");
+    assert.equal(r.uncertainty.costBand, null);
+    assert.equal(r.price.recommended, null);
+    assert.deepEqual(r.comparisons[0].byScenario, []);
+    assert.equal(r.approval.definitiveAllowed, false);
+  }
+});
+
+test("open fees, undecided responsibilities and duplicate IDs suppress the price", () => {
+  for (const line of [L(4, "fees", null, null, "open"), L(4, "debris_protection", 22, "LF"), L(2, "baseboard", 60, "LF")]) {
+    const r = reviewed([...CLEAN, line]);
+    assert.equal(r.price.recommended, null);
+    assert.equal(r.approval.definitiveAllowed, false);
+    assert.equal(r.scopeStatus, "partial");
+  }
+});
+
+test("calculated items retain scope IDs without the earlier missing-yield warning", () => {
+  const r = reviewed([...CLEAN, L(4, "baseboard", 30, "LF")]);
+  const a = r.activities.find((row) => row.activity === "baseboard_install")!;
+  assert.equal(a.note, undefined);
+  assert.deepEqual(a.lineItems, [1, 4]);
+  assert.equal(r.scopeStatus, "complete");
+  assert.equal(r.approval.definitiveAllowed, true);
+  assert.equal(r.approval.autoPublishBlocked, true);
+});
+
+test("invalid reserve shares, price references, or zero total daily cost are rejected", () => {
+  for (const riskReserveShare of [-0.1, 1.01, Number.NaN, Infinity]) {
+    assert.throws(() => estimateRestorationModes({ base: BASE(CLEAN), specs: SPECS, policy: { riskReserveShare } }), RangeError);
+  }
+  for (const price of [-1, Number.NaN, Infinity]) {
+    assert.throws(() => estimateRestorationModes({ base: BASE(CLEAN), specs: SPECS, prices: [{ label: "A", price }] }), RangeError);
+  }
+  const free = { ...BASE(CLEAN), crewRates: [0], mealPerPersonDay: 0, transportOutPerDay: 0, transportBackPerDay: 0 };
+  assert.throws(() => estimateRestorationModes({ base: free, specs: SPECS }), RangeError);
+});
+
+test("approval needs actual booleans, a nonblank source and an integer sample count", () => {
+  for (const bad of [{ confirmed: "false" }, { sampleSize: 1.5 }, { source: "  " }, { version: "  " }]) {
+    const specs = calibratedSpecs.map((s) => ({ ...s, ...bad })) as YieldSpec[];
+    const r = estimateRestorationModes({ base: BASE(CLEAN), specs, policy: { scheduleValidated: true } });
+    assert.equal(r.approval.definitiveAllowed, false);
+  }
+  const policy = { scheduleValidated: "false" } as unknown as ModesInput["policy"];
+  assert.equal(estimateRestorationModes({ base: BASE(CLEAN), specs: calibratedSpecs, policy }).approval.definitiveAllowed, false);
+});

@@ -91,6 +91,7 @@ export type ScenarioResult = {
 
 export type ActivityEstimate = {
   activity: string;
+  lineItems: number[];
   label: string;
   quantity: number;
   unit: string;
@@ -112,7 +113,7 @@ export type ActivityEstimate = {
 export type ModesInput = {
   base: RestorationInput;
   specs: YieldSpec[];
-  policy?: Partial<ScenarioPolicy> & { contingency?: Partial<ScenarioPolicy["contingency"]> };
+  policy?: Partial<Omit<ScenarioPolicy, "contingency">> & { contingency?: Partial<ScenarioPolicy["contingency"]> };
   /** Reference prices (never approved prices) to compute margin and break-even against. */
   prices?: { label: string; price: number }[];
 };
@@ -124,13 +125,14 @@ const r2 = (n: number): number => Math.round(n * 100) / 100;
 /** Accepts a spec only if its evidence level is actually supported by its data. Returns the effective level. */
 function effectiveLevel(s: YieldSpec): { level: EvidenceLevel; downgradedFrom?: EvidenceLevel } | null {
   const ok = [s.slowest, s.typical, s.fastest].every((v) => Number.isFinite(v) && v > 0) && s.slowest <= s.typical && s.typical <= s.fastest;
-  if (!ok || !s.source || !s.version) return null;
+  if (!ok || typeof s.source !== "string" || !s.source.trim() || typeof s.version !== "string" || !s.version.trim()) return null;
+  const samples = Number.isSafeInteger(s.sampleSize) ? (s.sampleSize ?? 0) : 0;
   if (s.level === "calibrated") {
-    if (s.confirmed && (s.sampleSize ?? 0) >= 1) return { level: "calibrated" };
-    return (s.sampleSize ?? 0) >= HISTORICAL_MIN_SAMPLES ? { level: "historical", downgradedFrom: "calibrated" } : { level: "referential", downgradedFrom: "calibrated" };
+    if (s.confirmed === true && samples >= 1) return { level: "calibrated" };
+    return samples >= HISTORICAL_MIN_SAMPLES ? { level: "historical", downgradedFrom: "calibrated" } : { level: "referential", downgradedFrom: "calibrated" };
   }
   if (s.level === "historical") {
-    return (s.sampleSize ?? 0) >= HISTORICAL_MIN_SAMPLES ? { level: "historical" } : { level: "referential", downgradedFrom: "historical" };
+    return samples >= HISTORICAL_MIN_SAMPLES ? { level: "historical" } : { level: "referential", downgradedFrom: "historical" };
   }
   return { level: "referential" };
 }
@@ -139,6 +141,10 @@ export function estimateRestorationModes(input: ModesInput) {
   const policy: ScenarioPolicy = { ...DEFAULT_POLICY, ...input.policy, contingency: { ...DEFAULT_POLICY.contingency, ...input.policy?.contingency } };
   for (const c of Object.values(policy.contingency)) if (!Number.isFinite(c) || c < 0 || c > 2) throw new RangeError("contingency must be between 0 and 2");
   if (!Number.isFinite(policy.desiredProfit) || policy.desiredProfit < 0) throw new RangeError("desiredProfit must be >= 0");
+  if (!Number.isFinite(policy.riskReserveShare) || policy.riskReserveShare < 0 || policy.riskReserveShare > 1) throw new RangeError("riskReserveShare must be between 0 and 1");
+  for (const p of input.prices ?? []) {
+    if (!Number.isFinite(p.price) || p.price < 0) throw new RangeError("reference price must be finite and non-negative");
+  }
 
   // Reconciliation, third-party and pending-decision handling come from the canonical evaluator (no yields passed:
   // this module owns the yield logic so that nothing is verified by accident).
@@ -154,7 +160,7 @@ export function estimateRestorationModes(input: ModesInput) {
   }
 
   const activities: ActivityEstimate[] = base.activities.map((a) => {
-    const common = { activity: a.key, label: a.label, quantity: a.quantity, unit: a.unit, status: a.status, note: a.note };
+    const common = { activity: a.key, lineItems: a.lineItems, label: a.label, quantity: a.quantity, unit: a.unit, status: a.status, note: a.note };
     const none = { evidence: null, confidence: null, yield: null, personHours: null, source: null, version: null, conditions: null, dependencies: null, waitMinutes: null };
     if (a.status !== "pending_yield") return { ...common, ...none };
     const b = best.get(a.key);
@@ -165,13 +171,17 @@ export function estimateRestorationModes(input: ModesInput) {
       yield: { slowest: s.slowest, typical: s.typical, fastest: s.fastest },
       personHours: { optimistic: a.quantity / s.fastest, probable: a.quantity / s.typical, conservative: a.quantity / s.slowest },
       source: s.source, version: s.version, conditions: s.conditions, dependencies: s.dependencies, waitMinutes: s.waitMinutes ?? null,
-      status: "calculated" as const,
+      status: "calculated" as const, note: undefined,
     };
   });
 
   const labor = activities.filter((a) => a.status === "calculated" || (a.status === "pending_yield"));
   const estimated = activities.filter((a) => a.personHours);
   const unestimated = activities.filter((a) => a.status === "pending_yield" && !a.personHours);
+  // Scope coverage is separate from the strength of evidence and permission to approve.
+  const incomplete = !base.reconciliation.ok || base.reconciliation.open > 0 || unestimated.length > 0
+    || activities.some((a) => a.status === "pending_decision" || a.status === "administrative");
+  const scopeStatus = !estimated.length ? "unestimated" as const : incomplete ? "partial" as const : "complete" as const;
 
   // Scenario costing (integer cents).
   const crew = input.base.crewRates.length;
@@ -180,8 +190,9 @@ export function estimateRestorationModes(input: ModesInput) {
   const mealsDay = cents(input.base.mealPerPersonDay) * crew;
   const transportDay = cents(input.base.transportOutPerDay) + cents(input.base.transportBackPerDay);
   const dayTotal = laborDay + mealsDay + transportDay;
+  if (!Number.isFinite(dayTotal) || dayTotal <= 0) throw new RangeError("daily cost must be positive");
 
-  const scenarios: ScenarioResult[] = (["optimistic", "probable", "conservative"] as const).map((name) => {
+  const scenarios: ScenarioResult[] = !estimated.length ? [] : (["optimistic", "probable", "conservative"] as const).map((name) => {
     const ph = estimated.reduce((s, a) => s + a.personHours![name], 0);
     const cont = policy.contingency[name];
     const adj = ph * (1 + cont);
@@ -193,14 +204,16 @@ export function estimateRestorationModes(input: ModesInput) {
     };
   });
   const [opt, prob, cons] = scenarios;
-  const reserve = Math.max(0, cents(cons.directCost) - cents(prob.directCost)) * policy.riskReserveShare;
-  const recommended = cents(prob.directCost) + cents(policy.desiredProfit) + reserve;
+  const canSuggest = scopeStatus === "complete" && !!prob && !!cons;
+  const reserve = canSuggest ? Math.round(Math.max(0, cents(cons.directCost) - cents(prob.directCost)) * policy.riskReserveShare) : null;
   const price = {
-    minimumViable: prob.directCost,
-    riskReserve: usd(Math.round(reserve)),
+    minimumViable: canSuggest ? prob.directCost : null,
+    riskReserve: reserve === null ? null : usd(reserve),
     desiredProfit: policy.desiredProfit,
-    recommended: usd(Math.round(recommended)),
-    note: "Sin impuestos, recargos ni cargas; materiales, alojamiento y retiro a cargo de un tercero. Estimación preliminar, no es un precio aprobado.",
+    recommended: reserve !== null && prob ? usd(cents(prob.directCost) + cents(policy.desiredProfit) + reserve) : null,
+    note: canSuggest
+      ? "Referencia preliminar de costo directo, reserva y utilidad. Requiere revisión humana."
+      : "Alcance incompleto. Solo se muestran costos de actividades estimadas. Sin precio recomendado para el proyecto.",
   };
 
   // Break-even against reference prices, and how many person-hours the unestimated activities may use.
@@ -208,7 +221,7 @@ export function estimateRestorationModes(input: ModesInput) {
     const maxDays = Math.floor(cents(p.price) / dayTotal);
     const capacity = maxDays * crew * hpd;
     return {
-      label: p.label, price: p.price, maxPaidDays: maxDays, capacityPersonHours: capacity,
+      label: p.label, price: p.price, maxPaidDays: maxDays, capacityPersonHours: capacity, scopeStatus,
       byScenario: scenarios.map((s) => ({ scenario: s.name, margin: usd(cents(p.price) - cents(s.directCost)), marginRate: p.price > 0 ? r2((cents(p.price) - cents(s.directCost)) / cents(p.price)) : null })),
       /** Person-hours left for unestimated activities before this price loses money, per scenario. */
       headroomPersonHoursForUnestimated: scenarios.map((s) => ({ scenario: s.name, hours: r2(capacity / (1 + s.contingencyRate) - s.personHoursEstimated) })),
@@ -225,11 +238,12 @@ export function estimateRestorationModes(input: ModesInput) {
   const blockers: string[] = [...base.quote.blockers.filter((b) => !/Falta rendimiento verificado|Sin duración derivada|Falta validar calendario/.test(b))];
   for (const a of unestimated) blockers.push(`Horas no estimadas (sin rendimiento utilizable): ${a.label} (${a.quantity} ${a.unit}).`);
   if (weakest !== "calibrated") blockers.push(`Evidencia más débil: ${weakest ?? "ninguna"}. Se requiere calibración con mediciones reales confirmadas para aprobar.`);
-  if (!policy.scheduleValidated) blockers.push("Secuencia, secado y dependencias sin validar.");
-  const definitiveAllowed = labor.length > 0 && mode === "calibrated" && blockers.length === 0;
+  if (policy.scheduleValidated !== true) blockers.push("Secuencia, secado y dependencias sin validar.");
+  const definitiveAllowed = scopeStatus === "complete" && labor.length > 0 && mode === "calibrated" && blockers.length === 0;
 
   return {
     mode,
+    scopeStatus,
     reconciliation: base.reconciliation,
     activities,
     scenarios,
@@ -239,8 +253,8 @@ export function estimateRestorationModes(input: ModesInput) {
     uncertainty: {
       weakestEvidence: weakest,
       hoursShareByEvidence: { referential: r2(byLevel.referential), historical: r2(byLevel.historical), calibrated: r2(byLevel.calibrated) },
-      costBand: { optimistic: opt.directCost, probable: prob.directCost, conservative: cons.directCost },
-      relativeWidth: prob.directCost > 0 ? r2((cons.directCost - opt.directCost) / prob.directCost) : null,
+      costBand: opt && prob && cons ? { optimistic: opt.directCost, probable: prob.directCost, conservative: cons.directCost } : null,
+      relativeWidth: opt && prob && cons && prob.directCost > 0 ? r2((cons.directCost - opt.directCost) / prob.directCost) : null,
       unestimatedActivities: unestimated.map((a) => a.label),
     },
     approval: { definitiveAllowed, status: definitiveAllowed ? "eligible_for_human_review" : "blocked_preliminary_only", autoPublishBlocked: true, blockers },

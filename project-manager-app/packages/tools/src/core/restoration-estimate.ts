@@ -139,6 +139,9 @@ export function evaluateRestoration(input: RestorationInput): RestorationResult 
     if (l.status !== "included" && l.status !== "open") continue; // excluded lines never enter the calculation
     const act = groupToActivity.get(l.group);
     if (!act) { unmapped.add(l.group); continue; }
+    // Missing quantities must not be absorbed as zero by a valid line in the same group.
+    const crewWork = !act.administrative && !act.pendingDecision && act.responsibility !== "third_party";
+    if (crewWork && (l.quantity === null || l.quantity === 0)) { invalidQuantities.push(l.item); continue; }
     if (l.quantity !== null && (!Number.isFinite(l.quantity) || l.quantity < 0)) { invalidQuantities.push(l.item); continue; }
     if (l.quantity !== null && l.unit !== act.unit) { unitMismatches.push({ item: l.item, expected: act.unit, actual: l.unit }); continue; }
     (byActivity.get(act.key) ?? byActivity.set(act.key, []).get(act.key)!).push(l);
@@ -169,7 +172,8 @@ export function evaluateRestoration(input: RestorationInput): RestorationResult 
   const complete = labor.length > 0 && withYield === labor.length;
   const crew = input.crewRates.length;
   const totalPH = complete ? labor.reduce((s, r) => s + (r.personHours ?? 0), 0) : null;
-  const derived = totalPH === null ? null : { totalPersonHours: totalPH, minPaidDays: Math.max(1, Math.ceil(totalPH / (crew * input.paidHoursPerDay) - 1e-9)) };
+  const derived = totalPH === null || invalidQuantities.length || duplicateItems.length || unmapped.size || unitMismatches.length
+    ? null : { totalPersonHours: totalPH, minPaidDays: Math.max(1, Math.ceil(totalPH / (crew * input.paidHoursPerDay) - 1e-9)) };
 
   // ── budget control (manual crew / days) ──────────────────────────────────
   const sumRates = input.crewRates.reduce((s, r) => s + cents(r), 0); // cents per hour for the whole crew
@@ -196,6 +200,8 @@ export function evaluateRestoration(input: RestorationInput): RestorationResult 
     if (r.status === "pending_decision") blockers.push(`Decisión pendiente: ${r.label}: ${r.note}`);
     if (r.status === "administrative") blockers.push(`Cargo abierto sin importe: ${r.label}.`);
   }
+  const openItems = lines.filter((line) => line.status === "open").map((line) => line.item);
+  if (openItems.length) blockers.push(`Partidas abiertas: ${openItems.join(", ")}.`);
   if (duplicateItems.length) blockers.push(`Partidas duplicadas: ${duplicateItems.join(", ")}.`);
   if (unmapped.size) blockers.push(`Grupos sin actividad definida: ${[...unmapped].join(", ")}.`);
   if (unitMismatches.length) blockers.push(`Unidades incompatibles en ${unitMismatches.length} partida(s).`);
