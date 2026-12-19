@@ -1,0 +1,2 @@
+measurement_id,activity_key,date,job_ref,units_completed,unit,person_hours_total,people_count,elapsed_hours,crew_experience,surface_or_condition,quality_accepted,rework_hours_excluded,wait_time_hours_excluded,measured_by,source_event_ids,confirmed_by,notes
+EXAMPLE-001,wall_paint_2coats,2027-01-15,JOB-EXAMPLE,320,SF,2.5,2,1.25,experienced,smooth drywall 8ft walls,yes,0,2,name,timeentry:abc123,name,"Example row; delete before use"
