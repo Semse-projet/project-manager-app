@@ -22,7 +22,10 @@ test("el panel unificado agrupa copia, PDF y valoración en una sola fila de ico
   assert.match(copyMenu, /role="menuitem"/);
   assert.match(copyMenu, /prometeo\.copy\.as/);
   assert.match(copyMenu, /<span>\{label\}<\/span>/);
-  assert.match(copyMenu, /bottom: "calc\(100% \+ 4px\)"/);
+  assert.match(copyMenu, /flexBasis: "100%"/);
+  assert.match(copyMenu, /order: 99/);
+  assert.match(copyMenu, /data-testid="prometeo-copy-menu"/);
+  assert.doesNotMatch(copyMenu, /position: "absolute"/);
   assert.match(copyMenu, /"plain", "markdown", "whatsapp", "email"/);
   assert.match(catalog, /"prometeo\.copy\.as": "Copiar como…"/);
   assert.match(catalog, /"prometeo\.copy\.as": "Copy as…"/);
@@ -75,4 +78,15 @@ test("AssistantReply ya no apila los cuatro botones de copia", () => {
   assert.match(reply, /<PrometeoCopyAsMenu text=\{text\} \/>/);
   assert.doesNotMatch(reply, /formats\.map/);
   assert.match(reply, /prometeo\.copy\.block/);
+});
+
+test("el menú de copia se despliega debajo de la fila y no se superpone a la respuesta", () => {
+  const copyMenu = read("apps/web/app/components/prometeo/PrometeoCopyAsMenu.tsx");
+  const actions = read("apps/web/components/ai/prometeo-reply-actions.tsx");
+  assert.match(actions, /flexWrap: "wrap"/);
+  assert.match(copyMenu, /display: "contents"/);
+  assert.match(copyMenu, /flexBasis: "100%"/);
+  assert.match(copyMenu, /scrollIntoView/);
+  assert.doesNotMatch(copyMenu, /bottom: "calc\(100% \+ 4px\)"/);
+  assert.doesNotMatch(copyMenu, /top: "calc\(100% \+ 4px\)"/);
 });
