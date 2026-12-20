@@ -5,34 +5,45 @@ import { parsePrometeoHtml, PROMETEO_RESPONSIVE_CSS, shouldRenderPrometeoHtml, t
 import { canonicalPrometeoMessage, decoratePrometeoReply, nextStreamCursor, prometeoCopyText, shouldAnimateReply, streamingPresent, type PrometeoCopyFormat } from "@semse/shared/prometeo-message";
 import { useLanguage } from "../../../lib/language-context";
 import { MarkdownLite } from "./MarkdownLite";
+import { PROMETEO_REPLY_THEME_CSS, prometeoReplyPart, themePrometeoReplyStyle } from "./prometeo-reply-theme";
 
 function textOf(node: PrometeoHtmlNode): string {
   if (node.type === "text") return node.text;
   return node.children.map(textOf).join("");
 }
 
+function replyPaint(node: Extract<PrometeoHtmlNode, { type: "element" }>) {
+  const part = prometeoReplyPart(node.tag, node.style, textOf(node));
+  return {
+    style: themePrometeoReplyStyle(node.style) as CSSProperties,
+    ...(part ? { "data-prometeo-part": part } : {}),
+  };
+}
+
 function renderNode(node: PrometeoHtmlNode, key: number, interactive: boolean, copyLabel: string, onCopy: (value: string) => void): ReactNode {
   if (node.type === "text") return node.text;
   const children = node.tag === "br" ? undefined : node.children.map((child, index) => renderNode(child, index, interactive, copyLabel, onCopy));
+  const painted = replyPaint(node);
   if (node.tag === "a" && node.href) {
     const internal = node.href.startsWith("/");
     return createElement("a", {
       key,
       href: node.href,
       ...(internal ? {} : { target: "_blank", rel: "noopener noreferrer" }),
-      style: { color: "#818cf8", textDecoration: "underline", ...node.style } as CSSProperties,
+      ...painted,
+      style: { color: "var(--brand-dark)", textDecoration: "underline", ...painted.style } as CSSProperties,
     }, children);
   }
   if (node.tag === "pre" && interactive) {
     const plain = textOf(node);
     return (
       <div key={key} style={{ display: "grid", gap: 6 }}>
-        {createElement("pre", { style: node.style as CSSProperties }, children)}
+        {createElement("pre", painted, children)}
         <button type="button" onClick={() => onCopy(plain)} style={copyButtonStyle}>{copyLabel}</button>
       </div>
     );
   }
-  return createElement(node.tag, { key, style: node.style as CSSProperties }, children);
+  return createElement(node.tag, { key, ...painted }, children);
 }
 
 const copyButtonStyle: CSSProperties = {
@@ -85,7 +96,7 @@ export function AssistantReply({ text, interactive = true }: { text: string; int
   const body = html
     ? (
       <div className="prometeo-reply">
-        <style>{PROMETEO_RESPONSIVE_CSS}</style>
+        <style>{`${PROMETEO_RESPONSIVE_CSS}\n${PROMETEO_REPLY_THEME_CSS}`}</style>
         {parsePrometeoHtml(display).map((node, index) => renderNode(node, index, interactive, copied === "block" ? t("prometeo.copy.done") : t("prometeo.copy.block"), (value) => copy("block", value)))}
       </div>
     )
