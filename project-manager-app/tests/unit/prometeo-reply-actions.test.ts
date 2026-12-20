@@ -17,6 +17,8 @@ test("el panel unificado agrupa copia, PDF y valoración en una sola fila de ico
   assert.match(actions, /role="toolbar"/);
   assert.match(actions, /PrometeoCopyAsMenu/);
   assert.match(actions, /prometeo\.pdf\.reply/);
+  assert.match(actions, /body: text/);
+  assert.doesNotMatch(actions, /canonicalPrometeoMessage/);
   assert.match(actions, /PrometeoFeedbackBar compact/);
   assert.match(copyMenu, /aria-haspopup="menu"/);
   assert.match(copyMenu, /role="menuitem"/);
@@ -37,6 +39,8 @@ test("el saludo inicial no muestra copia, PDF ni valoración", () => {
   assert.match(panel, /copyMenu=\{false\}/);
   const welcomeBlock = panel.slice(panel.indexOf("function buildWelcomeMessage"), panel.indexOf("function isPublishJobIntent"));
   assert.doesNotMatch(welcomeBlock, /feedback:/);
+  assert.match(welcomeBlock, /prometeo\.panel\.welcome/);
+  assert.match(welcomeBlock, /prometeo\.panel\.welcomeAsk/);
 });
 
 test("las acciones de la respuesta esperan a que llegue el cuerpo completo y reservan el hueco", () => {

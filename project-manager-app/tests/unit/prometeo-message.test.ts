@@ -108,7 +108,6 @@ test("web y móvil reutilizan el formato, la continuación y no abren el chat so
   const mobile = readFileSync(new URL("apps/mobile/src/screens/worker/PrometeoScreen.tsx", root), "utf8");
   const dashboard = readFileSync(new URL("apps/web/app/(app)/worker/dashboard/page.tsx", root), "utf8");
   const jobs = readFileSync(new URL("apps/mobile/src/screens/worker/JobsListScreen.tsx", root), "utf8");
-  assert.match(panel, /canonicalPrometeoMessage/);
   assert.match(panel, /shouldFollowTranscript/);
   assert.match(panel, /AppearingAssistantReply/);
   assert.doesNotMatch(panel, /StreamingAssistantReply/);
@@ -121,6 +120,12 @@ test("web y móvil reutilizan el formato, la continuación y no abren el chat so
   assert.match(reply, /PrometeoCopyAsMenu/);
   assert.match(copyMenu, /prometeo\.copy\.whatsapp/);
   assert.match(copyMenu, /prometeo\.copy\.plain/);
+  assert.match(copyMenu, /canonicalPrometeoMessage/);
+  assert.match(copyMenu, /emailHtml/);
+  const clipboard = readFileSync(new URL("apps/web/app/components/prometeo/prometeo-clipboard.ts", root), "utf8");
+  assert.match(clipboard, /ClipboardItem/);
+  assert.match(clipboard, /text\/html/);
+  assert.match(clipboard, /text\/plain/);
   assert.match(reply, /prometeo\.copy\.block/);
   assert.doesNotMatch(reply, /dangerouslySetInnerHTML/);
   assert.match(mobile, /canonicalPrometeoMessage/);

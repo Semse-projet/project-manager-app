@@ -1,7 +1,8 @@
 /**
  * Formato canónico de un mensaje de Prometeo.
  * Web, móvil y la copia (texto, Markdown, WhatsApp, email) salen de aquí.
- * El generador de PDF no se toca: recibe `plain`, que ya no trae etiquetas.
+ * El PDF recibe el cuerpo original (HTML o Markdown) para conservar tablas y estructura.
+ * `plain` aplana las tablas a líneas «Encabezado: valor» y no se usa para exportar.
  */
 import {
   escapeHtml,

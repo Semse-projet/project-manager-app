@@ -4,7 +4,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { buildPrometeoPdf } from "../../packages/shared/src/prometeo-pdf.ts";
+import { canonicalPrometeoMessage } from "../../packages/shared/src/prometeo-message.ts";
+import { buildPrometeoPdf, prometeoPdfFilename } from "../../packages/shared/src/prometeo-pdf.ts";
 
 const EXPORTED_AT = new Date("2026-12-12T18:37:00Z");
 
@@ -108,7 +109,16 @@ test("el PDF lleva la marca SEMSE y el texto, sin enviarlo", () => {
   assert.doesNotMatch(mobile, /sharePdf\([\s\S]{0,80}sendText/);
   assert.doesNotMatch(panel, /plainPrometeoText/);
   assert.match(panel, /projectName/);
+  assert.match(panel, /userName/);
+  assert.match(panel, /prometeoPdfFilename/);
+  assert.match(panel, /timeZone/);
+  assert.doesNotMatch(panel, /canonicalPrometeoMessage\([^)]+\)\.plain/);
+  assert.doesNotMatch(panel, /prometeo\.pdf"/);
   assert.match(mobile, /jobName/);
+  assert.match(mobile, /userName/);
+  assert.match(mobile, /prometeoPdfFilename/);
+  assert.doesNotMatch(mobile, /prometeo-reporte\.pdf/);
+  assert.doesNotMatch(mobile, /canonicalPrometeoMessage\([^)]+\)\.plain/);
 });
 
 test("los acentos españoles sobreviven a la extracción del PDF", () => {
@@ -226,4 +236,61 @@ test("la conversación distingue a la persona de Prometeo y numera las páginas"
   assert.match(text, /Confidential/);
   assert.match(text, /English/);
   assert.match(text, /Ana Lopez/);
+});
+
+test("sin zona horaria el PDF etiqueta UTC; con zona local convierte y etiqueta", () => {
+  const utc = extractPdfText(buildPrometeoPdf({
+    title: "Informe",
+    body: "Hora de exportación",
+    language: "es",
+    exportedAt: EXPORTED_AT,
+  }));
+  assert.match(utc, /12 dic 2026, 18:37 UTC/);
+
+  const local = extractPdfText(buildPrometeoPdf({
+    title: "Informe",
+    body: "Hora de exportación",
+    language: "es",
+    exportedAt: EXPORTED_AT,
+    timeZone: "America/Mexico_City",
+    userName: "Ana López",
+  }));
+  assert.match(local, /12 dic 2026, 12:37 America\/Mexico_City/);
+  assert.match(local, /Ana López/);
+  assert.doesNotMatch(local, /18:37 UTC/);
+});
+
+test("el PDF pinta una tabla real aunque el texto plano la aplane", () => {
+  const html = `<div><h2>Avance</h2><table><thead><tr><th>Área</th><th>Qué</th></tr></thead><tbody><tr><td>Mano de obra</td><td>Contingencia</td></tr></tbody></table></div>`;
+  const flattened = canonicalPrometeoMessage(html).plain;
+  assert.match(flattened, /Área: Mano de obra/);
+  const fromHtml = extractPdfText(buildPrometeoPdf({
+    title: "PDF de esta respuesta",
+    body: html,
+    language: "es",
+    exportedAt: EXPORTED_AT,
+  }));
+  const fromPlain = extractPdfText(buildPrometeoPdf({
+    title: "PDF de esta respuesta",
+    body: flattened,
+    language: "es",
+    exportedAt: EXPORTED_AT,
+  }));
+  assert.match(fromHtml, /Área/);
+  assert.match(fromHtml, /Mano de obra/);
+  assert.match(fromHtml, /Contingencia/);
+  assert.doesNotMatch(fromHtml, /Área: Mano de obra/);
+  assert.match(fromPlain, /Área: Mano de obra/);
+});
+
+test("el nombre de archivo lleva fecha local y el proyecto si existe", () => {
+  assert.equal(prometeoPdfFilename({ exportedAt: EXPORTED_AT, timeZone: "UTC" }), "prometeo-2026-12-12.pdf");
+  assert.equal(
+    prometeoPdfFilename({ exportedAt: EXPORTED_AT, timeZone: "America/Mexico_City", projectName: "Casa Norte" }),
+    "prometeo-casa-norte-2026-12-12.pdf",
+  );
+  assert.equal(
+    prometeoPdfFilename({ exportedAt: "2026-12-13T02:00:00Z", timeZone: "America/Mexico_City", jobName: "Pintar cocina" }),
+    "prometeo-pintar-cocina-2026-12-12.pdf",
+  );
 });

@@ -1,7 +1,6 @@
 "use client";
 
 import { FileDown } from "lucide-react";
-import { canonicalPrometeoMessage } from "@semse/shared/prometeo-message";
 import type { PrometeoPdfInput } from "@semse/shared/prometeo-pdf";
 import { useLanguage } from "../../lib/language-context";
 import { PrometeoCopyAsMenu, prometeoIconButtonStyle } from "../../app/components/prometeo/PrometeoCopyAsMenu";
@@ -43,7 +42,7 @@ export function PrometeoReplyActions({
         type="button"
         aria-label={pdfLabel}
         title={pdfLabel}
-        onClick={() => onPdf({ title: pdfLabel, body: canonicalPrometeoMessage(text).plain, ...pdf })}
+        onClick={() => onPdf({ title: pdfLabel, body: text, ...pdf })}
         style={prometeoIconButtonStyle}
       >
         <FileDown size={15} aria-hidden />

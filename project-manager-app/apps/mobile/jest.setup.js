@@ -9,7 +9,7 @@ jest.mock("@react-native-async-storage/async-storage", () =>
 // stub instead of the real font-backed icon component.
 jest.mock("expo-file-system", () => ({
   File: class {
-    uri = "file:///cache/prometeo-reporte.pdf";
+    uri = "file:///cache/prometeo.pdf";
     exists = false;
     create() {}
     write() {}
