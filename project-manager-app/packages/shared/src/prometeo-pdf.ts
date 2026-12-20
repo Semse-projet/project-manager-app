@@ -25,6 +25,7 @@ export type PrometeoPdfInput = {
   messages?: PrometeoPdfMessage[];
   language?: PrometeoPdfLanguage;
   exportedAt?: Date | string | number;
+  timeZone?: string;
   userName?: string;
   projectName?: string;
   jobName?: string;
@@ -193,15 +194,89 @@ function asDate(value: Date | string | number | undefined): Date {
   return new Date();
 }
 
-function formatStamp(value: Date, language: PrometeoPdfLanguage): string {
-  const day = value.getUTCDate();
-  const month = MONTHS[language][value.getUTCMonth()] ?? "";
-  const year = value.getUTCFullYear();
-  const hours = String(value.getUTCHours()).padStart(2, "0");
-  const minutes = String(value.getUTCMinutes()).padStart(2, "0");
+function isValidTimeZone(timeZone: string): boolean {
+  try {
+    Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Zona IANA válida, o UTC si falta o no se reconoce. */
+export function resolvePrometeoTimeZone(timeZone?: string): string {
+  const candidate = timeZone?.trim();
+  if (candidate && isValidTimeZone(candidate)) return candidate;
+  return "UTC";
+}
+
+/** Zona del dispositivo cuando `Intl` la expone; si no, UTC. */
+export function prometeoDeviceTimeZone(): string {
+  try {
+    return resolvePrometeoTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  } catch {
+    return "UTC";
+  }
+}
+
+function zonedParts(value: Date, timeZone: string): { year: number; month: number; day: number; hours: string; minutes: string } {
+  const bag: Record<string, string> = {};
+  for (const part of new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(value)) {
+    if (part.type !== "literal") bag[part.type] = part.value;
+  }
+  return {
+    year: Number(bag.year),
+    month: Number(bag.month),
+    day: Number(bag.day),
+    hours: (bag.hour ?? "00").padStart(2, "0"),
+    minutes: (bag.minute ?? "00").padStart(2, "0"),
+  };
+}
+
+function formatStamp(value: Date, language: PrometeoPdfLanguage, timeZone: string): string {
+  const parts = zonedParts(value, timeZone);
+  const month = MONTHS[language][parts.month - 1] ?? "";
+  const zone = timeZone === "UTC" ? "UTC" : timeZone;
   return language === "en"
-    ? `${month} ${day}, ${year}, ${hours}:${minutes} UTC`
-    : `${day} ${month} ${year}, ${hours}:${minutes} UTC`;
+    ? `${month} ${parts.day}, ${parts.year}, ${parts.hours}:${parts.minutes} ${zone}`
+    : `${parts.day} ${month} ${parts.year}, ${parts.hours}:${parts.minutes} ${zone}`;
+}
+
+function calendarDate(value: Date, timeZone: string): string {
+  const parts = zonedParts(value, timeZone);
+  return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+}
+
+function fileSlug(value: string | undefined): string {
+  if (!value?.trim()) return "";
+  return sanitizePdfText(value)
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+}
+
+/** Nombre de archivo con fecha local y, si hay, proyecto o trabajo. */
+export function prometeoPdfFilename(input: {
+  exportedAt?: Date | string | number;
+  timeZone?: string;
+  projectName?: string;
+  jobName?: string;
+} = {}): string {
+  const timeZone = resolvePrometeoTimeZone(input.timeZone);
+  const date = calendarDate(asDate(input.exportedAt), timeZone);
+  const label = fileSlug(input.projectName) || fileSlug(input.jobName);
+  return label ? `prometeo-${label}-${date}.pdf` : `prometeo-${date}.pdf`;
 }
 
 function plainOf(spans: Span[]): string {
@@ -544,6 +619,7 @@ type Layout = {
   cut: boolean;
   openMessage: "user" | "assistant" | null;
   language: PrometeoPdfLanguage;
+  timeZone: string;
   title: string;
 };
 
@@ -788,7 +864,7 @@ function paintBlock(layout: Layout, block: Block) {
 }
 
 function paintMessage(layout: Layout, block: Extract<Block, { type: "message" }>) {
-  const stamp = block.at ? formatStamp(asDate(block.at), layout.language) : "";
+  const stamp = block.at ? formatStamp(asDate(block.at), layout.language, layout.timeZone) : "";
   ensure(layout, 28);
   paintMessageLabel(layout, block.role, stamp, false);
   const previous = layout.openMessage;
@@ -817,7 +893,7 @@ function paintCover(layout: Layout, input: PrometeoPdfInput, exportedAt: Date): 
   if (input.userName?.trim()) rows.push([copy.user, input.userName.trim()]);
   if (input.projectName?.trim()) rows.push([copy.project, input.projectName.trim()]);
   if (input.jobName?.trim() || input.jobId?.trim()) rows.push([copy.job, (input.jobName?.trim() || input.jobId?.trim()) ?? ""]);
-  rows.push([copy.date, formatStamp(exportedAt, layout.language)]);
+  rows.push([copy.date, formatStamp(exportedAt, layout.language, layout.timeZone)]);
   rows.push([copy.language, copy.languageName]);
   const rowH = 14;
   const height = 12 + rows.length * rowH;
@@ -913,6 +989,7 @@ function blocksFor(input: PrometeoPdfInput, language: PrometeoPdfLanguage): Bloc
 export function buildPrometeoPdf(input: PrometeoPdfInput): Uint8Array {
   const language: PrometeoPdfLanguage = input.language === "en" ? "en" : "es";
   const exportedAt = asDate(input.exportedAt);
+  const timeZone = resolvePrometeoTimeZone(input.timeZone);
   const layout: Layout = {
     ops: [],
     pages: [],
@@ -922,6 +999,7 @@ export function buildPrometeoPdf(input: PrometeoPdfInput): Uint8Array {
     cut: false,
     openMessage: null,
     language,
+    timeZone,
     title: sanitizePdfText(input.title).replace(/\s+/g, " ").trim() || "Prometeo",
   };
   paintCover(layout, input, exportedAt);

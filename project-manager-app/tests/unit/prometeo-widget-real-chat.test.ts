@@ -97,7 +97,7 @@ test("H06: el widget no oculta el fallo del runtime ni deja respuestas de otro c
   // degradación visible, con reintento y sin pasar por respuesta de Prometeo
   assert.match(widget, /status: "degraded"/);
   assert.match(widget, /retryText: content/);
-  assert.match(widget, /No es una respuesta de Prometeo\./);
+  assert.match(widget, /prometeo\.copilot\.degraded/);
   assert.match(widget, /prometeo\.copilot\.retry/);
   // timeout y cancelación (cambio de página / desmontaje)
   assert.match(widget, /const CHAT_TIMEOUT_MS = 45_000;/);

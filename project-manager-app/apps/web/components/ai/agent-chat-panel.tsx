@@ -4,10 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
 import { shouldRenderPrometeoHtml, continuePrompt, prometeoReplyWasCutOff } from "@semse/shared/prometeo-html";
-import { canonicalPrometeoMessage, shouldFollowTranscript } from "@semse/shared/prometeo-message";
+import { shouldFollowTranscript } from "@semse/shared/prometeo-message";
 import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
-import { buildPrometeoPdf, type PrometeoPdfInput } from "@semse/shared/prometeo-pdf";
+import { buildPrometeoPdf, prometeoDeviceTimeZone, prometeoPdfFilename, type PrometeoPdfInput } from "@semse/shared/prometeo-pdf";
 import { preferenceChangeFromMessage, preferenceSummary, type AssistantPreferencePatch } from "@semse/shared/prometeo-preferences";
 import { groundingMarks } from "@semse/shared/prometeo-grounding";
 import { messageNeedsProjectPicker, pickerJobs, replyAsksForProject, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
@@ -21,7 +21,12 @@ function downloadPrometeoPdf(input: PrometeoPdfInput) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "prometeo.pdf";
+  link.download = prometeoPdfFilename({
+    exportedAt: input.exportedAt,
+    timeZone: input.timeZone,
+    projectName: input.projectName,
+    jobName: input.jobName,
+  });
   link.click();
   URL.revokeObjectURL(url);
 }
@@ -32,6 +37,7 @@ import {
   approvePrometeoToolInvocation,
   fetchPrometeoOperationalContext,
   fetchPrometeoMemories,
+  fetchMyProfile,
   assistantPublishJob,
   updateMyProfile,
   uploadPrometeoAttachment,
@@ -62,6 +68,7 @@ import {
 } from "./prometeo-response";
 import type { CopilotMissionSuggestion, CopilotSuggestedAction, ToolResultPart } from "@semse/schemas";
 import { useLanguage } from "../../lib/language-context";
+import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { messageFromError, messageKey, messageText, renderMessage, type UiMessage } from "../../lib/ui-message";
 import { useModalOpen } from "../../lib/use-modal-open";
 import { useCopilotContext } from "../../lib/hooks/useCopilotContext";
@@ -405,14 +412,24 @@ const RUNTIME_ENABLED =
     ? process.env.NEXT_PUBLIC_SEMSE_RUNTIME_ENABLED?.trim() === "true"
     : false;
 
-const SUGGESTIONS: Record<AgentId, string[]> = {
-  assistant: ["Dame un resumen operativo", "Qué riesgos ves ahora", "Qué debería hacer después"],
-  marta:     ["Resumen de escrow y pagos", "Qué bloquea liberar fondos", "Qué revisar en el contrato"],
-  felix:     ["Qué evidencia falta", "Qué documentos revisarías", "Estado de verificación actual"],
-  pulse:     ["Resumen de KPIs", "Dónde está el cuello de botella", "Qué métrica cayó primero"],
-  justus:    ["Hay disputas abiertas", "Qué evidencia pedirías", "Cuál es el siguiente paso legal"],
-  planner:   ["Ordena los próximos hitos", "Qué prioridad recomiendas", "Dame un plan de acción corto"],
+const SUGGESTION_KEYS: Record<AgentId, [string, string, string]> = {
+  assistant: ["prometeo.suggest.summary", "prometeo.suggest.risks", "prometeo.suggest.next"],
+  marta:     ["prometeo.suggest.marta.escrow", "prometeo.suggest.marta.block", "prometeo.suggest.marta.contract"],
+  felix:     ["prometeo.suggest.felix.missing", "prometeo.suggest.felix.docs", "prometeo.suggest.felix.status"],
+  pulse:     ["prometeo.suggest.pulse.kpis", "prometeo.suggest.pulse.bottleneck", "prometeo.suggest.pulse.metric"],
+  justus:    ["prometeo.suggest.justus.disputes", "prometeo.suggest.justus.evidence", "prometeo.suggest.justus.next"],
+  planner:   ["prometeo.suggest.planner.order", "prometeo.suggest.planner.priority", "prometeo.suggest.planner.plan"],
 };
+
+function accountDisplayName(displayName: string | undefined, email: string | undefined): string | undefined {
+  const named = displayName?.trim();
+  if (named) return named;
+  if (!email?.trim()) return undefined;
+  const localPart = email.split("@")[0] ?? email;
+  const pretty = localPart.split(/[._-]+/).filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+  return pretty || undefined;
+}
 
 type LastReplyMeta = {
   mode: PrometeoChatResponse["mode"];
@@ -687,14 +704,14 @@ function StructuredResponseCards({ message, color, debug }: { message: ChatMessa
 
 // ── Hook de chat ─────────────────────────────────────────────
 
-function buildWelcomeMessage(agentId: AgentId, language: "es" | "en" = "es"): ChatMessage {
+function buildWelcomeMessage(agentId: AgentId, t: (key: string) => string): ChatMessage {
   const agent = QUICK_AGENTS.find((item) => item.id === agentId);
   const name = agent?.name ?? "Prometeo";
   return {
     id: "welcome",
     role: "assistant",
     agentId,
-    content: language === "en" ? `Hi, I'm ${name}. How can I help?` : `Hola, soy ${name}. ¿En qué puedo ayudarte?`,
+    content: `${t("prometeo.panel.welcome")} ${name}. ${t("prometeo.panel.welcomeAsk")}`,
     ts: Date.now(),
   };
 }
@@ -718,9 +735,10 @@ function useAgentChat(
   pathname: string | null,
   setActiveConversationId: (conversationId: string | null) => void,
   language: "es" | "en" = "es",
+  t: (key: string) => string = (key) => key,
 ) {
   const [messages, setMessages] = useState<ChatMessage[]>([
-    buildWelcomeMessage(activeAgent, language),
+    buildWelcomeMessage(activeAgent, t),
   ]);
   const [thinking, setThinking] = useState(false);
   const [lastReplyMeta, setLastReplyMeta] = useState<LastReplyMeta | null>(null);
@@ -728,10 +746,12 @@ function useAgentChat(
   const [publishJobSessionId, setPublishJobSessionId] = useState<string | null>(null);
 
   useEffect(() => {
-    setMessages([buildWelcomeMessage(activeAgent, language)]);
+    setMessages([buildWelcomeMessage(activeAgent, t)]);
     setLastReplyMeta(null);
     setPublishJobDraft(null);
     setPublishJobSessionId(null);
+    // `t` cambia en cada render del proveedor; el idioma es la dependencia estable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeAgent, language]);
 
   useEffect(() => {
@@ -745,7 +765,7 @@ function useAgentChat(
         id: `u-${Date.now()}`,
         role: "user",
         agentId: activeAgent,
-        content: content || (language === "en" ? "Attachments sent to Prometeo." : "Adjuntos enviados a Prometeo."),
+        content: content || t("prometeo.panel.attachmentsSent"),
         ts: Date.now(),
         attachments,
       };
@@ -804,7 +824,7 @@ function useAgentChat(
               },
             }),
             new Promise<never>((_, reject) => {
-              setTimeout(() => reject(Object.assign(new Error(language === "en" ? "The reply took too long." : "La respuesta tardó demasiado."), { name: "TimeoutError" })), CHAT_TIMEOUT_MS);
+              setTimeout(() => reject(Object.assign(new Error(t("prometeo.panel.timeout")), { name: "TimeoutError" })), CHAT_TIMEOUT_MS);
             }),
           ]);
 
@@ -840,7 +860,7 @@ function useAgentChat(
         }
         return true;
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : (language === "en" ? "Connection error" : "Error de conexión");
+        const msg = err instanceof Error ? err.message : t("prometeo.panel.connectionError");
         setMessages(prev => prev.map((message) => message.id === pendingId ? {
           ...message,
           pending: false,
@@ -848,7 +868,7 @@ function useAgentChat(
           failed: true,
           status: "degraded",
           retryText: content,
-          content: `${msg} ${language === "en" ? "This is not a Prometeo reply." : "No es una respuesta de Prometeo."}`,
+          content: `${msg} ${t("prometeo.copilot.degraded")}`,
           ts: Date.now(),
         } : message));
         return false;
@@ -856,7 +876,7 @@ function useAgentChat(
         setThinking(false);
       }
     },
-    [activeAgent, activeConversationId, selectedProjectId, pathname, publishJobDraft, publishJobSessionId, setActiveConversationId, messages, language]
+    [activeAgent, activeConversationId, selectedProjectId, pathname, publishJobDraft, publishJobSessionId, setActiveConversationId, messages, t]
   );
 
   const settleAppear = useCallback((id: string) => {
@@ -868,11 +888,11 @@ function useAgentChat(
 
   const clearHistory = useCallback(() => {
     setActiveConversationId(null);
-    setMessages([buildWelcomeMessage(activeAgent, language)]);
+    setMessages([buildWelcomeMessage(activeAgent, t)]);
     setLastReplyMeta(null);
     setPublishJobDraft(null);
     setPublishJobSessionId(null);
-  }, [activeAgent, language, setActiveConversationId]);
+  }, [activeAgent, t, setActiveConversationId]);
 
   return { messages, thinking, sendMessage, clearHistory, settleAppear, lastReplyMeta, publishJobDraft };
 }
@@ -934,6 +954,8 @@ export function AgentChatPanel() {
   }, [pathname]);
   const effectiveProjectId = routeProjectId ?? selectedProjectId;
   const { language, t } = useLanguage();
+  const { user } = useCurrentUser();
+  const [accountName, setAccountName] = useState<string | undefined>(undefined);
   const { messages, thinking, sendMessage, clearHistory, settleAppear, lastReplyMeta, publishJobDraft } = useAgentChat(
     activeAgent,
     activeConversationId,
@@ -941,6 +963,7 @@ export function AgentChatPanel() {
     pathname,
     setActiveConversationId,
     language === "en" ? "en" : "es",
+    t,
   );
   useEffect(() => {
     const last = messages[messages.length - 1];
@@ -1151,6 +1174,19 @@ export function AgentChatPanel() {
       .catch(() => setContext(null));
   }, [effectiveProjectId, isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    fetchMyProfile()
+      .then((profile) => {
+        if (!cancelled) setAccountName(accountDisplayName(profile.displayName, user?.email));
+      })
+      .catch(() => {
+        if (!cancelled) setAccountName(accountDisplayName(undefined, user?.email));
+      });
+    return () => { cancelled = true; };
+  }, [isOpen, user?.email]);
+
   const clearAttachmentDrafts = useCallback(() => {
     setAttachmentDrafts((current) => {
       for (const draft of current) {
@@ -1323,15 +1359,17 @@ export function AgentChatPanel() {
     }, language)
     : activeAgent === "assistant"
       ? [t("prometeo.suggest.summary"), t("prometeo.suggest.risks"), t("prometeo.suggest.next")]
-      : SUGGESTIONS[activeAgent] ?? SUGGESTIONS.assistant;
+      : (SUGGESTION_KEYS[activeAgent] ?? SUGGESTION_KEYS.assistant).map((key) => t(key));
   const project = liveContext?.activeProject;
   const knownJobs = [...(liveContext?.jobs.portfolio ?? []), ...(liveContext?.jobs.recent ?? [])];
   const linkedJob = project?.jobId ? knownJobs.find((item) => item.id === project.jobId) : undefined;
   const projectName = project?.title ?? shownProject?.title;
   const jobName = linkedJob?.title && linkedJob.title !== projectName ? linkedJob.title : undefined;
-  const pdfContext = (): Pick<PrometeoPdfInput, "language" | "exportedAt" | "projectName" | "jobName" | "jobId"> => ({
+  const pdfContext = (): Pick<PrometeoPdfInput, "language" | "exportedAt" | "timeZone" | "userName" | "projectName" | "jobName" | "jobId"> => ({
     language: language === "en" ? "en" : "es",
     exportedAt: new Date(),
+    timeZone: prometeoDeviceTimeZone(),
+    userName: accountName,
     projectName,
     jobName,
     jobId: jobName ? undefined : project?.jobId,
@@ -1389,13 +1427,13 @@ export function AgentChatPanel() {
             </div>
             <div style={{ flex: 1 }} />
             {messages.length > 0 ? (
-              <button type="button" onClick={() => downloadPrometeoPdf({ title: t("prometeo.pdf.conversation"), messages: messages.filter((item) => item.content.trim()).map((item) => ({ role: item.role, text: item.role === "assistant" ? canonicalPrometeoMessage(item.content).plain : item.content, at: item.ts })), ...pdfContext() })} style={{ border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", borderRadius: 99, padding: "5px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.conversation")}</button>
+              <button type="button" onClick={() => downloadPrometeoPdf({ title: t("prometeo.pdf.conversation"), messages: messages.filter((item) => item.content.trim()).map((item) => ({ role: item.role, text: item.content, at: item.ts })), ...pdfContext() })} style={{ border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", borderRadius: 99, padding: "5px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.conversation")}</button>
             ) : null}
             {/* Context pill */}
             {liveContext && (
               <div style={{ fontSize: 11, color: "var(--muted)", whiteSpace: "nowrap" }}>
                 {shownProject ? `📁 ${shownProject.title}` : t("prometeo.panel.noProject")}
-                {" · "}{RUNTIME_ENABLED ? (liveContext.mode ?? "local").toUpperCase() : "DEMO"}
+                {" · "}{RUNTIME_ENABLED ? (liveContext.mode ?? "local").toUpperCase() : t("prometeo.panel.demo")}
               </div>
             )}
             <button
@@ -1660,7 +1698,7 @@ export function AgentChatPanel() {
             background: "var(--surface)",
             maxWidth: 860, width: "100%", margin: "0 auto",
           }}>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 9 }} aria-label="Contexto activo de Prometeo">
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 9 }} aria-label={t("prometeo.panel.contextAria")}>
               {contextChips.map((chip) => (
                 <span key={chip.key} style={{ padding: "5px 8px", borderRadius: 99, border: "1px solid var(--border)", background: "var(--raised)", color: "var(--muted)", fontSize: 9 }}>
                   {chip.label}
@@ -1766,7 +1804,7 @@ export function AgentChatPanel() {
                     }
                   }}
                   placeholder={placeholder}
-                  aria-label={`Mensaje para ${agent.name}`}
+                  aria-label={`${t("prometeo.panel.messageAria")} ${agent.name}`}
                   rows={2}
                   style={{
                     flex: 1, borderRadius: 12, padding: "11px 13px",

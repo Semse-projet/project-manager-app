@@ -69,8 +69,12 @@ export function PrometeoCopyAsMenu({ text }: { text: string }) {
   }, [open]);
 
   function copy(format: PrometeoCopyFormat) {
-    const payload = prometeoCopyText(canonicalPrometeoMessage(text), format);
-    void writePrometeoClipboard(payload).then(() => {
+    const message = canonicalPrometeoMessage(text);
+    const payload = prometeoCopyText(message, format);
+    const write = format === "email"
+      ? writePrometeoClipboard(message.plain, { html: message.emailHtml })
+      : writePrometeoClipboard(payload);
+    void write.then(() => {
       setCopied(true);
       setOpen(false);
       triggerRef.current?.focus();

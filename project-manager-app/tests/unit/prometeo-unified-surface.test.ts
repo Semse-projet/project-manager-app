@@ -100,11 +100,25 @@ test("los textos de UI del chat unificado salen del catálogo", () => {
     "prometeo.panel.send",
     "prometeo.panel.attach",
     "prometeo.panel.camera",
+    "prometeo.panel.clear",
+    "prometeo.panel.enterHint",
+    "prometeo.panel.noProject",
+    "prometeo.panel.demo",
+    "prometeo.panel.welcome",
+    "prometeo.panel.welcomeAsk",
     "prometeo.copilot.retry",
   ]) {
     assert.match(panel, new RegExp(`t\\("${key}"\\)`), key);
     assert.match(catalog, new RegExp(`"${key}":`), key);
   }
+  assert.match(panel, /prometeo\.suggest\.marta\.escrow/);
+  assert.match(catalog, /"prometeo\.suggest\.marta\.escrow":/);
+  assert.doesNotMatch(panel, /"DEMO"/);
+  assert.doesNotMatch(panel, /Hola, soy/);
+  assert.doesNotMatch(panel, /Dame un resumen operativo/);
+  assert.match(catalog, /"prometeo.panel.demo": "Demo"/);
+  assert.match(catalog, /"prometeo.panel.close": "Close"/);
+  assert.match(catalog, /"prometeo.panel.send": "Send"/);
   const detector = read("apps/web/app/components/prometeo/ContextDetector.tsx");
   assert.match(detector, /t\("prometeo\.copilot\.detecting"\)/);
   assert.match(catalog, /"prometeo\.copilot\.detecting":/);
