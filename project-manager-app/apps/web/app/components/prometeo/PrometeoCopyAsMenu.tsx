@@ -34,6 +34,8 @@ export function PrometeoCopyAsMenu({ text }: { text: string }) {
   const { t } = useLanguage();
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -53,11 +55,13 @@ export function PrometeoCopyAsMenu({ text }: { text: string }) {
       if (event.key === "Escape") {
         event.preventDefault();
         setOpen(false);
+        triggerRef.current?.focus();
       }
     };
     document.addEventListener("mousedown", onPointer);
     document.addEventListener("keydown", onKey);
     itemRefs.current[0]?.focus();
+    menuRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
     return () => {
       document.removeEventListener("mousedown", onPointer);
       document.removeEventListener("keydown", onKey);
@@ -73,6 +77,7 @@ export function PrometeoCopyAsMenu({ text }: { text: string }) {
     void write.then(() => {
       setCopied(true);
       setOpen(false);
+      triggerRef.current?.focus();
     });
   }
 
@@ -97,8 +102,9 @@ export function PrometeoCopyAsMenu({ text }: { text: string }) {
   const label = copied ? t("prometeo.copy.done") : t("prometeo.copy.as");
 
   return (
-    <div ref={rootRef} style={{ position: "relative" }}>
+    <div ref={rootRef} style={{ display: "contents" }}>
       <button
+        ref={triggerRef}
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -120,21 +126,22 @@ export function PrometeoCopyAsMenu({ text }: { text: string }) {
       </button>
       {open ? (
         <div
+          ref={menuRef}
           id={menuId}
           role="menu"
           aria-label={t("prometeo.copy.menu")}
+          data-testid="prometeo-copy-menu"
           onKeyDown={onMenuKey}
           style={{
-            position: "absolute",
-            left: 0,
-            bottom: "calc(100% + 4px)",
-            zIndex: 8,
-            minWidth: 196,
+            flexBasis: "100%",
+            order: 99,
+            width: "100%",
+            marginTop: 2,
+            scrollMarginBottom: 16,
             padding: 4,
             borderRadius: 10,
             border: "1px solid var(--border)",
             background: "var(--surface)",
-            boxShadow: "0 8px 24px color-mix(in srgb, var(--ink) 12%, transparent)",
             display: "grid",
             gap: 2,
           }}
