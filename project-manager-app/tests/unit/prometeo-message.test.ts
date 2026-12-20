@@ -134,8 +134,10 @@ test("web y móvil reutilizan el formato, la continuación y no abren el chat so
   assert.match(mobile, /renderLabeledTable/);
   assert.match(panel, /prometeo\.continuation\.continue/);
   assert.match(panel, /prometeo\.continuation\.regenerate/);
-  assert.match(reply, /prometeo\.copy\.whatsapp/);
-  assert.match(reply, /prometeo\.copy\.plain/);
+  const copyMenu = readFileSync(new URL("apps/web/app/components/prometeo/PrometeoCopyAsMenu.tsx", root), "utf8");
+  assert.match(reply, /PrometeoCopyAsMenu/);
+  assert.match(copyMenu, /prometeo\.copy\.whatsapp/);
+  assert.match(copyMenu, /prometeo\.copy\.plain/);
   assert.match(reply, /prometeo\.copy\.block/);
   assert.doesNotMatch(reply, /dangerouslySetInnerHTML/);
   assert.match(mobile, /canonicalPrometeoMessage/);

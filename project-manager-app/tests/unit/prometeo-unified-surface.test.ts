@@ -52,7 +52,7 @@ test("el panel unificado conserva las funciones del chat completo", () => {
     "PROMETEO_ATTACHMENT_ACCEPT",
     "capture=\"environment\"",
     "PrometeoMemoryPanel",
-    "PrometeoFeedbackBar",
+    "PrometeoReplyActions",
     "prometeo.pdf.conversation",
     "prometeo.continuation.continue",
     "prometeo.continuation.regenerate",
@@ -64,8 +64,13 @@ test("el panel unificado conserva las funciones del chat completo", () => {
     assert.match(panel, new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), needle);
   }
   const reply = read("apps/web/app/components/prometeo/AssistantReply.tsx");
-  assert.match(reply, /prometeo\.copy\.plain/);
-  assert.match(reply, /prometeo\.copy\.whatsapp/);
+  const copyMenu = read("apps/web/app/components/prometeo/PrometeoCopyAsMenu.tsx");
+  const actions = read("apps/web/components/ai/prometeo-reply-actions.tsx");
+  assert.match(reply, /PrometeoCopyAsMenu/);
+  assert.match(copyMenu, /prometeo\.copy\.plain/);
+  assert.match(copyMenu, /prometeo\.copy\.whatsapp/);
+  assert.match(actions, /PrometeoFeedbackBar/);
+  assert.match(actions, /prometeo\.pdf\.reply/);
 });
 
 test("Detalles es solo admin, plegado, y oculto en móvil", () => {
