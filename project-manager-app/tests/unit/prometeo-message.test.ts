@@ -5,12 +5,9 @@ import { htmlCopyBlock, htmlPage, htmlSection, htmlTable, presentPrometeoReply }
 import {
   canonicalPrometeoMessage,
   decoratePrometeoReply,
-  nextStreamCursor,
   prometeoCopyText,
   prometeoJobIdFromHref,
-  shouldAnimateReply,
   shouldFollowTranscript,
-  streamingPresent,
 } from "../../packages/shared/src/prometeo-message.ts";
 
 const JOB = "clh3g6k0a0000qzrmn3k5h7x1";
@@ -72,34 +69,18 @@ test("el Markdown conserva negrita, listas y convierte la tabla a líneas de Wha
   assert.match(message.emailHtml, /<a href="https:\/\/example\.com\/obra">/);
 });
 
-test("un stream corto cierra la tabla, la lista y el bloque de código sin cortar una etiqueta", () => {
-  const partial = "<div><table><tr><td>Área</td><td>Qué";
-  const presented = streamingPresent(partial);
+test("la respuesta completa conserva tablas HTML y bloques Markdown sin un revelado por tramos", () => {
+  const html = "<div><table><tr><td>Área</td><td>Qué</td></tr></table></div>";
+  const presented = presentPrometeoReply(html);
   assert.equal(presented.includes("style="), false);
   assert.match(presented, /Área/);
   assert.equal((presented.match(/<td\b/gi) ?? []).length, (presented.match(/<\/td>/gi) ?? []).length);
 
-  const markdown = "```\ncódigo áéí\n| Hito | Días |\n| --- | --- |\n| Inicio";
-  const closed = streamingPresent(markdown);
-  assert.match(closed, /```[\s\S]*código áéí[\s\S]*```/);
-  assert.match(closed, /\| Inicio \|/);
-
-  const html = "<p>Hola</p><table><tr><td>Área</td></tr></table>";
-  let cursor = 0;
-  const stops: number[] = [];
-  while (cursor < html.length && stops.length < 8) {
-    cursor = nextStreamCursor(html, cursor);
-    stops.push(cursor);
-  }
-  assert.equal(stops.at(-1), html.length);
-  for (const stop of stops) {
-    const slice = html.slice(0, stop);
-    const open = slice.lastIndexOf("<");
-    const close = slice.lastIndexOf(">");
-    assert.equal(open <= close, true, slice);
-  }
-  assert.equal(shouldAnimateReply("corto"), false);
-  assert.equal(shouldAnimateReply("x".repeat(81)), true);
+  const markdown = "```\ncódigo áéí\n```\n\n| Hito | Días |\n| --- | --- |\n| Inicio | 3 |";
+  const message = canonicalPrometeoMessage(markdown);
+  assert.match(message.plain, /código áéí/);
+  assert.match(message.markdown, /\| Inicio \| 3 \|/);
+  assert.equal(message.html, false);
 });
 
 test("una URL con jobId no anida otro enlace y no se abre como trabajo interno", () => {
@@ -129,6 +110,8 @@ test("web y móvil reutilizan el formato, la continuación y no abren el chat so
   const jobs = readFileSync(new URL("apps/mobile/src/screens/worker/JobsListScreen.tsx", root), "utf8");
   assert.match(panel, /canonicalPrometeoMessage/);
   assert.match(panel, /shouldFollowTranscript/);
+  assert.match(panel, /AppearingAssistantReply/);
+  assert.doesNotMatch(panel, /StreamingAssistantReply/);
   assert.match(panel, /agentPanelMode !== "open"/);
   assert.match(mobile, /prometeoJobIdFromHref/);
   assert.match(mobile, /renderLabeledTable/);
