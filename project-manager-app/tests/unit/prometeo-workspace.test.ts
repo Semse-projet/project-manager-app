@@ -114,14 +114,14 @@ test("workspace exposes accessible file, camera, drop and paste controls", () =>
     "utf8",
   );
 
-  assert.match(source, /aria-label="Seleccionar fotos, videos, audio o documentos"/);
+  assert.match(source, /aria-label=\{t\("prometeo\.panel\.fileAria"\)\}/);
   assert.match(source, /capture="environment"/);
   assert.match(source, /onDrop=/);
   assert.match(source, /onPaste=/);
   assert.match(source, /aria-live="polite"/);
   assert.match(source, /<StructuredResponseCards/);
   assert.match(source, /<details>/);
-  assert.match(source, />Detalles</);
+  assert.match(source, /t\("prometeo\.panel\.details"\)/);
   assert.match(source, /semse_app_role=admin/);
   assert.match(source, /debug && hasDebug/);
   assert.match(source, /safeCitationUrl\(citation\.url\)/);

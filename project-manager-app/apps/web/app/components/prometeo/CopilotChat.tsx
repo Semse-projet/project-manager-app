@@ -57,36 +57,38 @@ export function CopilotChat({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div style={{ display: "flex", minHeight: 0, flex: 1, flexDirection: "column" }}>
       <div
         ref={scroller}
         onScroll={(event) => {
           const el = event.currentTarget;
           follow.current = shouldFollowTranscript(el.scrollHeight - el.scrollTop - el.clientHeight);
         }}
-        className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-3"
-        style={{ overflowAnchor: "none" }}
+        style={{ minHeight: 0, flex: 1, overflowY: "auto", padding: 12, display: "grid", gap: 8, overflowAnchor: "none" }}
       >
         {messages.length === 0 && (
-          <p className="text-sm text-slate-400">
-            Pregúntame algo sobre lo que estás viendo. Puedo sugerir acciones y abrir misiones.
+          <p style={{ fontSize: 14, color: "var(--muted)" }}>
+            {t("prometeo.copilot.empty")}
           </p>
         )}
         {messages.map((m) => (
           <div
             key={m.id}
-            className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${
-              m.role === "user"
-                ? "ml-auto bg-slate-900 text-white"
-                : m.status === "degraded"
-                  ? "border border-amber-300 bg-amber-50 text-amber-900"
-                  : "bg-slate-100 text-slate-800"
-            }`}
+            style={{
+              maxWidth: "85%",
+              borderRadius: 16,
+              padding: "8px 12px",
+              fontSize: 14,
+              marginLeft: m.role === "user" ? "auto" : 0,
+              background: m.role === "user" ? "var(--brand-fill)" : m.status === "degraded" ? "var(--accent-dim)" : "var(--raised)",
+              color: m.role === "user" ? "var(--surface)" : m.status === "degraded" ? "var(--ink)" : "var(--ink)",
+              border: m.status === "degraded" ? "1px solid var(--warn)" : "1px solid var(--border)",
+            }}
             role={m.status === "degraded" ? "alert" : undefined}
           >
             {m.role === "assistant" ? <AssistantReply text={m.content} /> : m.content}
             {m.role === "assistant" && onAction && m.actions && m.actions.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-2">
+              <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", gap: 8 }}>
                 {m.actions.map((action) => {
                   const used = usedActions?.has(`${m.id}:${action.id}`) ?? false;
                   return (
@@ -95,7 +97,17 @@ export function CopilotChat({
                       type="button"
                       onClick={() => onAction(action, m.id)}
                       disabled={pending || used}
-                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40"
+                      style={{
+                        borderRadius: 8,
+                        border: "1px solid var(--border)",
+                        background: "var(--surface)",
+                        padding: "4px 8px",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: "var(--ink)",
+                        cursor: pending || used ? "not-allowed" : "pointer",
+                        opacity: pending || used ? 0.4 : 1,
+                      }}
                     >
                       {action.label}
                     </button>
@@ -107,17 +119,17 @@ export function CopilotChat({
               const result = evidenceResults?.[`${m.id}:${action.id}`];
               if (!result) return null;
               return (
-                <div key={`${action.id}-result`} className="mt-2 rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-700" role={result.state === "error" || result.state === "limit" ? "alert" : "status"}>
-                  {result.state === "loading" && <p>Analizando la evidencia…</p>}
+                <div key={`${action.id}-result`} style={{ marginTop: 8, borderRadius: 8, border: "1px solid var(--border)", background: "var(--surface)", padding: 8, fontSize: 12, color: "var(--ink)" }} role={result.state === "error" || result.state === "limit" ? "alert" : "status"}>
+                  {result.state === "loading" && <p>{t("prometeo.panel.analyzing")}</p>}
                   {(result.state === "error" || result.state === "limit") && <p>{result.message}</p>}
                   {(result.state === "done" || result.state === "degraded") && (
                     <>
-                      {result.state === "degraded" && <p className="mb-1 text-amber-800">{result.message}</p>}
-                      <p>Calidad: {result.summary.qualityScore ?? "s/d"} · Riesgo: {result.summary.riskLevel ?? "s/d"}</p>
+                      {result.state === "degraded" && <p style={{ marginBottom: 4, color: "var(--warn)" }}>{result.message}</p>}
+                      <p>{t("prometeo.panel.quality")}: {result.summary.qualityScore ?? t("prometeo.panel.na")} · {t("prometeo.panel.risk")}: {result.summary.riskLevel ?? t("prometeo.panel.na")}</p>
                       {result.summary.riskReasons.map((reason) => <p key={reason}>• {reason}</p>)}
                     </>
                   )}
-                  <p className="mt-1 font-semibold">{EVIDENCE_OPINION_LABEL}</p>
+                  <p style={{ marginTop: 4, fontWeight: 700 }}>{EVIDENCE_OPINION_LABEL}</p>
                 </div>
               );
             })}
@@ -126,32 +138,32 @@ export function CopilotChat({
                 type="button"
                 onClick={() => onRetry(m.retryText!)}
                 disabled={pending}
-                className="mt-2 block rounded-lg border border-amber-400 px-2 py-1 text-xs font-semibold text-amber-900 disabled:opacity-40"
+                style={{ marginTop: 8, display: "block", borderRadius: 8, border: "1px solid var(--warn)", background: "transparent", padding: "4px 8px", fontSize: 12, fontWeight: 700, color: "var(--ink)", cursor: pending ? "not-allowed" : "pointer", opacity: pending ? 0.4 : 1 }}
               >
-                Reintentar
+                {t("prometeo.copilot.retry")}
               </button>
             )}
           </div>
         ))}
-        {pending && <p className="text-xs text-slate-400" role="status">{t("prometeo.stream.thinking")}</p>}
+        {pending && <p style={{ fontSize: 12, color: "var(--muted)" }} role="status">{t("prometeo.stream.thinking")}</p>}
       </div>
 
-      <div className="flex items-center gap-2 border-t border-slate-100 p-2">
+      <div style={{ display: "flex", alignItems: "center", gap: 8, borderTop: "1px solid var(--border)", padding: 8 }}>
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && submit()}
-          placeholder="Escribe un mensaje…"
-          className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 outline-none focus:border-slate-500"
+          placeholder={t("prometeo.copilot.placeholder")}
+          style={{ flex: 1, borderRadius: 8, border: "1px solid var(--border)", background: "var(--surface)", padding: "8px 12px", fontSize: 14, color: "var(--ink)", outline: "none" }}
         />
         <button
           type="button"
           onClick={submit}
           disabled={pending || !input.trim()}
-          className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-white disabled:opacity-40"
-          aria-label="Enviar"
+          style={{ display: "flex", height: 36, width: 36, alignItems: "center", justifyContent: "center", borderRadius: 8, border: "none", background: "var(--brand-fill)", color: "var(--surface)", opacity: pending || !input.trim() ? 0.4 : 1, cursor: pending || !input.trim() ? "not-allowed" : "pointer" }}
+          aria-label={t("prometeo.panel.send")}
         >
-          <Send className="h-4 w-4" />
+          <Send style={{ width: 16, height: 16 }} />
         </button>
       </div>
     </div>

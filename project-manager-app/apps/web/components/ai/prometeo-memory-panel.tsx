@@ -54,10 +54,10 @@ export function PrometeoMemoryPanel({ onDeleted }: { onDeleted: () => void }) {
     <details
       open={open}
       onToggle={(event) => setOpen((event.currentTarget as HTMLDetailsElement).open)}
-      style={{ margin: "8px 16px", color: "rgba(255,255,255,0.72)", fontSize: 13 }}
+      style={{ margin: "8px 16px", color: "var(--ink)", fontSize: 13 }}
     >
-      <summary style={{ cursor: "pointer" }}>{t("prometeo.memory.title")}</summary>
-      <p style={{ margin: "8px 0", fontSize: 12, color: "rgba(255,255,255,0.45)" }}>{t("prometeo.memory.hint")}</p>
+      <summary style={{ cursor: "pointer", color: "var(--ink)" }}>{t("prometeo.memory.title")}</summary>
+      <p style={{ margin: "8px 0", fontSize: 12, color: "var(--muted)" }}>{t("prometeo.memory.hint")}</p>
       {loading ? <p role="status">{t("prometeo.memory.loading")}</p> : null}
       {loadError ? <p role="alert">
         {t("prometeo.memory.loadError")}{" "}
@@ -74,7 +74,7 @@ export function PrometeoMemoryPanel({ onDeleted }: { onDeleted: () => void }) {
                 type="button"
                 disabled={loading || deleting}
                 onClick={() => void remove(memory.id)}
-                style={{ background: "transparent", color: "#fecaca", border: "1px solid #7f1d1d", borderRadius: 8, padding: "4px 8px" }}
+                style={{ background: "transparent", color: "var(--error)", border: "1px solid var(--error)", borderRadius: 8, padding: "4px 8px" }}
               >
                 {t("prometeo.memory.delete")}
               </button>

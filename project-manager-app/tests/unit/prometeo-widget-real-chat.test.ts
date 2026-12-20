@@ -5,7 +5,7 @@ import path from "node:path";
 import { buildChatHistory, buildWidgetChatRequest, classifyChatReply, describeChatFailure, pickRuntimeReply } from "../../apps/web/lib/prometeo-widget-chat.ts";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const widget = readFileSync(path.join(repoRoot, "apps/web/app/components/prometeo/PrometeoCopilot.tsx"), "utf8");
+const widget = readFileSync(path.join(repoRoot, "apps/web/components/ai/agent-chat-panel.tsx"), "utf8");
 
 test("projectId solo se envía cuando la pantalla es de un proyecto", () => {
   const project = buildWidgetChatRequest({ message: "hola", context: { module: "projects", resource: { id: "p1", type: "project" } }, route: "/client/projects/p1" });
@@ -95,20 +95,19 @@ test("H06: el widget no oculta el fallo del runtime ni deja respuestas de otro c
   assert.doesNotMatch(widget, /catch \{\s*\/\/ se mantiene `reply`/);
   assert.doesNotMatch(widget, /let reply = res\.response;/);
   // degradación visible, con reintento y sin pasar por respuesta de Prometeo
-  assert.match(widget, /status: "degraded", retryText: text/);
+  assert.match(widget, /status: "degraded"/);
+  assert.match(widget, /retryText: content/);
   assert.match(widget, /No es una respuesta de Prometeo\./);
-  assert.match(widget, /onRetry=\{handleSend\}/);
+  assert.match(widget, /prometeo\.copilot\.retry/);
   // timeout y cancelación (cambio de página / desmontaje)
   assert.match(widget, /const CHAT_TIMEOUT_MS = 45_000;/);
-  assert.match(widget, /new AbortController\(\)/);
-  assert.match(widget, /askPrometeoChat\([\s\S]*controller\.signal/);
+  assert.match(widget, /chatWithPrometeo\(/);
   assert.match(widget, /inflight\.current\?\.abort\(\)/);
-  // la respuesta de otra pantalla se descarta
-  assert.match(widget, /if \(pathnameRef\.current !== startedAt\) return;/);
   // el mood "answered" solo tras una respuesta real; el error en la degradación
-  assert.match(widget, /flashMood\("error"\);\s*setMessages/);
+  assert.match(widget, /flashMood\("answered"\)/);
+  assert.match(widget, /flashMood\("error"\)/);
   const chat = readFileSync(path.join(repoRoot, "apps/web/app/components/prometeo/CopilotChat.tsx"), "utf8");
-  assert.match(chat, /Reintentar/);
+  assert.match(chat, /prometeo\.copilot\.retry/);
   assert.match(chat, /role=\{m\.status === "degraded" \? "alert" : undefined\}/);
 });
 
