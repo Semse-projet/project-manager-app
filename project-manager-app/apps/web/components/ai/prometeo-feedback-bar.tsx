@@ -52,7 +52,7 @@ export function PrometeoFeedbackBar({
 }
 
 const thumbStyle: CSSProperties = {
-  border: "1px solid rgba(255,255,255,0.2)",
+  border: "1px solid var(--border)",
   background: "transparent",
   color: "inherit",
   borderRadius: 999,

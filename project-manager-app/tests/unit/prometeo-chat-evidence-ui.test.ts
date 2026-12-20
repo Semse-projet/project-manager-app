@@ -80,8 +80,8 @@ test("CE-041: el panel analiza solo al pulsar, de un solo uso, muestra estados y
   assert.match(panel, /EvidenceAnalysisResult/, "estados cargando/degradado/error");
 });
 
-test("CE-041: el widget analiza solo al pulsar y muestra estados con la etiqueta fija", () => {
-  const widget = read("apps/web/app/components/prometeo/PrometeoCopilot.tsx");
+test("CE-041: el chat unificado analiza solo al pulsar y muestra estados con la etiqueta fija", () => {
+  const widget = read("apps/web/components/ai/agent-chat-panel.tsx");
   assert.match(widget, /requestEvidenceAnalysis\(/);
   assert.match(widget, /analyze_evidence/);
   const chat = read("apps/web/app/components/prometeo/CopilotChat.tsx");
@@ -90,7 +90,7 @@ test("CE-041: el widget analiza solo al pulsar y muestra estados con la etiqueta
 });
 
 test("CE-041: ningún componente llama al API directo; solo al BFF", () => {
-  for (const file of ["apps/web/components/ai/agent-chat-panel.tsx", "apps/web/app/components/prometeo/PrometeoCopilot.tsx", "apps/web/app/components/prometeo/CopilotChat.tsx"]) {
+  for (const file of ["apps/web/components/ai/agent-chat-panel.tsx", "apps/web/app/components/prometeo/CopilotChat.tsx"]) {
     const src = read(file);
     assert.equal(/\/v1\/prometeo\/chat-evidence/.test(src), false, `${file}: solo el BFF`);
   }

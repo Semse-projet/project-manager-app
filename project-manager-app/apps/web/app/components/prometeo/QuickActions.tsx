@@ -14,7 +14,7 @@ export function QuickActions({
 }) {
   if (actions.length === 0) return null;
   return (
-    <div className="flex flex-wrap gap-1.5 px-3 py-2">
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, padding: "8px 12px" }}>
       {actions.map((action) => (
         <button
           key={action.action}
@@ -22,9 +22,21 @@ export function QuickActions({
           disabled={disabled}
           onClick={() => onExecute(action)}
           title={action.description}
-          className="flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 4,
+            borderRadius: 99,
+            border: "1px solid var(--border)",
+            background: "var(--surface)",
+            padding: "4px 10px",
+            fontSize: 12,
+            color: "var(--ink)",
+            cursor: disabled ? "not-allowed" : "pointer",
+            opacity: disabled ? 0.4 : 1,
+          }}
         >
-          <Zap className="h-3 w-3 text-amber-500" />
+          <Zap style={{ width: 12, height: 12, color: "var(--warn)" }} />
           {action.description}
         </button>
       ))}

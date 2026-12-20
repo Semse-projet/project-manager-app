@@ -13,7 +13,6 @@ import {
 } from "../../lib/navigation-shell";
 import { ADMIN_MODULES } from "../../lib/admin/admin-navigation";
 import { AgentChatPanel } from "../../components/ai/agent-chat-panel";
-import { PrometeoCopilot } from "../components/prometeo/PrometeoCopilot";
 import { AgentPanelStateProvider } from "../../components/ai/agent-panel-state";
 import { MissionControlAlertBanner } from "../../components/ai/mission-control-alert-banner";
 import { NotificationBell } from "../../components/semse/NotificationBell";
@@ -725,7 +724,6 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         <AgentPanelStateProvider>
           <AppLayoutInner>{children}</AppLayoutInner>
           <AgentChatPanel />
-          <PrometeoCopilot />
           <AdminOnlyBanner />
         </AgentPanelStateProvider>
       </CapabilityProvider>

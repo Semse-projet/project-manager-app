@@ -60,9 +60,29 @@ import {
   getPrometeoToolResultDetail,
   shouldRenderPrometeoToolError,
 } from "./prometeo-response";
-import type { ToolResultPart } from "@semse/schemas";
+import type { CopilotMissionSuggestion, CopilotSuggestedAction, ToolResultPart } from "@semse/schemas";
 import { useLanguage } from "../../lib/language-context";
+import { messageFromError, messageKey, messageText, renderMessage, type UiMessage } from "../../lib/ui-message";
 import { useModalOpen } from "../../lib/use-modal-open";
+import { useCopilotContext } from "../../lib/hooks/useCopilotContext";
+import {
+  createMissionFromCopilot,
+  executeCopilotAction,
+  sendCopilotMessage,
+} from "../../lib/bff/prometeo";
+import { ContextDetector } from "../../app/components/prometeo/ContextDetector";
+import { QuickActions } from "../../app/components/prometeo/QuickActions";
+import { MissionSuggestion } from "../../app/components/prometeo/MissionSuggestion";
+import { PrometeoMascot } from "../../app/components/prometeo/PrometeoMascot";
+import type { MascotMood } from "../../lib/prometeo-mascot";
+import { prometeoFabCorner } from "../../lib/prometeo-fab-placement";
+
+/** Tope de espera del chat real: pasado este tiempo la consulta termina como fallo visible, no queda colgada. */
+const CHAT_TIMEOUT_MS = 45_000;
+
+function tint(color: string, percent: number): string {
+  return `color-mix(in srgb, ${color} ${percent}%, transparent)`;
+}
 
 // ── Tipos ─────────────────────────────────────────────────────
 
@@ -83,6 +103,9 @@ interface ChatMessage {
   pending?: boolean;
   reveal?: boolean;
   failed?: boolean;
+  /** `degraded`: el asistente no pudo responder; no es una respuesta de Prometeo y ofrece reintentar. */
+  status?: "degraded";
+  retryText?: string;
 }
 
 type AttachmentDraftStatus = "ready" | "uploading" | "uploaded" | "error";
@@ -182,7 +205,7 @@ function describeToolOutput(output: unknown): string | null {
 }
 
 function renderToolResultPart(part: ToolResultPart, key: string) {
-  const wrapperStyle = { marginTop: 5, fontSize: 10, color: "rgba(255,255,255,0.75)" } as const;
+  const wrapperStyle = { marginTop: 5, fontSize: 10, color: "var(--ink)" } as const;
   switch (part.type) {
     case "text":
       return <div key={key} style={wrapperStyle}>{part.text}</div>;
@@ -207,7 +230,7 @@ function renderToolResultPart(part: ToolResultPart, key: string) {
     case "csv": {
       const href = safeCitationUrl(part.url);
       return href ? (
-        <a key={key} href={href} target="_blank" rel="noreferrer" style={{ ...wrapperStyle, display: "block", color: "#93c5fd", textDecoration: "underline" }}>
+        <a key={key} href={href} target="_blank" rel="noreferrer" style={{ ...wrapperStyle, display: "block", color: "var(--brand-dark)", textDecoration: "underline" }}>
           {part.type === "pdf" ? "📄" : "📊"} {part.filename}
         </a>
       ) : null;
@@ -217,7 +240,7 @@ function renderToolResultPart(part: ToolResultPart, key: string) {
     case "internal_link":
       return <div key={key} style={wrapperStyle}>{part.entityType}: {part.entityId}</div>;
     case "approval_request":
-      return <div key={key} style={{ ...wrapperStyle, color: "#fbbf24" }}>Requiere aprobación: {part.approvalId}</div>;
+      return <div key={key} style={{ ...wrapperStyle, color: "var(--warn)" }}>Requiere aprobación: {part.approvalId}</div>;
     default:
       return null;
   }
@@ -262,9 +285,9 @@ function SentAttachmentPills({ attachments }: { attachments: PrometeoAttachment[
             maxWidth: 240,
             padding: "5px 8px",
             borderRadius: 9,
-            background: "rgba(255,255,255,0.07)",
-            border: "1px solid rgba(255,255,255,0.10)",
-            color: "rgba(255,255,255,0.65)",
+            background: "var(--raised)",
+            border: "1px solid var(--border)",
+            color: "var(--muted)",
             fontSize: 10,
             overflow: "hidden",
             textOverflow: "ellipsis",
@@ -300,8 +323,8 @@ function AttachmentDraftList({
               flex: "0 0 174px",
               padding: 8,
               borderRadius: 12,
-              border: `1px solid ${draft.status === "error" ? "rgba(239,68,68,0.5)" : "rgba(255,255,255,0.11)"}`,
-              background: "rgba(255,255,255,0.04)",
+              border: `1px solid ${draft.status === "error" ? "var(--error)" : "var(--border)"}`,
+              background: "var(--raised)",
             }}
           >
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -309,7 +332,7 @@ function AttachmentDraftList({
                 <div
                   role="img"
                   aria-label={`Vista previa de ${draft.file.name}`}
-                  style={{ width: 38, height: 38, borderRadius: 8, background: `center / cover no-repeat url("${draft.previewUrl}") rgba(255,255,255,0.06)` }}
+                  style={{ width: 38, height: 38, borderRadius: 8, background: `center / cover no-repeat url("${draft.previewUrl}") var(--raised)` }}
                 />
               ) : type === "video" && draft.previewUrl ? (
                 <video
@@ -317,18 +340,18 @@ function AttachmentDraftList({
                   aria-label={`Vista previa de ${draft.file.name}`}
                   muted
                   playsInline
-                  style={{ width: 38, height: 38, borderRadius: 8, objectFit: "cover", background: "rgba(255,255,255,0.06)" }}
+                  style={{ width: 38, height: 38, borderRadius: 8, objectFit: "cover", background: "var(--raised)" }}
                 />
               ) : (
-                <div style={{ width: 38, height: 38, borderRadius: 8, display: "grid", placeItems: "center", background: "rgba(255,255,255,0.06)", fontSize: 18 }}>
+                <div style={{ width: 38, height: 38, borderRadius: 8, display: "grid", placeItems: "center", background: "var(--raised)", fontSize: 18 }}>
                   {attachmentIcon(type)}
                 </div>
               )}
               <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ color: "#e2e8f0", fontSize: 10, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={draft.file.name}>
+                <div style={{ color: "var(--ink)", fontSize: 10, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={draft.file.name}>
                   {draft.file.name}
                 </div>
-                <div style={{ color: "rgba(255,255,255,0.38)", fontSize: 9, marginTop: 2 }}>
+                <div style={{ color: "var(--faint)", fontSize: 9, marginTop: 2 }}>
                   {formatPrometeoAttachmentSize(draft.file.size)} · {draft.status === "uploading" ? "subiendo" : draft.status === "uploaded" ? "listo" : draft.status === "error" ? "error" : type}
                 </div>
               </div>
@@ -337,14 +360,14 @@ function AttachmentDraftList({
                 aria-label={`Quitar ${draft.file.name}`}
                 onClick={() => onRemove(draft.id)}
                 disabled={draft.status === "uploading"}
-                style={{ border: 0, background: "transparent", color: "rgba(255,255,255,0.45)", cursor: draft.status === "uploading" ? "not-allowed" : "pointer", padding: 2 }}
+                style={{ border: 0, background: "transparent", color: "var(--muted)", cursor: draft.status === "uploading" ? "not-allowed" : "pointer", padding: 2 }}
               >
                 ×
               </button>
             </div>
-            {draft.error ? <div style={{ color: "#fca5a5", fontSize: 9, marginTop: 6 }}>{draft.error}</div> : null}
+            {draft.error ? <div style={{ color: "var(--error)", fontSize: 9, marginTop: 6 }}>{draft.error}</div> : null}
             {(type === "video" || type === "audio") && draft.status !== "error" ? (
-              <div style={{ color: "#fbbf24", fontSize: 9, marginTop: 6 }}>El análisis temporal aún no está disponible.</div>
+              <div style={{ color: "var(--warn)", fontSize: 9, marginTop: 6 }}>El análisis temporal aún no está disponible.</div>
             ) : null}
           </div>
         );
@@ -405,7 +428,7 @@ function ChatActionButtons({
           disabled={disabled || used(action.id)}
           style={{
             padding: "8px 14px", borderRadius: 99, fontSize: 12, fontWeight: 700, cursor: "pointer",
-            border: `1px solid ${color}66`, background: `${color}22`, color: "#e2e8f0",
+            border: `1px solid ${color}66`, background: tint(color, 13), color: "var(--ink)",
             opacity: disabled || used(action.id) ? 0.45 : 1,
           }}
         >
@@ -419,12 +442,12 @@ function ChatActionButtons({
 /** Resultado del análisis de una evidencia lanzado con el botón: cargando / hecho / degradado / error, siempre con la etiqueta fija. */
 function EvidenceAnalysisResult({ result }: { result: EvidenceAnalysisState }) {
   return (
-    <div style={{ marginTop: 8, padding: "8px 12px", borderRadius: 10, fontSize: 12, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.04)", color: "#e2e8f0" }} role={result.state === "error" || result.state === "limit" ? "alert" : "status"}>
+    <div style={{ marginTop: 8, padding: "8px 12px", borderRadius: 10, fontSize: 12, border: "1px solid var(--border)", background: "var(--raised)", color: "var(--ink)" }} role={result.state === "error" || result.state === "limit" ? "alert" : "status"}>
       {result.state === "loading" && <div>Analizando la evidencia…</div>}
       {(result.state === "error" || result.state === "limit") && <div>{result.message}</div>}
       {(result.state === "done" || result.state === "degraded") && (
         <>
-          {result.state === "degraded" && <div style={{ color: "#fbbf24" }}>{result.message}</div>}
+          {result.state === "degraded" && <div style={{ color: "var(--warn)" }}>{result.message}</div>}
           <div>Calidad: {result.summary.qualityScore ?? "s/d"} · Riesgo: {result.summary.riskLevel ?? "s/d"}</div>
           {result.summary.riskReasons.map((reason) => <div key={reason}>• {reason}</div>)}
         </>
@@ -438,19 +461,30 @@ function usePrometeoDebugDetails(): boolean {
   const pathname = usePathname();
   const [debug, setDebug] = useState(false);
   useEffect(() => {
-    const onAdminRoute = (pathname ?? "").startsWith("/admin");
-    let cookieAdmin = false;
-    try {
-      cookieAdmin = document.cookie.split(";").some((part) => part.trim().startsWith("semse_app_role=admin"));
-    } catch {
-      cookieAdmin = false;
-    }
-    setDebug(onAdminRoute || cookieAdmin);
+    const media = window.matchMedia("(max-width: 767px)");
+    const apply = () => {
+      if (media.matches) {
+        setDebug(false);
+        return;
+      }
+      const onAdminRoute = (pathname ?? "").startsWith("/admin");
+      let cookieAdmin = false;
+      try {
+        cookieAdmin = document.cookie.split(";").some((part) => part.trim().startsWith("semse_app_role=admin"));
+      } catch {
+        cookieAdmin = false;
+      }
+      setDebug(onAdminRoute || cookieAdmin);
+    };
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
   }, [pathname]);
   return debug;
 }
 
 function StructuredResponseCards({ message, color, debug }: { message: ChatMessage; color: string; debug: boolean }) {
+  const { t } = useLanguage();
   const actions = (message.proposedActions ?? []).filter((action) => action.namespace !== "chat");
   const mission = message.mission;
   const blocks = message.blocks ?? [];
@@ -469,46 +503,47 @@ function StructuredResponseCards({ message, color, debug }: { message: ChatMessa
     <div style={{ marginTop: 8, display: "grid", gap: 8, width: "min(620px, 100%)" }}>
       {attachmentBlock && (
         <div style={{
-          border: "1px solid rgba(255,255,255,0.10)",
-          background: "rgba(255,255,255,0.035)",
+          border: "1px solid var(--border)",
+          background: "var(--raised)",
           borderRadius: 12,
           padding: "10px 12px",
           fontSize: 11,
-          color: "rgba(255,255,255,0.58)",
+          color: "var(--muted)",
         }}>
-          <strong style={{ color: "rgba(255,255,255,0.75)" }}>{attachmentBlock.title ?? "Adjuntos"}</strong>
+          <strong style={{ color: "var(--ink)" }}>{attachmentBlock.title ?? "Adjuntos"}</strong>
           {attachmentBlock.summary ? <div style={{ marginTop: 4 }}>{attachmentBlock.summary}</div> : null}
         </div>
       )}
       {debug && hasDebug ? (
         <details>
-          <summary style={{ cursor: "pointer", fontSize: 11, color: "rgba(255,255,255,0.5)" }}>Detalles</summary>
+          <summary style={{ cursor: "pointer", fontSize: 11, color: "var(--muted)" }}>{t("prometeo.panel.details")}</summary>
+
           <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
       {mission && (
         <div style={{
-          border: "1px solid rgba(255,255,255,0.10)",
-          background: "rgba(255,255,255,0.045)",
+          border: "1px solid var(--border)",
+          background: "var(--raised)",
           borderRadius: 12,
           padding: "10px 12px",
         }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
             <div style={{ fontSize: 12, fontWeight: 800, color }}>Misión {mission.phase}</div>
-            <div style={{ fontSize: 10, color: "rgba(255,255,255,0.45)", textTransform: "uppercase" }}>{mission.status}</div>
+            <div style={{ fontSize: 10, color: "var(--muted)", textTransform: "uppercase" }}>{mission.status}</div>
           </div>
           {mission.progress ? (
             <div style={{ marginTop: 8 }}>
-              <div style={{ height: 5, borderRadius: 99, background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
+              <div style={{ height: 5, borderRadius: 99, background: "var(--border)", overflow: "hidden" }}>
                 <div style={{ width: `${mission.progress.percent}%`, height: "100%", background: color }} />
               </div>
-              <div style={{ marginTop: 4, fontSize: 9, color: "rgba(255,255,255,0.4)" }}>
+              <div style={{ marginTop: 4, fontSize: 9, color: "var(--muted)" }}>
                 {mission.progress.completedSteps}/{mission.progress.totalSteps} pasos · {mission.progress.percent}%
               </div>
             </div>
           ) : null}
           <div style={{ marginTop: 8, display: "grid", gap: 4 }}>
             {mission.steps.slice(0, 5).map((step) => (
-              <div key={step.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11, color: "rgba(255,255,255,0.58)" }}>
-                <span style={{ width: 7, height: 7, borderRadius: 99, background: step.status === "completed" ? "var(--ok)" : step.status === "pending" ? "var(--warn)" : "rgba(255,255,255,0.25)" }} />
+              <div key={step.id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11, color: "var(--muted)" }}>
+                <span style={{ width: 7, height: 7, borderRadius: 99, background: step.status === "completed" ? "var(--ok)" : step.status === "pending" ? "var(--warn)" : "var(--faint)" }} />
                 <span>{step.label}</span>
               </div>
             ))}
@@ -524,18 +559,18 @@ function StructuredResponseCards({ message, color, debug }: { message: ChatMessa
               justifyContent: "space-between",
               gap: 10,
               alignItems: "center",
-              border: "1px solid rgba(255,255,255,0.10)",
-              background: action.requiresApproval ? "rgba(245,158,11,0.08)" : "rgba(255,255,255,0.035)",
+              border: "1px solid var(--border)",
+              background: action.requiresApproval ? "var(--accent-dim)" : "var(--raised)",
               borderRadius: 12,
               padding: "9px 11px",
             }}>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 12, fontWeight: 800, color: "#e2e8f0" }}>{action.label}</div>
-                <div style={{ fontSize: 10, color: "rgba(255,255,255,0.45)" }}>
+                <div style={{ fontSize: 12, fontWeight: 800, color: "var(--ink)" }}>{action.label}</div>
+                <div style={{ fontSize: 10, color: "var(--muted)" }}>
                   {action.namespace}.{action.tool} · {action.riskLevel}
                 </div>
               </div>
-              <div style={{ fontSize: 10, color: action.requiresApproval ? "#fbbf24" : "rgba(255,255,255,0.45)", textTransform: "uppercase", whiteSpace: "nowrap" }}>
+              <div style={{ fontSize: 10, color: action.requiresApproval ? "var(--warn)" : "var(--muted)", textTransform: "uppercase", whiteSpace: "nowrap" }}>
                 {action.status}
               </div>
             </div>
@@ -560,19 +595,19 @@ function StructuredResponseCards({ message, color, debug }: { message: ChatMessa
             const toolResultParts = succeeded ? extractToolResultParts(result.output) : null;
             return (
               <div key={result.id} style={{
-                border: `1px solid ${failed ? "rgba(239,68,68,0.30)" : succeeded ? "rgba(16,185,129,0.28)" : "rgba(255,255,255,0.10)"}`,
-                background: failed ? "rgba(239,68,68,0.06)" : succeeded ? "rgba(16,185,129,0.055)" : "rgba(255,255,255,0.035)",
+                border: `1px solid ${failed ? "var(--error)" : succeeded ? "var(--ok)" : "var(--border)"}`,
+                background: failed ? "var(--accent-dim)" : succeeded ? "var(--brand-dim)" : "var(--raised)",
                 borderRadius: 12,
                 padding: "9px 11px",
               }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ color: "#e2e8f0", fontSize: 11, fontWeight: 800 }}>{result.namespace}.{result.tool}</div>
-                    <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 9, marginTop: 2 }}>
+                    <div style={{ color: "var(--ink)", fontSize: 11, fontWeight: 800 }}>{result.namespace}.{result.tool}</div>
+                    <div style={{ color: "var(--muted)", fontSize: 9, marginTop: 2 }}>
                       {detail}
                     </div>
                   </div>
-                  <span style={{ color: failed ? "#fca5a5" : succeeded ? "#86efac" : "#fbbf24", fontSize: 9, textTransform: "uppercase", whiteSpace: "nowrap" }}>
+                  <span style={{ color: failed ? "var(--error)" : succeeded ? "var(--ok-dark)" : "var(--warn)", fontSize: 9, textTransform: "uppercase", whiteSpace: "nowrap" }}>
                     {result.status}
                   </span>
                 </div>
@@ -580,10 +615,10 @@ function StructuredResponseCards({ message, color, debug }: { message: ChatMessa
                   ? toolResultParts.map((part, index) => renderToolResultPart(part, `${result.id}-part-${index}`))
                   : null}
                 {shouldRenderPrometeoToolError({ detail, errorMessage: result.errorMessage }) ? (
-                  <div style={{ color: "#fca5a5", fontSize: 9, marginTop: 5 }}>{result.errorMessage}</div>
+                  <div style={{ color: "var(--error)", fontSize: 9, marginTop: 5 }}>{result.errorMessage}</div>
                 ) : null}
                 {result.auditRef ? (
-                  <div style={{ color: "rgba(255,255,255,0.28)", fontSize: 8, marginTop: 5 }}>Traza: {result.auditRef}</div>
+                  <div style={{ color: "var(--faint)", fontSize: 8, marginTop: 5 }}>Traza: {result.auditRef}</div>
                 ) : null}
               </div>
             );
@@ -593,16 +628,16 @@ function StructuredResponseCards({ message, color, debug }: { message: ChatMessa
 
       {genericBlocks.length > 0 && genericBlocks.slice(0, 6).map((block) => (
         <div key={block.id} style={{
-          border: `1px solid ${block.status === "failed" || block.status === "blocked" ? "rgba(239,68,68,0.30)" : "rgba(255,255,255,0.10)"}`,
-          background: "rgba(255,255,255,0.035)",
+          border: `1px solid ${block.status === "failed" || block.status === "blocked" ? "var(--error)" : "var(--border)"}`,
+          background: "var(--raised)",
           borderRadius: 12,
           padding: "9px 11px",
         }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
-            <strong style={{ color: "rgba(255,255,255,0.76)", fontSize: 11 }}>{block.title ?? block.type}</strong>
-            <span style={{ color: "rgba(255,255,255,0.38)", fontSize: 9, textTransform: "uppercase" }}>{block.status}</span>
+            <strong style={{ color: "var(--ink)", fontSize: 11 }}>{block.title ?? block.type}</strong>
+            <span style={{ color: "var(--faint)", fontSize: 9, textTransform: "uppercase" }}>{block.status}</span>
           </div>
-          {block.summary ? <div style={{ color: "rgba(255,255,255,0.5)", fontSize: 10, marginTop: 4 }}>{block.summary}</div> : null}
+          {block.summary ? <div style={{ color: "var(--muted)", fontSize: 10, marginTop: 4 }}>{block.summary}</div> : null}
         </div>
       ))}
 
@@ -612,11 +647,11 @@ function StructuredResponseCards({ message, color, debug }: { message: ChatMessa
             const content = `${citation.type === "evidence" ? "Evidencia" : citation.type === "tool" ? "Herramienta" : "Fuente"}: ${citation.label ?? citation.id}`;
             const href = safeCitationUrl(citation.url);
             return href ? (
-              <a key={citation.id} href={href} target="_blank" rel="noreferrer" style={{ color, fontSize: 9, textDecoration: "none", border: "1px solid rgba(255,255,255,0.10)", padding: "5px 7px", borderRadius: 8 }}>
+              <a key={citation.id} href={href} target="_blank" rel="noreferrer" style={{ color, fontSize: 9, textDecoration: "none", border: "1px solid var(--border)", padding: "5px 7px", borderRadius: 8 }}>
                 {content}
               </a>
             ) : (
-              <span key={citation.id} style={{ color: "rgba(255,255,255,0.48)", fontSize: 9, border: "1px solid rgba(255,255,255,0.10)", padding: "5px 7px", borderRadius: 8 }}>
+              <span key={citation.id} style={{ color: "var(--muted)", fontSize: 9, border: "1px solid var(--border)", padding: "5px 7px", borderRadius: 8 }}>
                 {content}
               </span>
             );
@@ -632,13 +667,14 @@ function StructuredResponseCards({ message, color, debug }: { message: ChatMessa
 
 // ── Hook de chat ─────────────────────────────────────────────
 
-function buildWelcomeMessage(agentId: AgentId): ChatMessage {
+function buildWelcomeMessage(agentId: AgentId, language: "es" | "en" = "es"): ChatMessage {
   const agent = QUICK_AGENTS.find((item) => item.id === agentId);
+  const name = agent?.name ?? "Prometeo";
   return {
     id: "welcome",
     role: "assistant",
     agentId,
-    content: `Hola, soy ${agent?.name ?? "Prometeo"}. ¿En qué puedo ayudarte?`,
+    content: language === "en" ? `Hi, I'm ${name}. How can I help?` : `Hola, soy ${name}. ¿En qué puedo ayudarte?`,
     ts: Date.now(),
   };
 }
@@ -661,9 +697,10 @@ function useAgentChat(
   selectedProjectId: string | null,
   pathname: string | null,
   setActiveConversationId: (conversationId: string | null) => void,
+  language: "es" | "en" = "es",
 ) {
   const [messages, setMessages] = useState<ChatMessage[]>([
-    buildWelcomeMessage(activeAgent),
+    buildWelcomeMessage(activeAgent, language),
   ]);
   const [thinking, setThinking] = useState(false);
   const [lastReplyMeta, setLastReplyMeta] = useState<LastReplyMeta | null>(null);
@@ -671,11 +708,11 @@ function useAgentChat(
   const [publishJobSessionId, setPublishJobSessionId] = useState<string | null>(null);
 
   useEffect(() => {
-    setMessages([buildWelcomeMessage(activeAgent)]);
+    setMessages([buildWelcomeMessage(activeAgent, language)]);
     setLastReplyMeta(null);
     setPublishJobDraft(null);
     setPublishJobSessionId(null);
-  }, [activeAgent]);
+  }, [activeAgent, language]);
 
   useEffect(() => {
     // PI-11 — solo el hecho de abrir el chat; jamás contenido de mensajes.
@@ -688,7 +725,7 @@ function useAgentChat(
         id: `u-${Date.now()}`,
         role: "user",
         agentId: activeAgent,
-        content: content || "Adjuntos enviados a Prometeo.",
+        content: content || (language === "en" ? "Attachments sent to Prometeo." : "Adjuntos enviados a Prometeo."),
         ts: Date.now(),
         attachments,
       };
@@ -731,20 +768,25 @@ function useAgentChat(
           } : message));
         } else {
           const projectId = opts.projectId ?? selectedProjectId ?? undefined;
-          const data = await chatWithPrometeo({
-            message: content || undefined,
-            history: buildChatHistory(messages), // `messages` aún no incluye el mensaje actual
-            agentId: activeAgent,
-            threadId: activeConversationId ?? undefined,
-            projectId,
-            attachments,
-            selectedEntities: projectId ? [{ type: "project", id: projectId }] : undefined,
-            pageContext: {
-              route: pathname ?? undefined,
-              module: "agent-chat",
-              metadata: { activeAgent },
-            },
-          });
+          const data = await Promise.race([
+            chatWithPrometeo({
+              message: content || undefined,
+              history: buildChatHistory(messages), // `messages` aún no incluye el mensaje actual
+              agentId: activeAgent,
+              threadId: activeConversationId ?? undefined,
+              projectId,
+              attachments,
+              selectedEntities: projectId ? [{ type: "project", id: projectId }] : undefined,
+              pageContext: {
+                route: pathname ?? undefined,
+                module: "agent-chat",
+                metadata: { activeAgent },
+              },
+            }),
+            new Promise<never>((_, reject) => {
+              setTimeout(() => reject(Object.assign(new Error(language === "en" ? "The reply took too long." : "La respuesta tardó demasiado."), { name: "TimeoutError" })), CHAT_TIMEOUT_MS);
+            }),
+          ]);
 
           const { response, threadId } = data;
           if (threadId) setActiveConversationId(threadId);
@@ -778,13 +820,15 @@ function useAgentChat(
         }
         return true;
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "Error de conexión";
+        const msg = err instanceof Error ? err.message : (language === "en" ? "Connection error" : "Error de conexión");
         setMessages(prev => prev.map((message) => message.id === pendingId ? {
           ...message,
           pending: false,
           reveal: false,
           failed: true,
-          content: `⚠ ${msg}`,
+          status: "degraded",
+          retryText: content,
+          content: `${msg} ${language === "en" ? "This is not a Prometeo reply." : "No es una respuesta de Prometeo."}`,
           ts: Date.now(),
         } : message));
         return false;
@@ -792,7 +836,7 @@ function useAgentChat(
         setThinking(false);
       }
     },
-    [activeAgent, activeConversationId, selectedProjectId, pathname, publishJobDraft, publishJobSessionId, setActiveConversationId, messages]
+    [activeAgent, activeConversationId, selectedProjectId, pathname, publishJobDraft, publishJobSessionId, setActiveConversationId, messages, language]
   );
 
   const settleReply = useCallback((id: string) => {
@@ -804,11 +848,11 @@ function useAgentChat(
 
   const clearHistory = useCallback(() => {
     setActiveConversationId(null);
-    setMessages([buildWelcomeMessage(activeAgent)]);
+    setMessages([buildWelcomeMessage(activeAgent, language)]);
     setLastReplyMeta(null);
     setPublishJobDraft(null);
     setPublishJobSessionId(null);
-  }, [activeAgent, setActiveConversationId]);
+  }, [activeAgent, language, setActiveConversationId]);
 
   return { messages, thinking, sendMessage, clearHistory, settleReply, lastReplyMeta, publishJobDraft };
 }
@@ -826,7 +870,7 @@ export function AgentChatPanel() {
   const [pendingPreference, setPendingPreference] = useState<AssistantPreferencePatch | null>(null);
   const [preferenceNotice, setPreferenceNotice] = useState<string | null>(null);
   const [attachmentDrafts, setAttachmentDrafts] = useState<AttachmentDraft[]>([]);
-  const [composerError, setComposerError] = useState<string | null>(null);
+  const [composerError, setComposerError] = useState<UiMessage | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
@@ -838,6 +882,16 @@ export function AgentChatPanel() {
   const router = useRouter();
   const [usedChatActions, setUsedChatActions] = useState<ReadonlySet<string>>(new Set());
   const [evidenceResults, setEvidenceResults] = useState<Readonly<Record<string, EvidenceAnalysisState>>>({});
+  const { context: copilotContext, loading: copilotLoading } = useCopilotContext();
+  const [copilotSessionId, setCopilotSessionId] = useState<string | undefined>();
+  const [missionSuggestion, setMissionSuggestion] = useState<CopilotMissionSuggestion | null>(null);
+  const [mood, setMood] = useState<MascotMood>("idle");
+  const [narrow, setNarrow] = useState(false);
+  const [cronosComposer, setCronosComposer] = useState(false);
+  const moodTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inflight = useRef<AbortController | null>(null);
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
   const {
     selectedAgentId,
     activeConversationId,
@@ -859,12 +913,14 @@ export function AgentChatPanel() {
     return match?.[1] ?? null;
   }, [pathname]);
   const effectiveProjectId = routeProjectId ?? selectedProjectId;
+  const { language, t } = useLanguage();
   const { messages, thinking, sendMessage, clearHistory, settleReply, lastReplyMeta, publishJobDraft } = useAgentChat(
     activeAgent,
     activeConversationId,
     effectiveProjectId,
     pathname,
     setActiveConversationId,
+    language === "en" ? "en" : "es",
   );
   const revealing = messages.some((message) => message.pending || message.reveal);
   useEffect(() => {
@@ -942,6 +998,54 @@ export function AgentChatPanel() {
     void sendMessage(original, [], { forcePublishJob: true, silentUser: true });
   }
 
+  async function handleAcceptMission(suggestion: CopilotMissionSuggestion) {
+    if (!copilotSessionId) return;
+    try {
+      const mission = await createMissionFromCopilot({
+        copilotSessionId,
+        missionType: suggestion.type,
+        title: suggestion.title,
+      });
+      setMissionSuggestion(null);
+      flashMood("success", 2500);
+      router.push(mission.workspaceUrl);
+    } catch {
+      flashMood("error");
+      setComposerError(messageKey("prometeo.copilot.missionFailed"));
+    }
+  }
+
+  async function handleQuickAction(action: CopilotSuggestedAction) {
+    if (!copilotContext) return;
+    let res: Awaited<ReturnType<typeof executeCopilotAction>>;
+    try {
+      res = await executeCopilotAction({
+        action: action.action,
+        targetResource: {
+          resourceId: copilotContext.resource.id ?? copilotContext.module,
+          resourceType: copilotContext.resource.type,
+        },
+      });
+    } catch (e) {
+      flashMood("error");
+      setComposerError(messageFromError(e, "prometeo.copilot.actionFailed"));
+      return;
+    }
+    if (res.status === "failed") {
+      setComposerError(messageKey("prometeo.copilot.actionFailedNamed", ` "${action.description}".`));
+      return;
+    }
+    if (res.requiresWorkspace || action.action === "workspace.focus") {
+      router.push("/workspace");
+      return;
+    }
+    if (action.action === "copilot.ask") {
+      setComposerError(messageKey("prometeo.copilot.ask"));
+      return;
+    }
+    await sendMessage(action.description);
+  }
+
   useEffect(() => {
     if (selectedAgentId !== activeAgent) {
       setSelectedAgentId(activeAgent);
@@ -950,7 +1054,38 @@ export function AgentChatPanel() {
 
   const isOpen = agentPanelMode === "open";
   const agent = getPanelAgent(activeAgent);
-  const { language, t } = useLanguage();
+  const shownMood: MascotMood = thinking ? "thinking" : mood;
+  const fabCorner = prometeoFabCorner({ cronosComposer, viewportWidth: narrow ? 390 : 1280 });
+
+  function flashMood(next: MascotMood, ms = 4000) {
+    setMood(next);
+    if (moodTimer.current) clearTimeout(moodTimer.current);
+    moodTimer.current = setTimeout(() => setMood("idle"), ms);
+  }
+
+  useEffect(() => () => {
+    if (moodTimer.current) clearTimeout(moodTimer.current);
+  }, []);
+
+  useEffect(() => {
+    inflight.current?.abort();
+    return () => inflight.current?.abort();
+  }, [pathname]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px)");
+    const applyWidth = () => setNarrow(media.matches);
+    const applyComposer = () => setCronosComposer(document.documentElement.dataset.cronosComposer === "open");
+    applyWidth();
+    applyComposer();
+    media.addEventListener("change", applyWidth);
+    const observer = new MutationObserver(applyComposer);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-cronos-composer"] });
+    return () => {
+      media.removeEventListener("change", applyWidth);
+      observer.disconnect();
+    };
+  }, []);
   const acceptDictation = (draft: string) => {
     setInput(draft);
   };
@@ -961,7 +1096,7 @@ export function AgentChatPanel() {
     setOpenPrompt(null);
   }, [agentPanelMode, openPrompt, setOpenPrompt]);
   const unreadCount = agentPanelMode !== "open" ? messages.filter(m => m.role === "assistant").length - 1 : 0;
-  const placeholder = `Pregunta a ${agent.name} por contexto, riesgos o próximos pasos...`;
+  const placeholder = `${t("prometeo.panel.placeholder")}`;
   const isUploading = attachmentDrafts.some((draft) => draft.status === "uploading");
 
   useEffect(() => {
@@ -1021,7 +1156,7 @@ export function AgentChatPanel() {
   const addAttachmentFiles = useCallback((files: File[], source: PrometeoAttachment["source"]) => {
     if (files.length === 0) return;
     if (thinking || isUploading) {
-      setComposerError("Espera a que termine el turno actual antes de agregar más archivos.");
+      setComposerError(messageKey("prometeo.panel.waitTurn"));
       return;
     }
     const validationError = getPrometeoAttachmentValidationError([
@@ -1029,7 +1164,7 @@ export function AgentChatPanel() {
       ...files,
     ]);
     if (validationError) {
-      setComposerError(validationError);
+      setComposerError(messageText(validationError));
       return;
     }
 
@@ -1078,7 +1213,7 @@ export function AgentChatPanel() {
 
     const validationError = getPrometeoAttachmentValidationError(attachmentDrafts.map((draft) => draft.file));
     if (validationError) {
-      setComposerError(validationError);
+      setComposerError(messageText(validationError));
       return;
     }
 
@@ -1099,7 +1234,7 @@ export function AgentChatPanel() {
         )));
         return remote;
       } catch (error) {
-        const message = error instanceof Error ? error.message : "No se pudo subir el adjunto.";
+        const message = error instanceof Error ? error.message : t("prometeo.panel.uploadError");
         setAttachmentDrafts((current) => current.map((item) => (
           item.id === draft.id ? { ...item, status: "error", error: message } : item
         )));
@@ -1108,14 +1243,33 @@ export function AgentChatPanel() {
     }));
 
     if (uploaded.some((attachment) => attachment === null)) {
-      setComposerError("No se envió el turno porque uno o más adjuntos no pudieron cargarse.");
+      setComposerError(messageKey("prometeo.panel.uploadFailed"));
       return;
+    }
+
+    if (activeAgent === "assistant" && uploaded.length === 0) {
+      try {
+        const copilot = await sendCopilotMessage({
+          message: trimmed,
+          sessionId: copilotSessionId,
+          context: copilotContext ? { module: copilotContext.module } : undefined,
+        });
+        setCopilotSessionId(copilot.sessionId);
+        if (copilot.requiresWorkspace && copilot.missionSuggestion) {
+          setMissionSuggestion(copilot.missionSuggestion);
+        }
+      } catch {
+        // La detección de misión no bloquea el chat real.
+      }
     }
 
     const sent = await sendMessage(trimmed, uploaded as PrometeoAttachment[]);
     if (sent) {
+      flashMood("answered");
       setInput("");
       clearAttachmentDrafts();
+    } else {
+      flashMood("error");
     }
   }
 
@@ -1159,7 +1313,9 @@ export function AgentChatPanel() {
       openDisputes: liveContext.disputes?.open,
       pendingMilestones: liveContext.milestones?.pendingApproval,
     }, language)
-    : SUGGESTIONS[activeAgent] ?? SUGGESTIONS.assistant;
+    : activeAgent === "assistant"
+      ? [t("prometeo.suggest.summary"), t("prometeo.suggest.risks"), t("prometeo.suggest.next")]
+      : SUGGESTIONS[activeAgent] ?? SUGGESTIONS.assistant;
   const project = liveContext?.activeProject;
   const knownJobs = [...(liveContext?.jobs.portfolio ?? []), ...(liveContext?.jobs.recent ?? [])];
   const linkedJob = project?.jobId ? knownJobs.find((item) => item.id === project.jobId) : undefined;
@@ -1172,7 +1328,7 @@ export function AgentChatPanel() {
     jobName,
     jobId: jobName ? undefined : project?.jobId,
   });
-  const routeLabel = pathname?.split("/").filter(Boolean).slice(-2).join(" / ") || "Inicio";
+  const routeLabel = pathname?.split("/").filter(Boolean).slice(-2).join(" / ") || t("prometeo.panel.home");
   const contextChips = [
     { key: "agent", label: `${agent.emoji} ${agent.name}` },
     { key: "route", label: `⌘ ${routeLabel}` },
@@ -1181,8 +1337,8 @@ export function AgentChatPanel() {
       label: liveContext?.activeProject?.title
         ? `📁 ${liveContext.activeProject.title}`
         : effectiveProjectId
-        ? `📁 Proyecto ${effectiveProjectId.slice(0, 8)}`
-        : "◎ Alcance general",
+        ? `📁 ${t("prometeo.panel.projectPrefix")} ${effectiveProjectId.slice(0, 8)}`
+        : `◎ ${t("prometeo.panel.generalScope")}`,
     },
   ];
 
@@ -1192,7 +1348,7 @@ export function AgentChatPanel() {
         <div
           style={{
             position: "fixed", inset: 0, zIndex: 300,
-            background: "rgba(5, 8, 20, 0.97)",
+            background: "var(--bg)",
             backdropFilter: "blur(12px)",
             display: "flex", flexDirection: "column",
           }}
@@ -1200,8 +1356,8 @@ export function AgentChatPanel() {
           {/* Header bar */}
           <div style={{
             display: "flex", alignItems: "center", gap: 12,
-            padding: "14px 20px", borderBottom: "1px solid rgba(255,255,255,0.08)",
-            background: "rgba(15,20,40,0.95)",
+            padding: "14px 20px", borderBottom: "1px solid var(--border)",
+            background: "var(--surface)",
           }}>
             {/* Agent quick-switch */}
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -1213,9 +1369,9 @@ export function AgentChatPanel() {
                   disabled={thinking || isUploading}
                   style={{
                     padding: "5px 12px", borderRadius: 99, fontSize: 12, fontWeight: 700,
-                    border: `1px solid ${a.id === activeAgent ? a.color : "rgba(255,255,255,0.1)"}`,
-                    background: a.id === activeAgent ? `${a.color}22` : "transparent",
-                    color: a.id === activeAgent ? a.color : "rgba(255,255,255,0.45)",
+                    border: `1px solid ${a.id === activeAgent ? a.color : "var(--border)"}`,
+                    background: a.id === activeAgent ? tint(a.color, 13) : "transparent",
+                    color: a.id === activeAgent ? a.color : "var(--muted)",
                     cursor: thinking || isUploading ? "not-allowed" : "pointer", transition: "all 0.15s",
                   }}
                 >
@@ -1225,12 +1381,12 @@ export function AgentChatPanel() {
             </div>
             <div style={{ flex: 1 }} />
             {messages.length > 0 ? (
-              <button type="button" onClick={() => downloadPrometeoPdf({ title: t("prometeo.pdf.conversation"), messages: messages.filter((item) => item.content.trim()).map((item) => ({ role: item.role, text: item.role === "assistant" ? canonicalPrometeoMessage(item.content).plain : item.content, at: item.ts })), ...pdfContext() })} style={{ border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "5px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.conversation")}</button>
+              <button type="button" onClick={() => downloadPrometeoPdf({ title: t("prometeo.pdf.conversation"), messages: messages.filter((item) => item.content.trim()).map((item) => ({ role: item.role, text: item.role === "assistant" ? canonicalPrometeoMessage(item.content).plain : item.content, at: item.ts })), ...pdfContext() })} style={{ border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", borderRadius: 99, padding: "5px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.conversation")}</button>
             ) : null}
             {/* Context pill */}
             {liveContext && (
-              <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", whiteSpace: "nowrap" }}>
-                {shownProject ? `📁 ${shownProject.title}` : "Sin proyecto"}
+              <div style={{ fontSize: 11, color: "var(--muted)", whiteSpace: "nowrap" }}>
+                {shownProject ? `📁 ${shownProject.title}` : t("prometeo.panel.noProject")}
                 {" · "}{RUNTIME_ENABLED ? (liveContext.mode ?? "local").toUpperCase() : "DEMO"}
               </div>
             )}
@@ -1238,12 +1394,12 @@ export function AgentChatPanel() {
               type="button"
               onClick={() => closePanel()}
               style={{
-                padding: "6px 14px", borderRadius: 10, border: "1px solid rgba(255,255,255,0.12)",
-                background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.7)",
+                padding: "6px 14px", borderRadius: 10, border: "1px solid var(--border)",
+                background: "var(--raised)", color: "var(--ink)",
                 fontSize: 12, fontWeight: 600, cursor: "pointer",
               }}
             >
-              Cerrar ✕
+              {t("prometeo.panel.close")}
             </button>
           </div>
 
@@ -1251,28 +1407,40 @@ export function AgentChatPanel() {
           <div style={{
             display: "flex", alignItems: "center", gap: 12,
             padding: "12px 24px",
-            borderBottom: "1px solid rgba(255,255,255,0.05)",
+            borderBottom: "1px solid var(--border)",
           }}>
             <div style={{
               width: 42, height: 42, borderRadius: 14, fontSize: 22,
               display: "grid", placeItems: "center",
-              background: `${agent.color}22`, border: `1px solid ${agent.color}44`,
+              background: tint(agent.color, 13), border: `1px solid ${tint(agent.color, 27)}`,
             }}>
-              {agent.emoji}
+              {activeAgent === "assistant" ? <PrometeoMascot size={42} mood={shownMood} label={t("prometeo.copilot.title")} /> : agent.emoji}
             </div>
             <div>
               <div style={{ fontWeight: 800, fontSize: 16, color: agent.color }}>{agent.name}</div>
-              <div style={{ fontSize: 12, color: "rgba(255,255,255,0.45)" }}>{agent.desc}</div>
+              <div style={{ fontSize: 12, color: "var(--muted)" }}>{t(`prometeo.agent.${agent.id}.desc`)}</div>
             </div>
             {showDebug && lastReplyMeta?.route && (
-              <div style={{ marginLeft: "auto", fontSize: 11, color: "rgba(100,200,255,0.6)", textAlign: "right" }}>
+              <div style={{ marginLeft: "auto", fontSize: 11, color: "var(--brand)", textAlign: "right" }}>
                 via {lastReplyMeta.route.primaryAgent} · {lastReplyMeta.mode}
                 {lastReplyMeta.provider ? ` · ${lastReplyMeta.provider}` : ""}
               </div>
             )}
           </div>
 
-          <p style={{ margin: "8px 16px", color: "rgba(255,255,255,0.72)", fontSize: 13 }}>
+          <ContextDetector context={copilotContext} loading={copilotLoading} />
+          {copilotContext && activeAgent === "assistant" && (
+            <QuickActions
+              actions={copilotContext.suggestedActions}
+              onExecute={handleQuickAction}
+              disabled={thinking}
+            />
+          )}
+          {missionSuggestion && (
+            <MissionSuggestion suggestion={missionSuggestion} onAccept={handleAcceptMission} pending={thinking} />
+          )}
+
+          <p style={{ margin: "8px 16px", color: "var(--ink)", fontSize: 13 }}>
             {t("prometeo.memory.privacy")}
           </p>
           <PrometeoMemoryPanel onDeleted={clearMemoryRecap} />
@@ -1290,7 +1458,7 @@ export function AgentChatPanel() {
             maxWidth: 860, width: "100%", margin: "0 auto",
           }}>
             {sessionRecap ? (
-              <div style={{ padding: "12px 16px", borderRadius: 16, border: "1px solid rgba(251,191,36,0.35)", background: "rgba(251,191,36,0.08)" }}>
+              <div style={{ padding: "12px 16px", borderRadius: 16, border: "1px solid var(--warn)", background: "var(--accent-dim)" }}>
                 <div style={{ fontSize: 14, lineHeight: 1.5 }}>{sessionRecap}</div>
                 <button type="button" onClick={() => { void sendMessage(sessionRecap); setSessionRecap(null); }} style={{ marginTop: 8, border: "none", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>
                   {t("prometeo.recap.continue")}
@@ -1311,7 +1479,7 @@ export function AgentChatPanel() {
                     <div style={{
                       width: 32, height: 32, borderRadius: 10, fontSize: 16,
                       display: "grid", placeItems: "center", marginRight: 10, flexShrink: 0,
-                      background: `${agent.color}22`, border: `1px solid ${agent.color}33`,
+                      background: tint(agent.color, 13), border: `1px solid ${tint(agent.color, 20)}`,
                     }}>
                       {agent.emoji}
                     </div>
@@ -1323,12 +1491,12 @@ export function AgentChatPanel() {
                       lineHeight: 1.7,
                       whiteSpace: message.role === "assistant" && shouldRenderPrometeoHtml(displayText(message.content)) ? "normal" : "pre-wrap",
                       background: message.role === "user"
-                        ? `linear-gradient(135deg, ${agent.color}33, ${agent.color}22)`
-                        : "rgba(255,255,255,0.06)",
+                        ? `linear-gradient(135deg, ${tint(agent.color, 20)}, ${tint(agent.color, 13)})`
+                        : "var(--raised)",
                       border: message.role === "user"
-                        ? `1px solid ${agent.color}44`
-                        : "1px solid rgba(255,255,255,0.08)",
-                      color: message.role === "user" ? "#e2e8f0" : "#cbd5e1",
+                        ? `1px solid ${tint(agent.color, 27)}`
+                        : "1px solid var(--border)",
+                      color: message.role === "user" ? "var(--ink)" : "var(--ink)",
                       borderTopRightRadius: message.role === "user" ? 4 : 18,
                       borderTopLeftRadius: message.role === "assistant" ? 4 : 18,
                     }}
@@ -1346,20 +1514,23 @@ export function AgentChatPanel() {
                       </div>
                     ) : null}
                     {message.role === "assistant" && message.feedback ? <PrometeoFeedbackBar feedback={message.feedback} response={message.content} /> : null}
+                    {message.status === "degraded" && message.retryText ? (
+                      <button type="button" onClick={() => void sendMessage(message.retryText!)} disabled={thinking} style={{ marginTop: 8, border: "1px solid var(--warn)", background: "transparent", color: "var(--ink)", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.copilot.retry")}</button>
+                    ) : null}
                     {message.role === "assistant" && !message.pending && !message.reveal && (message.failed || message.truncated || prometeoReplyWasCutOff(message.content)) ? (
                       <div style={{ marginTop: 8 }}>
-                        {message.failed ? null : <div style={{ fontSize: 12, fontWeight: 800, color: "#fbbf24" }}>{t("prometeo.continuation.incomplete")}</div>}
+                        {message.failed ? null : <div style={{ fontSize: 12, fontWeight: 800, color: "var(--warn)" }}>{t("prometeo.continuation.incomplete")}</div>}
                         <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
                           <button type="button" onClick={() => void sendMessage(continuePrompt(language === "en" ? "en" : "es"))} style={{ border: "none", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.continuation.continue")}</button>
                           <button type="button" onClick={() => {
                             const prior = messages.slice(0, index).reverse().find((item) => item.role === "user");
                             if (prior) void sendMessage(prior.content);
-                          }} style={{ border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.continuation.regenerate")}</button>
+                          }} style={{ border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.continuation.regenerate")}</button>
                         </div>
                       </div>
                     ) : null}
                     {message.role === "assistant" && !message.pending && !message.reveal ? (
-                      <button type="button" onClick={() => downloadPrometeoPdf({ title: t("prometeo.pdf.reply"), body: canonicalPrometeoMessage(message.content).plain, ...pdfContext() })} style={{ marginTop: 8, border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.reply")}</button>
+                      <button type="button" onClick={() => downloadPrometeoPdf({ title: t("prometeo.pdf.reply"), body: canonicalPrometeoMessage(message.content).plain, ...pdfContext() })} style={{ marginTop: 8, border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.reply")}</button>
                     ) : null}
                     {message.attachments ? <SentAttachmentPills attachments={message.attachments} /> : null}
                     {message.role === "assistant" && (
@@ -1398,21 +1569,21 @@ export function AgentChatPanel() {
                 <div style={{
                   width: 32, height: 32, borderRadius: 10, fontSize: 16,
                   display: "grid", placeItems: "center",
-                  background: `${agent.color}22`, border: `1px solid ${agent.color}33`,
+                  background: tint(agent.color, 13), border: `1px solid ${tint(agent.color, 20)}`,
                 }}>
                   {agent.emoji}
                 </div>
                 <div style={{
                   padding: "12px 16px", borderRadius: 18, borderTopLeftRadius: 4,
-                  background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.08)",
-                  fontSize: 14, color: "rgba(255,255,255,0.4)",
+                  background: "var(--raised)", border: "1px solid var(--border)",
+                  fontSize: 14, color: "var(--muted)",
                 }}>
                   <ThinkingDots label={t("prometeo.stream.thinking")} />
                 </div>
               </div>
             )}
             {pendingPreference ? (
-              <div style={{ padding: "12px 16px", borderRadius: 16, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.04)" }}>
+              <div style={{ padding: "12px 16px", borderRadius: 16, border: "1px solid var(--border)", background: "var(--raised)" }}>
                 <div style={{ fontWeight: 800, marginBottom: 8 }}>{t("prometeo.preference.confirm")} {preferenceSummary(pendingPreference, language === "en" ? "en" : "es")}</div>
                 <div style={{ display: "flex", gap: 8 }}>
                   <button type="button" onClick={() => {
@@ -1422,19 +1593,19 @@ export function AgentChatPanel() {
                       setPendingPreference(null);
                     }).catch(() => setPreferenceNotice("prometeo.preference.error"));
                   }} style={{ border: "none", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.preference.apply")}</button>
-                  <button type="button" onClick={() => setPendingPreference(null)} style={{ border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.preference.cancel")}</button>
+                  <button type="button" onClick={() => setPendingPreference(null)} style={{ border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.preference.cancel")}</button>
                 </div>
               </div>
             ) : null}
-            {preferenceNotice ? <div style={{ fontSize: 13, color: "#e2e8f0" }}>{t(preferenceNotice)}</div> : null}
+            {preferenceNotice ? <div style={{ fontSize: 13, color: "var(--ink)" }}>{t(preferenceNotice)}</div> : null}
             {projectChoices.length > 0 && (
-              <div style={{ padding: "12px 16px", borderRadius: 16, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.04)" }}>
+              <div style={{ padding: "12px 16px", borderRadius: 16, border: "1px solid var(--border)", background: "var(--raised)" }}>
                 <div style={{ fontWeight: 800, marginBottom: 4 }}>{t("prometeo.picker.title")}</div>
-                <div style={{ fontSize: 12, color: "rgba(255,255,255,0.55)", marginBottom: 8 }}>{t("prometeo.picker.hint")}</div>
+                <div style={{ fontSize: 12, color: "var(--muted)", marginBottom: 8 }}>{t("prometeo.picker.hint")}</div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                   {projectChoices.map((job) => (
                     <button key={job.id} type="button" onClick={() => chooseProject(job)}
-                      style={{ padding: "8px 12px", borderRadius: 99, border: "1px solid rgba(255,255,255,0.16)", background: "rgba(255,255,255,0.06)", color: "#e2e8f0", cursor: "pointer", fontWeight: 700 }}>
+                      style={{ padding: "8px 12px", borderRadius: 99, border: "1px solid var(--border)", background: "var(--raised)", color: "var(--ink)", cursor: "pointer", fontWeight: 700 }}>
                       {job.title}{job.status ? ` · ${job.status}` : ""}
                     </button>
                   ))}
@@ -1459,8 +1630,8 @@ export function AgentChatPanel() {
                 }}
                   style={{
                     padding: "7px 14px", borderRadius: 99, fontSize: 12, fontWeight: 600,
-                    border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.04)",
-                    color: "rgba(255,255,255,0.6)", cursor: "pointer",
+                    border: "1px solid var(--border)", background: "var(--raised)",
+                    color: "var(--muted)", cursor: "pointer",
                   }}>
                   {s}
                 </button>
@@ -1470,13 +1641,13 @@ export function AgentChatPanel() {
 
           {/* Input bar */}
           <div style={{
-            padding: "16px 24px", borderTop: "1px solid rgba(255,255,255,0.08)",
-            background: "rgba(10,15,30,0.95)",
+            padding: "16px 24px", borderTop: "1px solid var(--border)",
+            background: "var(--surface)",
             maxWidth: 860, width: "100%", margin: "0 auto",
           }}>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 9 }} aria-label="Contexto activo de Prometeo">
               {contextChips.map((chip) => (
-                <span key={chip.key} style={{ padding: "5px 8px", borderRadius: 99, border: "1px solid rgba(255,255,255,0.10)", background: "rgba(255,255,255,0.035)", color: "rgba(255,255,255,0.5)", fontSize: 9 }}>
+                <span key={chip.key} style={{ padding: "5px 8px", borderRadius: 99, border: "1px solid var(--border)", background: "var(--raised)", color: "var(--muted)", fontSize: 9 }}>
                   {chip.label}
                 </span>
               ))}
@@ -1487,7 +1658,7 @@ export function AgentChatPanel() {
               type="file"
               multiple
               accept={PROMETEO_ATTACHMENT_ACCEPT}
-              aria-label="Seleccionar fotos, videos, audio o documentos"
+              aria-label={t("prometeo.panel.fileAria")}
               style={{ display: "none" }}
               onChange={(event) => {
                 addAttachmentFiles(Array.from(event.currentTarget.files ?? []), "upload");
@@ -1499,7 +1670,7 @@ export function AgentChatPanel() {
               type="file"
               accept="image/*,video/*"
               capture="environment"
-              aria-label="Abrir cámara para capturar foto o video"
+              aria-label={t("prometeo.panel.cameraAria")}
               style={{ display: "none" }}
               onChange={(event) => {
                 addAttachmentFiles(Array.from(event.currentTarget.files ?? []), "camera");
@@ -1517,10 +1688,10 @@ export function AgentChatPanel() {
                 addAttachmentFiles(Array.from(event.dataTransfer.files), "upload");
               }}
               style={{
-                border: `1px solid ${dragActive ? agent.color : "rgba(255,255,255,0.10)"}`,
+                border: `1px solid ${dragActive ? agent.color : "var(--border)"}`,
                 borderRadius: 16,
                 padding: 10,
-                background: dragActive ? `${agent.color}12` : "rgba(255,255,255,0.025)",
+                background: dragActive ? tint(agent.color, 7) : "var(--raised)",
                 transition: "border-color 0.15s, background 0.15s",
               }}
             >
@@ -1529,25 +1700,25 @@ export function AgentChatPanel() {
               <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 8, flexWrap: "wrap" }}>
                 <button
                   type="button"
-                  aria-label="Adjuntar archivos"
-                  title="Adjuntar fotos, video, audio o documentos"
+                  aria-label={t("prometeo.panel.attachAria")}
+                  title={t("prometeo.panel.attachTitle")}
                   onClick={() => fileInputRef.current?.click()}
                   disabled={thinking || isUploading}
-                  style={{ border: "1px solid rgba(255,255,255,0.11)", background: "rgba(255,255,255,0.045)", color: "rgba(255,255,255,0.65)", borderRadius: 10, padding: "7px 10px", fontSize: 11, cursor: thinking || isUploading ? "not-allowed" : "pointer" }}
+                  style={{ border: "1px solid var(--border)", background: "var(--raised)", color: "var(--muted)", borderRadius: 10, padding: "7px 10px", fontSize: 11, cursor: thinking || isUploading ? "not-allowed" : "pointer" }}
                 >
-                  ＋ Archivo
+                  ＋ {t("prometeo.panel.attach")}
                 </button>
                 <button
                   type="button"
-                  aria-label="Tomar foto o video con la cámara"
+                  aria-label={t("prometeo.panel.cameraAria")}
                   onClick={() => cameraInputRef.current?.click()}
                   disabled={thinking || isUploading}
-                  style={{ border: "1px solid rgba(255,255,255,0.11)", background: "rgba(255,255,255,0.045)", color: "rgba(255,255,255,0.65)", borderRadius: 10, padding: "7px 10px", fontSize: 11, cursor: thinking || isUploading ? "not-allowed" : "pointer" }}
+                  style={{ border: "1px solid var(--border)", background: "var(--raised)", color: "var(--muted)", borderRadius: 10, padding: "7px 10px", fontSize: 11, cursor: thinking || isUploading ? "not-allowed" : "pointer" }}
                 >
-                  ◉ Cámara
+                  ◉ {t("prometeo.panel.camera")}
                 </button>
-                <span style={{ color: "rgba(255,255,255,0.28)", fontSize: 9 }}>
-                  Arrastra o pega archivos · máximo 6 y 50 MB por turno
+                <span style={{ color: "var(--faint)", fontSize: 9 }}>
+                  {t("prometeo.panel.dropHint")}
                 </span>
               </div>
 
@@ -1558,7 +1729,7 @@ export function AgentChatPanel() {
                   aria-pressed={dictation.listening}
                   onClick={() => (dictation.listening ? dictation.stop() : dictation.start(input))}
                   disabled={thinking || isUploading}
-                  style={{ border: "1px solid rgba(255,255,255,0.11)", background: dictation.listening ? "rgba(248,113,113,0.18)" : "rgba(255,255,255,0.045)", color: "rgba(255,255,255,0.8)", borderRadius: 12, padding: "12px 14px", fontSize: 13, fontWeight: 700, cursor: thinking || isUploading ? "not-allowed" : "pointer" }}
+                  style={{ border: "1px solid var(--border)", background: dictation.listening ? "var(--accent-dim)" : "var(--raised)", color: "var(--ink)", borderRadius: 12, padding: "12px 14px", fontSize: 13, fontWeight: 700, cursor: thinking || isUploading ? "not-allowed" : "pointer" }}
                 >
                   {dictation.listening ? t("prometeo.dictation.stop") : t("prometeo.dictation.start")}
                 </button>
@@ -1584,8 +1755,8 @@ export function AgentChatPanel() {
                   rows={2}
                   style={{
                     flex: 1, borderRadius: 12, padding: "11px 13px",
-                    border: "1px solid rgba(255,255,255,0.10)",
-                    background: "rgba(255,255,255,0.045)", color: "#e2e8f0",
+                    border: "1px solid var(--border)",
+                    background: "var(--raised)", color: "var(--ink)",
                     fontSize: 14, resize: "none", outline: "none",
                     fontFamily: "inherit",
                   }}
@@ -1596,34 +1767,34 @@ export function AgentChatPanel() {
                   disabled={thinking || isUploading || (!input.trim() && attachmentDrafts.length === 0)}
                   style={{
                     padding: "12px 22px", borderRadius: 12, border: "none",
-                    background: thinking || isUploading || (!input.trim() && attachmentDrafts.length === 0) ? "rgba(255,255,255,0.08)" : agent.color,
-                    color: thinking || isUploading || (!input.trim() && attachmentDrafts.length === 0) ? "rgba(255,255,255,0.3)" : "#0a0a14",
+                    background: thinking || isUploading || (!input.trim() && attachmentDrafts.length === 0) ? "var(--border)" : agent.color,
+                    color: thinking || isUploading || (!input.trim() && attachmentDrafts.length === 0) ? "var(--faint)" : "var(--bg)",
                     fontWeight: 800, fontSize: 13, cursor: thinking || isUploading ? "not-allowed" : "pointer",
                     transition: "all 0.15s",
                   }}
                 >
-                  {isUploading ? "Subiendo…" : thinking ? "Procesando…" : "Enviar"}
+                  {isUploading ? t("prometeo.panel.uploading") : thinking ? t("prometeo.panel.sending") : t("prometeo.panel.send")}
                 </button>
               </div>
 
-              <div aria-live="polite" style={{ minHeight: composerError || dictation.notice ? 18 : 0, marginTop: composerError || dictation.notice ? 7 : 0, color: composerError ? "#fca5a5" : "rgba(255,255,255,0.55)", fontSize: 10 }}>
-                {composerError ?? dictation.notice}
+              <div aria-live="polite" style={{ minHeight: composerError || dictation.notice ? 18 : 0, marginTop: composerError || dictation.notice ? 7 : 0, color: composerError ? "var(--error)" : "var(--muted)", fontSize: 10 }}>
+                {renderMessage(composerError, t) ?? dictation.notice}
               </div>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", marginTop: 8 }}>
-              <div style={{ fontSize: 11, color: "rgba(255,255,255,0.25)" }}>
-                Enter para enviar · Shift+Enter para nueva línea
+              <div style={{ fontSize: 11, color: "var(--faint)" }}>
+                {t("prometeo.panel.enterHint")}
               </div>
               <div style={{ display: "flex", gap: 12 }}>
                 {activeAgent !== "assistant" && (
                   <button type="button" onClick={() => switchAgent("assistant")} disabled={thinking || isUploading}
-                    style={{ fontSize: 11, color: "rgba(100,200,255,0.6)", background: "none", border: "none", cursor: thinking || isUploading ? "not-allowed" : "pointer" }}>
-                    ← Volver a Prometeo
+                    style={{ fontSize: 11, color: "var(--brand)", background: "none", border: "none", cursor: thinking || isUploading ? "not-allowed" : "pointer" }}>
+                    ← {t("prometeo.panel.back")}
                   </button>
                 )}
                 <button type="button" onClick={() => { clearHistory(); setInput(""); clearAttachmentDrafts(); }} disabled={thinking || isUploading}
-                  style={{ fontSize: 11, color: "rgba(255,100,100,0.5)", background: "none", border: "none", cursor: thinking || isUploading ? "not-allowed" : "pointer" }}>
-                  Limpiar
+                  style={{ fontSize: 11, color: "var(--error)", background: "none", border: "none", cursor: thinking || isUploading ? "not-allowed" : "pointer" }}>
+                  {t("prometeo.panel.clear")}
                 </button>
               </div>
             </div>
@@ -1632,35 +1803,31 @@ export function AgentChatPanel() {
       )}
 
 
-      {/* FAB — only shown when panel is closed */}
+      {/* FAB — only shown when panel is closed. Un modal abierto manda: no tapar sus botones. */}
       {!isOpen && !modalOpen && (
-        <button
-          onClick={() => openPanel(activeAgent)}
+        <div
+          data-testid="prometeo-fab"
+          data-fab-side={fabCorner}
           style={{
-            position: "fixed", bottom: 24, right: 24, zIndex: 200,
-            width: 56, height: 56, borderRadius: 18,
-            background: `linear-gradient(135deg, ${agent.color}, ${agent.color}cc)`,
-            color: "#0a0a14", border: "none", cursor: "pointer",
-            fontSize: 22, fontWeight: 900,
-            boxShadow: `0 8px 28px ${agent.color}55`,
-            display: "flex", alignItems: "center", justifyContent: "center",
-            transition: "transform 0.15s, box-shadow 0.15s",
+            position: "fixed",
+            zIndex: 200,
+            bottom: 64,
+            ...(fabCorner === "left" ? { left: 12 } : { right: 12 }),
           }}
-          aria-label={`Abrir ${agent.name}`}
         >
-          {agent.emoji}
+          <PrometeoMascot size={140} mood={shownMood} onActivate={() => openPanel(activeAgent)} label={t("prometeo.panel.open")} />
           {unreadCount > 0 && (
             <span style={{
               position: "absolute", top: -4, right: -4,
               width: 20, height: 20, borderRadius: "50%",
-              background: "var(--error)", color: "white",
+              background: "var(--error)", color: "var(--surface)",
               fontSize: 10, fontWeight: 800,
               display: "flex", alignItems: "center", justifyContent: "center",
             }}>
               {unreadCount > 9 ? "9+" : unreadCount}
             </span>
           )}
-        </button>
+        </div>
       )}
     </>
   );

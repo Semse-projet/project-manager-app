@@ -55,9 +55,9 @@ test("CA-031: el panel pinta botones de chat (sin duplicarlos como tarjeta), val
   assert.match(panel, /isPublishJobIntent/, "el atajo por frases exactas sigue vigente mientras el flag no esté en live");
 });
 
-test("CA-032: el widget propaga las acciones del envelope y navega solo al pulsar, con la ruta validada", () => {
-  const widget = read("apps/web/app/components/prometeo/PrometeoCopilot.tsx");
-  assert.match(widget, /toChatActionViews\(real\.proposedActions\)/);
+test("CA-032: el chat unificado propaga las acciones del envelope y navega solo al pulsar, con la ruta validada", () => {
+  const widget = read("apps/web/components/ai/agent-chat-panel.tsx");
+  assert.match(widget, /toChatActionViews\(message\.proposedActions\)/);
   assert.match(widget, /safeChatRoute\(/);
   assert.match(widget, /router\.push\(/);
   const chat = read("apps/web/app/components/prometeo/CopilotChat.tsx");
