@@ -1,8 +1,8 @@
 "use client";
 
-import { createElement, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { createElement, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { parsePrometeoHtml, PROMETEO_RESPONSIVE_CSS, shouldRenderPrometeoHtml, type PrometeoHtmlNode } from "@semse/shared/prometeo-html";
-import { canonicalPrometeoMessage, decoratePrometeoReply, nextStreamCursor, shouldAnimateReply, streamingPresent } from "@semse/shared/prometeo-message";
+import { canonicalPrometeoMessage, decoratePrometeoReply } from "@semse/shared/prometeo-message";
 import { useLanguage } from "../../../lib/language-context";
 import { MarkdownLite } from "./MarkdownLite";
 import { PrometeoCopyAsMenu } from "./PrometeoCopyAsMenu";
@@ -114,52 +114,65 @@ export function AssistantReply({
   );
 }
 
-export function useStreamedReply(text: string, active: boolean): { shown: string; done: boolean } {
-  const [cursor, setCursor] = useState(() => (!active || !shouldAnimateReply(text) ? text.length : 0));
-  useEffect(() => {
-    if (!active || !shouldAnimateReply(text)) {
-      setCursor(text.length);
-      return;
-    }
-    let position = 0;
-    let frame = 0;
-    const step = () => {
-      position = nextStreamCursor(text, position);
-      setCursor(position);
-      if (position < text.length) frame = requestAnimationFrame(step);
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [active, text]);
-  if (!active || cursor >= text.length) return { shown: text, done: true };
-  return { shown: streamingPresent(text.slice(0, cursor)), done: false };
+const APPEAR_CSS = `
+@keyframes prometeo-reply-appear {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
 }
+.prometeo-reply-appear {
+  animation: prometeo-reply-appear 180ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .prometeo-reply-appear { animation: none; }
+  .prometeo-thinking-dot { animation: none !important; opacity: 0.7; }
+}
+`;
 
-export function StreamingAssistantReply({
+/** Pinta el cuerpo completo. La API entrega el JSON entero; no hay recorte por fotograma. */
+export function AppearingAssistantReply({
   text,
-  animate,
+  appear,
   onSettled,
   copyMenu = true,
 }: {
   text: string;
-  animate?: boolean;
+  appear?: boolean;
   onSettled?: () => void;
   copyMenu?: boolean;
 }) {
-  const { shown, done } = useStreamedReply(text, Boolean(animate));
+  const settledRef = useRef(onSettled);
+  settledRef.current = onSettled;
   useEffect(() => {
-    if (done) onSettled?.();
-  }, [done, onSettled]);
-  return <AssistantReply text={done ? text : shown} interactive={done} copyMenu={copyMenu} />;
+    if (!appear) return;
+    const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    if (reduce) {
+      settledRef.current?.();
+      return;
+    }
+    const timer = window.setTimeout(() => settledRef.current?.(), 220);
+    return () => window.clearTimeout(timer);
+  }, [appear]);
+
+  return (
+    <div
+      className={appear ? "prometeo-reply-appear" : undefined}
+      onAnimationEnd={(event) => {
+        if (appear && event.target === event.currentTarget) settledRef.current?.();
+      }}
+    >
+      <style>{APPEAR_CSS}</style>
+      <AssistantReply text={text} interactive copyMenu={copyMenu} />
+    </div>
+  );
 }
 
 export function ThinkingDots({ label }: { label: string }) {
   return (
     <span role="status" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-      <style>{`@keyframes prometeo-dot{0%,80%,100%{opacity:.25}40%{opacity:1}}`}</style>
+      <style>{`@keyframes prometeo-dot{0%,80%,100%{opacity:.25}40%{opacity:1}}${APPEAR_CSS}`}</style>
       {label}
       {[0, 1, 2].map((dot) => (
-        <span key={dot} aria-hidden style={{ width: 6, height: 6, borderRadius: 99, background: "currentColor", display: "inline-block", animation: `prometeo-dot 1.2s ${dot * 0.15}s infinite` }} />
+        <span key={dot} className="prometeo-thinking-dot" aria-hidden style={{ width: 6, height: 6, borderRadius: 99, background: "currentColor", display: "inline-block", animation: `prometeo-dot 1.2s ${dot * 0.15}s infinite` }} />
       ))}
     </span>
   );

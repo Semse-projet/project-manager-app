@@ -68,37 +68,6 @@ export function decoratePrometeoReply(raw: string): string {
   return linkifyMarkdown(safe);
 }
 
-/** Cierra un corte de stream para que tablas, listas y `<pre>` se puedan pintar sin etiquetas sueltas. */
-export function streamingPresent(partial: string): string {
-  if (!partial) return "";
-  if (/<[a-z!/]/i.test(partial) || /(?:div|h2|table|td|th|tr|span|pre)\s+[a-z][\w-]*\s*=\s*["']?[^"'>]*$/i.test(partial)) {
-    return presentPrometeoReply(partial);
-  }
-  return closeMarkdownPartial(partial);
-}
-
-export function shouldAnimateReply(text: string): boolean {
-  return text.trim().length > 80;
-}
-
-/** Avanza el cursor sin cortar una etiqueta a la mitad. */
-export function nextStreamCursor(source: string, cursor: number): number {
-  if (cursor >= source.length) return source.length;
-  const min = Math.min(source.length, cursor + 48);
-  const max = Math.min(source.length, cursor + 180);
-  const window = source.slice(min, max);
-  const newline = window.lastIndexOf("\n");
-  const tagEnd = window.lastIndexOf(">");
-  let cut = newline >= 0 ? min + newline + 1 : tagEnd >= 0 ? min + tagEnd + 1 : max;
-  const lastOpen = source.lastIndexOf("<", cut - 1);
-  const lastClose = source.lastIndexOf(">", cut - 1);
-  if (lastOpen > lastClose) {
-    const close = source.indexOf(">", cut);
-    if (close !== -1 && close - cut < 160) cut = close + 1;
-  }
-  return Math.max(cut, Math.min(source.length, cursor + 1));
-}
-
 /** El visor sigue el final solo si el usuario no se alejó hacia arriba. */
 export function shouldFollowTranscript(distanceFromBottom: number, threshold = 72): boolean {
   return distanceFromBottom <= threshold;
@@ -109,18 +78,6 @@ export function prometeoJobIdFromHref(href: string): string | null {
   if (!href.startsWith("/") || href.startsWith("//")) return null;
   const match = /^\/(?:client\/jobs|worker\/jobs|jobs)\/([^/?#]+)/.exec(href);
   return match?.[1] ? decodeURIComponent(match[1]) : null;
-}
-
-function closeMarkdownPartial(source: string): string {
-  const lines = source.split("\n");
-  const last = lines[lines.length - 1] ?? "";
-  if (/^\s*\|/.test(last) && !/\|\s*$/.test(last)) {
-    lines[lines.length - 1] = `${last.trimEnd()} |`;
-  }
-  let next = lines.join("\n");
-  const fences = next.match(/```/g)?.length ?? 0;
-  if (fences % 2 === 1) next += "\n```";
-  return next;
 }
 
 function linkifyMarkdown(source: string): string {

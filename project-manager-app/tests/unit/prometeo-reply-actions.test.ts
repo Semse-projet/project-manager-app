@@ -33,17 +33,17 @@ test("el panel unificado agrupa copia, PDF y valoración en una sola fila de ico
 test("el saludo inicial no muestra copia, PDF ni valoración", () => {
   const panel = read("apps/web/components/ai/agent-chat-panel.tsx");
   assert.match(panel, /id: "welcome"/);
-  assert.match(panel, /message\.id !== "welcome" && !message\.pending && !message\.reveal/);
+  assert.match(panel, /message\.id !== "welcome" && !message\.pending \?/);
   assert.match(panel, /copyMenu=\{false\}/);
   const welcomeBlock = panel.slice(panel.indexOf("function buildWelcomeMessage"), panel.indexOf("function isPublishJobIntent"));
   assert.doesNotMatch(welcomeBlock, /feedback:/);
 });
 
-test("las acciones de la respuesta esperan a que termine el revelado y reservan el hueco", () => {
+test("las acciones de la respuesta esperan a que llegue el cuerpo completo y reservan el hueco", () => {
   const panel = read("apps/web/components/ai/agent-chat-panel.tsx");
   assert.match(panel, /PrometeoReplyActionsSlot reserved/);
-  assert.match(panel, /message\.pending \|\| message\.reveal/);
-  assert.match(panel, /!message\.pending && !message\.reveal && \(/);
+  assert.match(panel, /message\.id !== "welcome" && message\.pending/);
+  assert.match(panel, /!message\.pending && \(/);
   const actions = read("apps/web/components/ai/prometeo-reply-actions.tsx");
   assert.match(actions, /PROMETEO_REPLY_ACTIONS_MIN_HEIGHT/);
   assert.match(actions, /prometeo-reply-actions-slot/);

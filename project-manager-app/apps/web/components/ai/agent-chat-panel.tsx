@@ -25,7 +25,7 @@ function downloadPrometeoPdf(input: PrometeoPdfInput) {
   link.click();
   URL.revokeObjectURL(url);
 }
-import { StreamingAssistantReply, ThinkingDots } from "../../app/components/prometeo/AssistantReply";
+import { AppearingAssistantReply, ThinkingDots } from "../../app/components/prometeo/AssistantReply";
 import {
   chatWithPrometeo,
   invokePrometeoTool,
@@ -121,7 +121,7 @@ interface ChatMessage {
   feedback?: { prompt: string; model?: string; context?: PrometeoOperationalContext };
   truncated?: boolean;
   pending?: boolean;
-  reveal?: boolean;
+  appear?: boolean;
   failed?: boolean;
   /** `degraded`: el asistente no pudo responder; no es una respuesta de Prometeo y ofrece reintentar. */
   status?: "degraded";
@@ -783,7 +783,7 @@ function useAgentChat(
             ...message,
             content: result.reply,
             pending: false,
-            reveal: true,
+            appear: true,
             ts: Date.now(),
           } : message));
         } else {
@@ -823,7 +823,7 @@ function useAgentChat(
             ...message,
             content: response,
             pending: false,
-            reveal: true,
+            appear: true,
             ts: Date.now(),
             feedback: {
               prompt: content,
@@ -844,7 +844,7 @@ function useAgentChat(
         setMessages(prev => prev.map((message) => message.id === pendingId ? {
           ...message,
           pending: false,
-          reveal: false,
+          appear: false,
           failed: true,
           status: "degraded",
           retryText: content,
@@ -859,10 +859,10 @@ function useAgentChat(
     [activeAgent, activeConversationId, selectedProjectId, pathname, publishJobDraft, publishJobSessionId, setActiveConversationId, messages, language]
   );
 
-  const settleReply = useCallback((id: string) => {
+  const settleAppear = useCallback((id: string) => {
     setMessages((prev) => {
-      if (!prev.some((message) => message.id === id && message.reveal)) return prev;
-      return prev.map((message) => message.id === id ? { ...message, reveal: false } : message);
+      if (!prev.some((message) => message.id === id && message.appear)) return prev;
+      return prev.map((message) => message.id === id ? { ...message, appear: false } : message);
     });
   }, []);
 
@@ -874,7 +874,7 @@ function useAgentChat(
     setPublishJobSessionId(null);
   }, [activeAgent, language, setActiveConversationId]);
 
-  return { messages, thinking, sendMessage, clearHistory, settleReply, lastReplyMeta, publishJobDraft };
+  return { messages, thinking, sendMessage, clearHistory, settleAppear, lastReplyMeta, publishJobDraft };
 }
 
 // ── Componente principal ──────────────────────────────────────
@@ -934,7 +934,7 @@ export function AgentChatPanel() {
   }, [pathname]);
   const effectiveProjectId = routeProjectId ?? selectedProjectId;
   const { language, t } = useLanguage();
-  const { messages, thinking, sendMessage, clearHistory, settleReply, lastReplyMeta, publishJobDraft } = useAgentChat(
+  const { messages, thinking, sendMessage, clearHistory, settleAppear, lastReplyMeta, publishJobDraft } = useAgentChat(
     activeAgent,
     activeConversationId,
     effectiveProjectId,
@@ -942,7 +942,6 @@ export function AgentChatPanel() {
     setActiveConversationId,
     language === "en" ? "en" : "es",
   );
-  const revealing = messages.some((message) => message.pending || message.reveal);
   useEffect(() => {
     const last = messages[messages.length - 1];
     if (last?.role === "user" || last?.pending) followTranscript.current = true;
@@ -950,17 +949,6 @@ export function AgentChatPanel() {
     if (!el || !followTranscript.current) return;
     el.scrollTop = el.scrollHeight;
   }, [messages]);
-  useEffect(() => {
-    if (agentPanelMode !== "open" || !revealing) return;
-    let frame = 0;
-    const tick = () => {
-      const el = transcriptRef.current;
-      if (el && followTranscript.current) el.scrollTop = el.scrollHeight;
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [agentPanelMode, revealing]);
   function handleChatAction(action: ChatActionView, messageIndex: number) {
     const key = `${messages[messageIndex]?.id}:${action.id}`;
     if (usedChatActions.has(key)) return;
@@ -1524,12 +1512,12 @@ export function AgentChatPanel() {
                     {message.role === "assistant" ? (
                       message.pending ? <ThinkingDots label={t("prometeo.stream.thinking")} />
                         : message.failed ? <div role="alert"><strong>{t("prometeo.stream.failed")}</strong><div>{displayText(message.content).replace(/^⚠\s*/, "")}</div></div>
-                        : <StreamingAssistantReply text={displayText(message.content)} animate={message.reveal === true} onSettled={() => settleReply(message.id)} copyMenu={false} />
+                        : <AppearingAssistantReply text={displayText(message.content)} appear={message.appear === true} onSettled={() => settleAppear(message.id)} copyMenu={false} />
                     ) : displayText(message.content)}
-                    {message.role === "assistant" && message.id !== "welcome" && (message.pending || message.reveal) ? (
+                    {message.role === "assistant" && message.id !== "welcome" && message.pending ? (
                       <PrometeoReplyActionsSlot reserved />
                     ) : null}
-                    {message.role === "assistant" && message.id !== "welcome" && !message.pending && !message.reveal ? (
+                    {message.role === "assistant" && message.id !== "welcome" && !message.pending ? (
                       <>
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
                           {groundingMarks(displayText(message.content), groundingFacts).map((mark) => (
@@ -1547,7 +1535,7 @@ export function AgentChatPanel() {
                     {message.status === "degraded" && message.retryText ? (
                       <button type="button" onClick={() => void sendMessage(message.retryText!)} disabled={thinking} style={{ ...prometeoSecondaryButtonStyle, marginTop: 8, border: "1px solid var(--warn)" }}>{t("prometeo.copilot.retry")}</button>
                     ) : null}
-                    {message.role === "assistant" && !message.pending && !message.reveal && (message.failed || message.truncated || prometeoReplyWasCutOff(message.content)) ? (
+                    {message.role === "assistant" && !message.pending && (message.failed || message.truncated || prometeoReplyWasCutOff(message.content)) ? (
                       <div style={{ marginTop: 8 }}>
                         {message.failed ? null : <div style={{ fontSize: 12, fontWeight: 800, color: "var(--warn)" }}>{t("prometeo.continuation.incomplete")}</div>}
                         <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
@@ -1560,7 +1548,7 @@ export function AgentChatPanel() {
                       </div>
                     ) : null}
                     {message.attachments ? <SentAttachmentPills attachments={message.attachments} /> : null}
-                    {message.role === "assistant" && !message.pending && !message.reveal && (
+                    {message.role === "assistant" && !message.pending && (
                       <ChatActionButtons
                         actions={toChatActionViews(message.proposedActions)}
                         used={(actionId) => usedChatActions.has(`${message.id}:${actionId}`)}
