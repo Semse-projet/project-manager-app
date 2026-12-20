@@ -14,7 +14,7 @@ Bajo cada respuesta del chat unificado se apilaban cuatro botones de copia, insi
 - Fila de iconos con PDF y Útil / No útil, con etiquetas aria y teclado.
 - Las acciones, insignias y botones de chat esperan al final del revelado; se reserva el hueco de la fila.
 - El mensaje `welcome` no muestra copia, PDF ni valoración.
-- El menú de copia se abre hacia arriba para no quedar tapado por el compositor.
+- El menú de copia se despliega en línea debajo de la fila de acciones, sin tapar el texto de la respuesta.
 - Botones sin estilo de Continuar, recap y preferencias usan `--brand-fill` y `--raised`.
 - Las acciones mutantes siguen pidiendo confirmación y pasan por el Tool Registry.
 
