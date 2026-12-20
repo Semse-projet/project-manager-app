@@ -84,7 +84,7 @@ function renderBlock(block: Block, index: number, onCopyCode?: (text: string) =>
             <code>{block.text}</code>
           </pre>
           {onCopyCode ? (
-            <button type="button" onClick={() => onCopyCode(block.text)} style={{ border: "1px solid rgba(127,127,127,0.35)", background: "transparent", color: "inherit", borderRadius: 99, padding: "4px 10px", fontWeight: 700, fontSize: 12, cursor: "pointer", width: "fit-content" }}>
+            <button type="button" aria-label={copyLabel} onClick={() => onCopyCode(block.text)} style={{ border: "1px solid var(--border, rgba(127,127,127,0.35))", background: "var(--raised, transparent)", color: "var(--ink, inherit)", borderRadius: 99, padding: "4px 10px", fontWeight: 700, fontSize: 12, cursor: "pointer", width: "fit-content" }}>
               {copyLabel}
             </button>
           ) : null}

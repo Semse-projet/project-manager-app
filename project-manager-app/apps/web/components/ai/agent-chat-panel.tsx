@@ -43,7 +43,7 @@ import {
 } from "../../app/semse-api";
 import { useAgentPanelState, type PanelAgentId } from "./agent-panel-state";
 import { DraftPreviewCard } from "./draft-preview-card";
-import { PrometeoFeedbackBar } from "./prometeo-feedback-bar";
+import { PrometeoReplyActions, PrometeoReplyActionsSlot } from "./prometeo-reply-actions";
 import { PrometeoMemoryPanel } from "./prometeo-memory-panel";
 import { trackProductEvent } from "@/lib/product-intelligence";
 import { buildChatHistory } from "@/lib/prometeo-widget-chat";
@@ -83,6 +83,26 @@ const CHAT_TIMEOUT_MS = 45_000;
 function tint(color: string, percent: number): string {
   return `color-mix(in srgb, ${color} ${percent}%, transparent)`;
 }
+
+const prometeoPrimaryButtonStyle = {
+  border: "1px solid var(--brand)",
+  background: "var(--brand-fill)",
+  color: "#fff",
+  borderRadius: 99,
+  padding: "6px 12px",
+  fontWeight: 800,
+  cursor: "pointer",
+} as const;
+
+const prometeoSecondaryButtonStyle = {
+  border: "1px solid var(--border)",
+  background: "var(--raised)",
+  color: "var(--ink)",
+  borderRadius: 99,
+  padding: "6px 12px",
+  fontWeight: 800,
+  cursor: "pointer",
+} as const;
 
 // ── Tipos ─────────────────────────────────────────────────────
 
@@ -1460,7 +1480,7 @@ export function AgentChatPanel() {
             {sessionRecap ? (
               <div style={{ padding: "12px 16px", borderRadius: 16, border: "1px solid var(--warn)", background: "var(--accent-dim)" }}>
                 <div style={{ fontSize: 14, lineHeight: 1.5 }}>{sessionRecap}</div>
-                <button type="button" onClick={() => { void sendMessage(sessionRecap); setSessionRecap(null); }} style={{ marginTop: 8, border: "none", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>
+                <button type="button" onClick={() => { void sendMessage(sessionRecap); setSessionRecap(null); }} style={{ ...prometeoPrimaryButtonStyle, marginTop: 8 }}>
                   {t("prometeo.recap.continue")}
                 </button>
               </div>
@@ -1504,36 +1524,43 @@ export function AgentChatPanel() {
                     {message.role === "assistant" ? (
                       message.pending ? <ThinkingDots label={t("prometeo.stream.thinking")} />
                         : message.failed ? <div role="alert"><strong>{t("prometeo.stream.failed")}</strong><div>{displayText(message.content).replace(/^⚠\s*/, "")}</div></div>
-                        : <StreamingAssistantReply text={displayText(message.content)} animate={message.reveal === true} onSettled={() => settleReply(message.id)} />
+                        : <StreamingAssistantReply text={displayText(message.content)} animate={message.reveal === true} onSettled={() => settleReply(message.id)} copyMenu={false} />
                     ) : displayText(message.content)}
-                    {message.role === "assistant" ? (
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
-                        {groundingMarks(displayText(message.content), groundingFacts).map((mark) => (
-                          <span key={mark} style={{ fontSize: 12, fontWeight: 800 }}>{t(mark === "verified" ? "prometeo.grounding.verified" : "prometeo.grounding.general")}</span>
-                        ))}
-                      </div>
+                    {message.role === "assistant" && message.id !== "welcome" && (message.pending || message.reveal) ? (
+                      <PrometeoReplyActionsSlot reserved />
                     ) : null}
-                    {message.role === "assistant" && message.feedback ? <PrometeoFeedbackBar feedback={message.feedback} response={message.content} /> : null}
+                    {message.role === "assistant" && message.id !== "welcome" && !message.pending && !message.reveal ? (
+                      <>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                          {groundingMarks(displayText(message.content), groundingFacts).map((mark) => (
+                            <span key={mark} style={{ fontSize: 12, fontWeight: 800 }}>{t(mark === "verified" ? "prometeo.grounding.verified" : "prometeo.grounding.general")}</span>
+                          ))}
+                        </div>
+                        <PrometeoReplyActions
+                          text={message.content}
+                          feedback={message.feedback}
+                          pdf={pdfContext()}
+                          onPdf={downloadPrometeoPdf}
+                        />
+                      </>
+                    ) : null}
                     {message.status === "degraded" && message.retryText ? (
-                      <button type="button" onClick={() => void sendMessage(message.retryText!)} disabled={thinking} style={{ marginTop: 8, border: "1px solid var(--warn)", background: "transparent", color: "var(--ink)", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.copilot.retry")}</button>
+                      <button type="button" onClick={() => void sendMessage(message.retryText!)} disabled={thinking} style={{ ...prometeoSecondaryButtonStyle, marginTop: 8, border: "1px solid var(--warn)" }}>{t("prometeo.copilot.retry")}</button>
                     ) : null}
                     {message.role === "assistant" && !message.pending && !message.reveal && (message.failed || message.truncated || prometeoReplyWasCutOff(message.content)) ? (
                       <div style={{ marginTop: 8 }}>
                         {message.failed ? null : <div style={{ fontSize: 12, fontWeight: 800, color: "var(--warn)" }}>{t("prometeo.continuation.incomplete")}</div>}
                         <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
-                          <button type="button" onClick={() => void sendMessage(continuePrompt(language === "en" ? "en" : "es"))} style={{ border: "none", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.continuation.continue")}</button>
+                          <button type="button" onClick={() => void sendMessage(continuePrompt(language === "en" ? "en" : "es"))} style={prometeoPrimaryButtonStyle}>{t("prometeo.continuation.continue")}</button>
                           <button type="button" onClick={() => {
                             const prior = messages.slice(0, index).reverse().find((item) => item.role === "user");
                             if (prior) void sendMessage(prior.content);
-                          }} style={{ border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.continuation.regenerate")}</button>
+                          }} style={prometeoSecondaryButtonStyle}>{t("prometeo.continuation.regenerate")}</button>
                         </div>
                       </div>
                     ) : null}
-                    {message.role === "assistant" && !message.pending && !message.reveal ? (
-                      <button type="button" onClick={() => downloadPrometeoPdf({ title: t("prometeo.pdf.reply"), body: canonicalPrometeoMessage(message.content).plain, ...pdfContext() })} style={{ marginTop: 8, border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.pdf.reply")}</button>
-                    ) : null}
                     {message.attachments ? <SentAttachmentPills attachments={message.attachments} /> : null}
-                    {message.role === "assistant" && (
+                    {message.role === "assistant" && !message.pending && !message.reveal && (
                       <ChatActionButtons
                         actions={toChatActionViews(message.proposedActions)}
                         used={(actionId) => usedChatActions.has(`${message.id}:${actionId}`)}
@@ -1592,8 +1619,8 @@ export function AgentChatPanel() {
                       setPreferenceNotice("prometeo.preference.saved");
                       setPendingPreference(null);
                     }).catch(() => setPreferenceNotice("prometeo.preference.error"));
-                  }} style={{ border: "none", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.preference.apply")}</button>
-                  <button type="button" onClick={() => setPendingPreference(null)} style={{ border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", borderRadius: 99, padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}>{t("prometeo.preference.cancel")}</button>
+                  }} style={prometeoPrimaryButtonStyle}>{t("prometeo.preference.apply")}</button>
+                  <button type="button" onClick={() => setPendingPreference(null)} style={prometeoSecondaryButtonStyle}>{t("prometeo.preference.cancel")}</button>
                 </div>
               </div>
             ) : null}
