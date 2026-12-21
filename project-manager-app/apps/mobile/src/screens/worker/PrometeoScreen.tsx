@@ -825,7 +825,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
                       theme={theme}
                       fieldMode={fieldMode}
                       onOpen={openHref}
-                      onPdf={() => void sharePdf({ title: t("prometeo.pdf.reply"), body: visible })}
+                      onPdf={(title) => void sharePdf({ title, body: visible })}
                       onShare={shareCopy}
                       onMutate={(action) => confirmRegistryAction(action, lang)}
                     />

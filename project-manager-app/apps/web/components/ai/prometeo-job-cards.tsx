@@ -22,7 +22,7 @@ export function PrometeoJobCards({
 }: {
   cards: PrometeoJobCard[];
   onOpen: (href: string) => void;
-  onPdf: () => void;
+  onPdf: (title: string) => void;
   onShare: (text: string) => void;
   onMutate: (action: Extract<PrometeoJobCardAction, { requiresConfirmation: true }>) => void;
 }) {
@@ -58,7 +58,7 @@ export function PrometeoJobCards({
                 aria-label={action.label}
                 onClick={() => {
                   if (action.kind === "open_job") onOpen(action.href);
-                  else if (action.kind === "export_pdf") onPdf();
+                  else if (action.kind === "export_pdf") onPdf(action.label);
                   else if (action.kind === "share_whatsapp") onShare(action.text);
                   else onMutate(action);
                 }}

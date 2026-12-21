@@ -1757,7 +1757,7 @@ export function AgentChatPanel() {
                               <PrometeoJobCards
                                 cards={jobCards}
                                 onOpen={(href) => router.push(href)}
-                                onPdf={() => downloadPrometeoPdf({ title: t("prometeo.pdf.reply"), body: visibleReply, ...pdfContext() })}
+                                onPdf={(title) => downloadPrometeoPdf({ title, body: visibleReply, ...pdfContext() })}
                                 onShare={sharePrometeoWhatsApp}
                                 onMutate={(action) => handleJobCardMutation(action, index)}
                               />
