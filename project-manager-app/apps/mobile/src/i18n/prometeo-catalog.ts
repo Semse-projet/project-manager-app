@@ -110,6 +110,12 @@ const CATALOG = {
     "prometeo.followUp.disputesPrompt": "¿Qué disputas abiertas hay ahora?",
     "prometeo.followUp.next": "¿Qué sigue ahora?",
     "prometeo.followUp.nextPrompt": "¿Qué debería revisar ahora?",
+    "prometeo.jobCards.aria": "Tarjetas de obra",
+    "prometeo.jobCards.actions": "Acciones de la tarjeta",
+    "prometeo.jobCards.kind.budget": "Presupuesto",
+    "prometeo.jobCards.kind.schedule": "Cronograma",
+    "prometeo.jobCards.kind.evidence": "Evidencia pendiente",
+    "prometeo.jobCards.kind.jobs": "Trabajo",
   },
   en: {
     "prometeo.title": "Prometeo",
@@ -220,6 +226,12 @@ const CATALOG = {
     "prometeo.followUp.disputesPrompt": "What open disputes are there now?",
     "prometeo.followUp.next": "What comes next?",
     "prometeo.followUp.nextPrompt": "What should I review now?",
+    "prometeo.jobCards.aria": "Job cards",
+    "prometeo.jobCards.actions": "Card actions",
+    "prometeo.jobCards.kind.budget": "Budget",
+    "prometeo.jobCards.kind.schedule": "Schedule",
+    "prometeo.jobCards.kind.evidence": "Pending evidence",
+    "prometeo.jobCards.kind.jobs": "Job",
   },
 } as const;
 

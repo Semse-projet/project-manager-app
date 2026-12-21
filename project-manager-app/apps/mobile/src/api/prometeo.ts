@@ -20,8 +20,20 @@ export type PrometeoChatRequest = {
   replaceStoredHistory?: boolean;
   replaceStoredMessages?: Array<{ role: "user" | "assistant"; content: string }>;
 };
-export type PrometeoChatAction = { id: string; label: string; tool?: string; requiresApproval?: boolean; input?: Record<string, unknown> };
-export type PrometeoChatResponse = { threadId: string; agentId: string; response: string; mode: string; timestamp: string; proposedActions?: PrometeoChatAction[]; truncated?: boolean };
+export type PrometeoChatAction = { id: string; label: string; namespace?: string; tool?: string; requiresApproval?: boolean; input?: Record<string, unknown> };
+export type PrometeoChatBlock = { type?: string; title?: string; payload?: Record<string, unknown> };
+export type PrometeoChatExecution = { id?: string; namespace?: string; tool?: string; status?: string; output?: unknown };
+export type PrometeoChatResponse = {
+  threadId: string;
+  agentId: string;
+  response: string;
+  mode: string;
+  timestamp: string;
+  proposedActions?: PrometeoChatAction[];
+  blocks?: PrometeoChatBlock[];
+  executionResults?: PrometeoChatExecution[];
+  truncated?: boolean;
+};
 
 export function invokePrometeoTool(input: { namespace: string; name: string; input: Record<string, unknown> }): Promise<{ status: string; actionId?: string }> {
   return apiFetch<{ status: string; actionId?: string }>("/v1/prometeo/tools/invoke", { method: "POST", body: JSON.stringify(input) });

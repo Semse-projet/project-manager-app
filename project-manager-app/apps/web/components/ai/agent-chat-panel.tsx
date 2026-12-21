@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
 import { shouldRenderPrometeoHtml, continuePrompt, prometeoReplyWasCutOff } from "@semse/shared/prometeo-html";
+import { detectPrometeoJobCards, jobCardHidesInlineAction, type PrometeoJobCardAction } from "@semse/shared/prometeo-job-cards";
 import { shouldFollowTranscript } from "@semse/shared/prometeo-message";
 import { isAbortError, precedingUserIndex, storedTurnsFromThread } from "@semse/shared/prometeo-thread-edit";
 import { fillFollowUpTemplate, followUpSuggestionsFromReply, suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
@@ -31,6 +32,12 @@ function downloadPrometeoPdf(input: PrometeoPdfInput) {
   link.click();
   URL.revokeObjectURL(url);
 }
+
+function sharePrometeoWhatsApp(text: string) {
+  const payload = text.trim().slice(0, 1500);
+  if (!payload) return;
+  window.open(`https://wa.me/?text=${encodeURIComponent(payload)}`, "_blank", "noopener,noreferrer");
+}
 import { AppearingAssistantReply, ThinkingDots } from "../../app/components/prometeo/AssistantReply";
 import {
   chatWithPrometeo,
@@ -54,6 +61,7 @@ import {
 import { useAgentPanelState, type PanelAgentId } from "./agent-panel-state";
 import { DraftPreviewCard } from "./draft-preview-card";
 import { PrometeoReplyActions, PrometeoReplyActionsSlot } from "./prometeo-reply-actions";
+import { PrometeoJobCards } from "./prometeo-job-cards";
 import { PrometeoMemoryPanel } from "./prometeo-memory-panel";
 import { PrometeoHistoryPanel } from "./prometeo-history-panel";
 import { trackProductEvent } from "@/lib/product-intelligence";
@@ -1103,6 +1111,26 @@ export function AgentChatPanel() {
     void sendMessage(original, [], { forcePublishJob: true, silentUser: true });
   }
 
+  function handleJobCardMutation(action: Extract<PrometeoJobCardAction, { requiresConfirmation: true }>, messageIndex: number) {
+    handleChatAction({
+      id: action.id,
+      kind: action.kind,
+      label: action.label,
+      route: null,
+      confirmText: action.confirmText,
+      registryNamespace: action.registryNamespace,
+      registryTool: action.registryTool,
+      milestoneId: action.input.milestoneId,
+      body: action.input.body,
+      projectId: action.input.projectId,
+      jobId: action.input.jobId,
+      materials: action.input.materials,
+      labor: action.input.labor,
+      total: action.input.total,
+      source: action.input.source,
+    }, messageIndex);
+  }
+
   async function handleAcceptMission(suggestion: CopilotMissionSuggestion) {
     if (!copilotSessionId) return;
     try {
@@ -1490,6 +1518,22 @@ export function AgentChatPanel() {
       : (SUGGESTION_KEYS[activeAgent] ?? SUGGESTION_KEYS.assistant).map((key) => t(key));
   const project = liveContext?.activeProject;
   const knownJobs = [...(liveContext?.jobs.portfolio ?? []), ...(liveContext?.jobs.recent ?? [])];
+  const knownJobRefs = knownJobs.flatMap((job) => {
+    if (!job?.id || !job.title) return [];
+    const status = "status" in job && typeof job.status === "string" ? job.status : undefined;
+    return [{ id: job.id, title: job.title, ...(status ? { status } : {}) }];
+  });
+  function cardsFor(message: ChatMessage, visible: string) {
+    if (message.role !== "assistant" || message.id === "welcome" || message.pending || message.failed || message.status === "degraded") return [];
+    return detectPrometeoJobCards({
+      reply: visible,
+      locale: language === "en" ? "en" : "es",
+      knownJobs: knownJobRefs,
+      blocks: message.blocks,
+      executionResults: message.executionResults,
+      proposedActions: message.proposedActions,
+    });
+  }
   const linkedJob = project?.jobId ? knownJobs.find((item) => item.id === project.jobId) : undefined;
   const projectName = project?.title ?? shownProject?.title;
   const jobName = linkedJob?.title && linkedJob.title !== projectName ? linkedJob.title : undefined;
@@ -1705,7 +1749,22 @@ export function AgentChatPanel() {
                     {message.role === "assistant" ? (
                       message.pending ? <ThinkingDots label={t("prometeo.stream.thinking")} />
                         : message.failed ? <div role="alert"><strong>{t("prometeo.stream.failed")}</strong><div>{displayText(message.content).replace(/^⚠\s*/, "")}</div></div>
-                        : <AppearingAssistantReply text={displayText(message.showingPrevious && message.previousContent ? message.previousContent : message.content)} appear={message.appear === true} onSettled={() => settleAppear(message.id)} copyMenu={false} />
+                        : (() => {
+                          const visibleReply = displayText(message.showingPrevious && message.previousContent ? message.previousContent : message.content);
+                          const jobCards = cardsFor(message, visibleReply);
+                          return (
+                            <>
+                              <PrometeoJobCards
+                                cards={jobCards}
+                                onOpen={(href) => router.push(href)}
+                                onPdf={() => downloadPrometeoPdf({ title: t("prometeo.pdf.reply"), body: visibleReply, ...pdfContext() })}
+                                onShare={sharePrometeoWhatsApp}
+                                onMutate={(action) => handleJobCardMutation(action, index)}
+                              />
+                              <AppearingAssistantReply text={visibleReply} appear={message.appear === true} onSettled={() => settleAppear(message.id)} copyMenu={false} />
+                            </>
+                          );
+                        })()
                     ) : editing?.index === index ? (
                       <div>
                         <textarea
@@ -1794,7 +1853,7 @@ export function AgentChatPanel() {
                     {message.attachments ? <SentAttachmentPills attachments={message.attachments} /> : null}
                     {message.role === "assistant" && !message.pending && (
                       <ChatActionButtons
-                        actions={toChatActionViews(message.proposedActions)}
+                        actions={toChatActionViews(message.proposedActions).filter((action) => !jobCardHidesInlineAction(cardsFor(message, displayText(message.showingPrevious && message.previousContent ? message.previousContent : message.content)), action))}
                         used={(actionId) => usedChatActions.has(`${message.id}:${actionId}`)}
                         disabled={thinking}
                         color={agent.color}

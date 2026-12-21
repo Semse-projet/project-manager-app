@@ -80,6 +80,11 @@
       "types": "./dist/prometeo-attachments.d.ts",
       "import": "./dist/prometeo-attachments.js",
       "default": "./dist/prometeo-attachments.js"
+    },
+    "./prometeo-job-cards": {
+      "types": "./dist/prometeo-job-cards.d.ts",
+      "import": "./dist/prometeo-job-cards.js",
+      "default": "./dist/prometeo-job-cards.js"
     }
   },
   "scripts": {

@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Alert } from "react-native";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { chatWithPrometeo, fetchPrometeoOperationalContext, listPrometeoConversations, listPrometeoMemories, uploadPrometeoAttachment } from "../../api/prometeo";
+import { chatWithPrometeo, fetchPrometeoOperationalContext, invokePrometeoTool, listPrometeoConversations, listPrometeoMemories, uploadPrometeoAttachment } from "../../api/prometeo";
 import * as DocumentPicker from "expo-document-picker";
 import { fetchProfile } from "../../api/profile";
 import { FIELD_MODE_STORAGE_KEY } from "../../prometeo/field-mode";
@@ -64,6 +64,7 @@ it("pinta burbujas, deja el compositor abajo y reenvía historial con threadId",
   await waitFor(() => expect(screen.getByText("hola")).toBeTruthy());
   expect(screen.getByTestId("prometeo-user-bubble")).toBeTruthy();
   expect(screen.getByText("Primera respuesta")).toBeTruthy();
+  expect(screen.queryByTestId("prometeo-job-cards")).toBeNull();
   expect(screen.getByText("Copy as…")).toBeTruthy();
   expect(screen.getByLabelText("Helpful")).toBeTruthy();
 
@@ -279,4 +280,57 @@ it("agranda los chips de seguimiento en modo obra", async () => {
   await fireEvent.press(screen.getByLabelText("Send message"));
   await waitFor(() => expect(screen.getByTestId("prometeo-follow-up-chips")).toBeTruthy());
   expect(screen.getByLabelText("What risks are there now?")).toHaveStyle({ minHeight: 48, minWidth: 48 });
+});
+
+it("pinta una tarjeta de trabajo, abre el trabajo y agranda el botón en modo obra", async () => {
+  (fetchPrometeoOperationalContext as jest.Mock).mockResolvedValue({
+    jobs: { recent: [{ id: "job_north_house", title: "North house", status: "active" }] },
+  });
+  (chatWithPrometeo as jest.Mock).mockReset();
+  (chatWithPrometeo as jest.Mock).mockResolvedValue({
+    threadId: "thr-1",
+    agentId: "prometeo",
+    response: "## Job priority\n\n1. **North house** — active\n",
+    mode: "runtime",
+    timestamp: "2026-12-21T00:00:00.000Z",
+  });
+  const navigate = jest.fn();
+  const navigation = { setParams: jest.fn(), getParent: () => ({ navigate }) } as unknown as Parameters<typeof PrometeoScreen>[0]["navigation"];
+  await render(<PrometeoScreen navigation={navigation} route={mockRoute} />);
+  await fireEvent.press(screen.getByTestId("prometeo-field-mode-toggle"));
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "estado");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByTestId("prometeo-job-cards")).toBeTruthy());
+  expect(screen.getAllByText("North house").length).toBeGreaterThan(0);
+  expect(screen.getByLabelText("Open job")).toHaveStyle({ minHeight: 48, minWidth: 48 });
+  await fireEvent.press(screen.getByLabelText("Open job"));
+  expect(navigate).toHaveBeenCalledWith("Jobs", { screen: "JobDetail", params: { jobId: "job_north_house" } });
+  expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+it("la aprobación de un hito pide confirmación antes de llamar al registro", async () => {
+  (invokePrometeoTool as jest.Mock).mockResolvedValue({ status: "succeeded" });
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  (chatWithPrometeo as jest.Mock).mockReset();
+  (chatWithPrometeo as jest.Mock).mockResolvedValue({
+    threadId: "thr-1",
+    agentId: "prometeo",
+    response: "## Milestone schedule\n\nWork: North house.\n\n| Milestone | Start |\n| --- | --- |\n| Mobilization | Mar 16 |\n\nMilestone ms_8841\n",
+    mode: "runtime",
+    timestamp: "2026-12-21T00:00:00.000Z",
+  });
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "cronograma");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByLabelText("Approve milestone")).toBeTruthy());
+  await fireEvent.press(screen.getByLabelText("Approve milestone"));
+  expect(invokePrometeoTool).not.toHaveBeenCalled();
+  const buttons = alert.mock.calls.at(-1)?.[2] as Array<{ text?: string; onPress?: () => void }> | undefined;
+  buttons?.find((button) => button.text === "Confirm")?.onPress?.();
+  expect(invokePrometeoTool).toHaveBeenCalledWith(expect.objectContaining({
+    namespace: "milestones",
+    name: "approve",
+    input: expect.objectContaining({ milestoneId: "ms_8841" }),
+  }));
+  alert.mockRestore();
 });
