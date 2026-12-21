@@ -17,10 +17,12 @@ export function PrometeoCopyAsMenu({
   text,
   lang,
   theme,
+  fieldMode = false,
 }: {
   text: string;
   lang: PrometeoLang;
   theme: Theme;
+  fieldMode?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const label = prometeoT(lang, "prometeo.copy.as");
@@ -40,15 +42,18 @@ export function PrometeoCopyAsMenu({
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen((value) => !value)}
         style={{
-          borderWidth: 1,
+          borderWidth: fieldMode ? 2 : 1,
           borderColor: theme.colors.border,
           backgroundColor: theme.colors.raised,
           borderRadius: 8,
-          paddingHorizontal: 10,
-          paddingVertical: 6,
+          paddingHorizontal: fieldMode ? 14 : 10,
+          paddingVertical: fieldMode ? 12 : 6,
+          minHeight: fieldMode ? 48 : undefined,
+          minWidth: fieldMode ? 48 : undefined,
+          justifyContent: "center",
         }}
       >
-        <Text style={{ color: theme.colors.ink, fontSize: 12, fontWeight: "700" }}>{label}</Text>
+        <Text style={{ color: theme.colors.ink, fontSize: fieldMode ? 16 : 12, fontWeight: "700" }}>{label}</Text>
       </Pressable>
       {open ? (
         <View
@@ -70,9 +75,15 @@ export function PrometeoCopyAsMenu({
               accessibilityRole="menuitem"
               accessibilityLabel={prometeoT(lang, FORMAT_KEYS[format])}
               onPress={() => shareFormat(format)}
-              style={{ borderRadius: 8, paddingVertical: 7, paddingHorizontal: 10 }}
+              style={{
+                borderRadius: 8,
+                paddingVertical: fieldMode ? 12 : 7,
+                paddingHorizontal: 10,
+                minHeight: fieldMode ? 48 : undefined,
+                justifyContent: "center",
+              }}
             >
-              <Text style={{ color: theme.colors.ink, fontSize: 12, fontWeight: "700" }}>
+              <Text style={{ color: theme.colors.ink, fontSize: fieldMode ? 16 : 12, fontWeight: "700" }}>
                 {prometeoT(lang, FORMAT_KEYS[format])}
               </Text>
             </Pressable>

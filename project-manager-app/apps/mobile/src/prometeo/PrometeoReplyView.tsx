@@ -5,6 +5,7 @@ import { canonicalPrometeoMessage } from "@semse/shared/prometeo-message";
 import { prometeoT, type PrometeoLang } from "../i18n/prometeo-catalog";
 import type { Theme } from "../theme/theme";
 import { nativePrometeoStyle } from "./native-style";
+import { fieldModeTextMetrics } from "./field-mode";
 
 export function PrometeoReplyView({
   response,
@@ -12,19 +13,21 @@ export function PrometeoReplyView({
   lang,
   onCopy,
   onOpen,
+  fieldMode = false,
 }: {
   response: string;
   theme: Theme;
   lang: PrometeoLang;
   onCopy: (value: string) => void;
   onOpen: (href: string) => void;
+  fieldMode?: boolean;
 }) {
   const message = canonicalPrometeoMessage(response);
   return (
     <View>
       {message.html
-        ? renderHtmlNodes(parsePrometeoHtml(message.display), theme, lang, onCopy, onOpen)
-        : <LinkedText text={message.plain} theme={theme} onOpen={onOpen} />}
+        ? renderHtmlNodes(parsePrometeoHtml(message.display), theme, lang, onCopy, onOpen, fieldMode)
+        : <LinkedText text={message.plain} theme={theme} onOpen={onOpen} fieldMode={fieldMode} />}
     </View>
   );
 }
@@ -35,8 +38,9 @@ function renderHtmlNodes(
   lang: PrometeoLang,
   onCopy: (value: string) => void,
   onOpen: (href: string) => void,
+  fieldMode: boolean,
 ): ReactNode {
-  return nodes.map((node, index) => renderHtmlNode(node, index, theme, lang, onCopy, onOpen));
+  return nodes.map((node, index) => renderHtmlNode(node, index, theme, lang, onCopy, onOpen, fieldMode));
 }
 
 function renderHtmlNode(
@@ -46,47 +50,54 @@ function renderHtmlNode(
   lang: PrometeoLang,
   onCopy: (value: string) => void,
   onOpen: (href: string) => void,
+  fieldMode: boolean,
 ): ReactNode {
+  const metrics = fieldModeTextMetrics(fieldMode);
   if (node.type === "text") {
-    return <Text key={key} style={{ color: theme.colors.ink, lineHeight: 22 }}>{node.text}</Text>;
+    return <Text key={key} style={{ color: theme.colors.ink, fontSize: metrics.fontSize, lineHeight: metrics.lineHeight }}>{node.text}</Text>;
   }
   if (node.tag === "br") return <Text key={key}>{"\n"}</Text>;
   const painted = nativePrometeoStyle(node.style, theme.colors);
-  const children = renderHtmlNodes(node.children, theme, lang, onCopy, onOpen);
+  const children = renderHtmlNodes(node.children, theme, lang, onCopy, onOpen, fieldMode);
   if (node.tag === "a" && node.href) {
     const href = node.href;
-    return <Text key={key} style={[{ color: theme.colors.brand, fontWeight: "700" }, painted]} onPress={() => onOpen(href)}>{children}</Text>;
+    return <Text key={key} style={[{ color: theme.colors.brand, fontWeight: "700", fontSize: metrics.fontSize }, painted]} onPress={() => onOpen(href)}>{children}</Text>;
   }
   if (node.tag === "pre") {
     const plain = nodeText(node);
     return (
       <View key={key} style={[{ backgroundColor: theme.colors.raised, borderRadius: theme.radius.md, padding: theme.spacing.sm }, painted]}>
-        <Text style={{ color: theme.colors.ink, lineHeight: 22 }}>{plain}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel={prometeoT(lang, "prometeo.copy.block")} onPress={() => onCopy(plain)}>
-          <Text style={{ color: theme.colors.brand, fontWeight: "700", marginTop: 6 }}>{prometeoT(lang, "prometeo.copy.block")}</Text>
+        <Text style={{ color: theme.colors.ink, fontSize: metrics.fontSize, lineHeight: metrics.lineHeight }}>{plain}</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={prometeoT(lang, "prometeo.copy.block")}
+          onPress={() => onCopy(plain)}
+          style={fieldMode ? { minHeight: 48, minWidth: 48, justifyContent: "center" } : undefined}
+        >
+          <Text style={{ color: theme.colors.brand, fontWeight: "700", marginTop: 6, fontSize: fieldMode ? 16 : 14 }}>{prometeoT(lang, "prometeo.copy.block")}</Text>
         </Pressable>
       </View>
     );
   }
-  if (node.tag === "table") return <View key={key}>{renderLabeledTable(node, theme)}</View>;
+  if (node.tag === "table") return <View key={key}>{renderLabeledTable(node, theme, fieldMode)}</View>;
   if (node.tag === "h2" || node.tag === "strong") {
-    return <Text key={key} style={[{ color: theme.colors.ink, fontWeight: "800", lineHeight: 22 }, painted]}>{children}</Text>;
+    return <Text key={key} style={[{ color: theme.colors.ink, fontWeight: "800", fontSize: metrics.fontSize, lineHeight: metrics.lineHeight }, painted]}>{children}</Text>;
   }
   if (node.tag === "li") {
     return (
       <View key={key} style={{ flexDirection: "row", gap: 6, marginTop: 4 }}>
-        <Text style={{ color: theme.colors.ink }}>•</Text>
+        <Text style={{ color: theme.colors.ink, fontSize: metrics.fontSize }}>•</Text>
         <View style={{ flex: 1 }}>{children}</View>
       </View>
     );
   }
   if (node.tag === "span" || node.tag === "em" || node.tag === "p") {
-    return <Text key={key} style={[{ color: theme.colors.ink, lineHeight: 22 }, painted, node.tag === "em" ? { fontStyle: "italic" } : null]}>{children}</Text>;
+    return <Text key={key} style={[{ color: theme.colors.ink, fontSize: metrics.fontSize, lineHeight: metrics.lineHeight }, painted, node.tag === "em" ? { fontStyle: "italic" } : null]}>{children}</Text>;
   }
   return <View key={key} style={[{ marginBottom: 8 }, painted]}>{children}</View>;
 }
 
-export function renderLabeledTable(table: Extract<PrometeoHtmlNode, { type: "element" }>, theme: Theme): ReactNode {
+export function renderLabeledTable(table: Extract<PrometeoHtmlNode, { type: "element" }>, theme: Theme, fieldMode = false): ReactNode {
   const rows: PrometeoHtmlNode[][] = [];
   const walk = (node: PrometeoHtmlNode) => {
     if (node.type !== "element") return;
@@ -120,7 +131,7 @@ export function renderLabeledTable(table: Extract<PrometeoHtmlNode, { type: "ele
                   borderBottomColor: theme.colors.border,
                 }}
               >
-                <Text style={{ color: rowIndex === 0 ? "#ffffff" : theme.colors.ink, fontWeight: rowIndex === 0 ? "800" : "500", fontSize: 13 }}>
+                <Text style={{ color: rowIndex === 0 ? "#ffffff" : theme.colors.ink, fontWeight: rowIndex === 0 ? "800" : "500", fontSize: fieldMode ? 16 : 13 }}>
                   {nodeText(cell).replace(/\s+/g, " ").trim()}
                 </Text>
               </View>
@@ -137,13 +148,14 @@ function nodeText(node: PrometeoHtmlNode): string {
   return node.children.map(nodeText).join(node.tag === "br" ? "\n" : "");
 }
 
-function LinkedText({ text, theme, onOpen }: { text: string; theme: Theme; onOpen: (href: string) => void }) {
+function LinkedText({ text, theme, onOpen, fieldMode }: { text: string; theme: Theme; onOpen: (href: string) => void; fieldMode: boolean }) {
+  const metrics = fieldModeTextMetrics(fieldMode);
   const parts = text.split(/(https?:\/\/[^\s)]+|\/jobs\/[A-Za-z0-9_-]+)/g);
   return (
-    <Text style={{ color: theme.colors.ink, lineHeight: 22 }}>
+    <Text style={{ color: theme.colors.ink, fontSize: metrics.fontSize, lineHeight: metrics.lineHeight }}>
       {parts.map((part, index) => (
         /^https?:\/\//.test(part) || part.startsWith("/jobs/")
-          ? <Text key={index} style={{ color: theme.colors.brand, fontWeight: "700" }} onPress={() => onOpen(part)}>{part}</Text>
+          ? <Text key={index} style={{ color: theme.colors.brand, fontWeight: "700", fontSize: metrics.fontSize }} onPress={() => onOpen(part)}>{part}</Text>
           : <Text key={index}>{part}</Text>
       ))}
     </Text>

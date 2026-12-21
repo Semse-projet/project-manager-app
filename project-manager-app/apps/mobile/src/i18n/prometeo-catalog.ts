@@ -76,6 +76,10 @@ const CATALOG = {
     "prometeo.action.cancel": "Cancelar",
     "prometeo.action.confirm": "Confirmar",
     "prometeo.action.missing": "Falta el id del hito.",
+    "prometeo.fieldMode.toggle": "Modo obra",
+    "prometeo.fieldMode.hint": "Para la obra: botones grandes, texto más grande y más contraste, aunque lleves guantes o haya sol.",
+    "prometeo.fieldMode.on": "Modo obra activado",
+    "prometeo.fieldMode.off": "Modo obra desactivado",
   },
   en: {
     "prometeo.title": "Prometeo",
@@ -152,6 +156,10 @@ const CATALOG = {
     "prometeo.action.cancel": "Cancel",
     "prometeo.action.confirm": "Confirm",
     "prometeo.action.missing": "The milestone id is missing.",
+    "prometeo.fieldMode.toggle": "Field mode",
+    "prometeo.fieldMode.hint": "For the job site: large buttons, larger text, and higher contrast, even with gloves or sunlight.",
+    "prometeo.fieldMode.on": "Field mode on",
+    "prometeo.fieldMode.off": "Field mode off",
   },
 } as const;
 

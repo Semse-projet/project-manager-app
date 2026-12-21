@@ -12,6 +12,7 @@ import {
   Text,
   TextInput,
   View,
+  useColorScheme,
 } from "react-native";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import * as ImagePicker from "expo-image-picker";
@@ -50,6 +51,14 @@ import { fetchProfile, updateAssistantPreferences } from "../../api/profile";
 import { prometeoDeviceLang, prometeoT } from "../../i18n/prometeo-catalog";
 import { PrometeoCopyAsMenu } from "../../prometeo/PrometeoCopyAsMenu";
 import { PrometeoReplyView } from "../../prometeo/PrometeoReplyView";
+import {
+  FIELD_CAMERA_MIN,
+  FIELD_TOUCH_MIN,
+  applyFieldModeTheme,
+  fieldModeTextMetrics,
+  loadFieldModePreference,
+  saveFieldModePreference,
+} from "../../prometeo/field-mode";
 import { useTheme } from "../../theme/theme";
 import type { WorkerMoreStackParamList } from "../../navigation/types";
 
@@ -67,8 +76,11 @@ type PendingAttachment = PrometeoAttachment & { localId: string };
 type Props = NativeStackScreenProps<WorkerMoreStackParamList, "Prometeo">;
 
 export default function PrometeoScreen({ navigation, route }: Props) {
-  const theme = useTheme();
-  const styles = buildStyles(theme);
+  const baseTheme = useTheme();
+  const scheme = useColorScheme() === "light" ? "light" : "dark";
+  const [fieldMode, setFieldMode] = useState(false);
+  const theme = applyFieldModeTheme(baseTheme, fieldMode, scheme);
+  const styles = buildStyles(theme, fieldMode);
   const lang = prometeoDeviceLang();
   const t = (key: Parameters<typeof prometeoT>[1]) => prometeoT(lang, key);
   const [message, setMessage] = useState("");
@@ -146,6 +158,16 @@ export default function PrometeoScreen({ navigation, route }: Props) {
       .then((profile) => setAccountName(profile.displayName?.trim() || undefined))
       .catch(() => setAccountName(undefined));
   }, []);
+  useEffect(() => {
+    void loadFieldModePreference().then(setFieldMode);
+  }, []);
+  const toggleFieldMode = () => {
+    setFieldMode((current) => {
+      const next = !current;
+      void saveFieldModePreference(next);
+      return next;
+    });
+  };
   useEffect(() => {
     fetchPrometeoOperationalContext()
       .then((ctx) => {
@@ -423,11 +445,25 @@ export default function PrometeoScreen({ navigation, route }: Props) {
         <View style={styles.hero}>
           <Text style={styles.title}>{t("prometeo.title")}</Text>
           <Text style={styles.subtitle}>{t("prometeo.subtitle")}</Text>
+          <Pressable
+            testID="prometeo-field-mode-toggle"
+            accessibilityRole="switch"
+            accessibilityLabel={t("prometeo.fieldMode.toggle")}
+            accessibilityHint={t("prometeo.fieldMode.hint")}
+            accessibilityState={{ checked: fieldMode }}
+            onPress={toggleFieldMode}
+            style={[styles.fieldToggle, fieldMode && styles.fieldToggleOn]}
+          >
+            <Text style={[styles.fieldToggleText, fieldMode && styles.fieldToggleTextOn]}>
+              {fieldMode ? t("prometeo.fieldMode.on") : t("prometeo.fieldMode.toggle")}
+            </Text>
+          </Pressable>
+          <Text style={styles.subtitle}>{t("prometeo.fieldMode.hint")}</Text>
         </View>
         {turns.length === 0 && !loading ? (
           <View style={styles.chips}>
             {chips.map((chip) => (
-              <Pressable key={chip} accessibilityRole="button" onPress={() => void sendText(chip)} style={styles.chip}>
+              <Pressable key={chip} accessibilityRole="button" onPress={() => void sendText(chip)} style={[styles.chip, styles.touch]}>
                 <Text style={styles.chipText}>{chip}</Text>
               </Pressable>
             ))}
@@ -436,7 +472,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
         {sessionRecap ? (
           <View style={styles.hero}>
             <Text style={styles.body}>{sessionRecap}</Text>
-            <Pressable accessibilityRole="button" onPress={() => { void sendText(sessionRecap); setSessionRecap(null); }}>
+            <Pressable accessibilityRole="button" onPress={() => { void sendText(sessionRecap); setSessionRecap(null); }} style={styles.touch}>
               <Text style={styles.link}>{t("prometeo.recap.continue")}</Text>
             </Pressable>
           </View>
@@ -444,10 +480,10 @@ export default function PrometeoScreen({ navigation, route }: Props) {
         {pendingPreference ? (
           <View style={styles.hero}>
             <Text style={styles.body}>{t("prometeo.preference.confirm")} {preferenceSummary(pendingPreference, lang)}</Text>
-            <Pressable accessibilityRole="button" onPress={() => { void updateAssistantPreferences(pendingPreference).then(() => { setPreferenceNotice(t("prometeo.preference.saved")); setPendingPreference(null); }).catch(() => setPreferenceNotice(t("prometeo.preference.error"))); }}>
+            <Pressable accessibilityRole="button" onPress={() => { void updateAssistantPreferences(pendingPreference).then(() => { setPreferenceNotice(t("prometeo.preference.saved")); setPendingPreference(null); }).catch(() => setPreferenceNotice(t("prometeo.preference.error"))); }} style={styles.touch}>
               <Text style={styles.link}>{t("prometeo.preference.apply")}</Text>
             </Pressable>
-            <Pressable accessibilityRole="button" onPress={() => setPendingPreference(null)}>
+            <Pressable accessibilityRole="button" onPress={() => setPendingPreference(null)} style={styles.touch}>
               <Text style={styles.link}>{t("prometeo.preference.cancel")}</Text>
             </Pressable>
           </View>
@@ -459,7 +495,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
             <Text style={styles.body}>{t("prometeo.picker.title")}</Text>
             <Text style={styles.subtitle}>{t("prometeo.picker.hint")}</Text>
             {projectChoices.map((job) => (
-              <Pressable key={job.id} accessibilityRole="button" accessibilityLabel={job.title} onPress={() => chooseProject(job)} style={styles.chip}>
+              <Pressable key={job.id} accessibilityRole="button" accessibilityLabel={job.title} onPress={() => chooseProject(job)} style={[styles.chip, styles.touch]}>
                 <Text style={styles.chipText}>{job.title}</Text>
               </Pressable>
             ))}
@@ -468,7 +504,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
         <View style={styles.hero}>
           <Text style={styles.sectionLabel}>{t("prometeo.memory.title")}</Text>
           <Text style={styles.subtitle}>{t("prometeo.memory.privacy")}</Text>
-          <Pressable accessibilityRole="button" disabled={memoryLoading || memoryDeleting} onPress={() => memoryOpen ? setMemoryOpen(false) : void reloadMemories()}>
+          <Pressable accessibilityRole="button" disabled={memoryLoading || memoryDeleting} onPress={() => memoryOpen ? setMemoryOpen(false) : void reloadMemories()} style={styles.touch}>
             <Text style={styles.link}>{memoryOpen ? t("prometeo.memory.hide") : t("prometeo.memory.show")}</Text>
           </Pressable>
           {memoryOpen && memoryLoading ? <ActivityIndicator /> : null}
@@ -478,7 +514,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
           {memoryOpen ? memories?.map((memory) => (
             <View key={memory.id} style={styles.memoryRow}>
               <Text style={styles.body}>{memory.text}</Text>
-              <Pressable accessibilityRole="button" disabled={memoryLoading || memoryDeleting} onPress={() => void removeMemory(memory.id)}>
+              <Pressable accessibilityRole="button" disabled={memoryLoading || memoryDeleting} onPress={() => void removeMemory(memory.id)} style={styles.touch}>
                 <Text style={styles.link}>{t("prometeo.memory.delete")}</Text>
               </Pressable>
             </View>
@@ -487,10 +523,10 @@ export default function PrometeoScreen({ navigation, route }: Props) {
         <View style={styles.hero}>
           <Text style={styles.sectionLabel}>{t("prometeo.history.title")}</Text>
           <Text style={styles.subtitle}>{t("prometeo.history.hint")}</Text>
-          <Pressable accessibilityRole="button" disabled={historyLoading || historyBusy} onPress={() => historyOpen ? setHistoryOpen(false) : void reloadHistory()}>
+          <Pressable accessibilityRole="button" accessibilityLabel={historyOpen ? t("prometeo.history.hide") : t("prometeo.history.show")} disabled={historyLoading || historyBusy} onPress={() => historyOpen ? setHistoryOpen(false) : void reloadHistory()} style={styles.touch}>
             <Text style={styles.link}>{historyOpen ? t("prometeo.history.hide") : t("prometeo.history.show")}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" onPress={startNewConversation}>
+          <Pressable accessibilityRole="button" onPress={startNewConversation} style={styles.touch}>
             <Text style={styles.link}>{t("prometeo.history.new")}</Text>
           </Pressable>
           {historyOpen ? (
@@ -503,7 +539,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
                 placeholderTextColor={theme.colors.muted}
                 style={styles.comment}
               />
-              <Pressable accessibilityRole="button" disabled={historyLoading || historyBusy} onPress={() => void reloadHistory(historyQuery)}>
+              <Pressable accessibilityRole="button" disabled={historyLoading || historyBusy} onPress={() => void reloadHistory(historyQuery)} style={styles.touch}>
                 <Text style={styles.link}>{t("prometeo.history.searchAction")}</Text>
               </Pressable>
               {historyLoading ? <ActivityIndicator /> : null}
@@ -511,18 +547,18 @@ export default function PrometeoScreen({ navigation, route }: Props) {
               {historyStatus ? <Text accessibilityLiveRegion="polite" style={historyStatus === "error" ? styles.error : styles.subtitle}>{historyStatus === "deleted" ? t("prometeo.history.deleted") : historyStatus === "renamed" ? t("prometeo.history.renamed") : t("prometeo.history.error")}</Text> : null}
               {!historyLoading && !historyLoadError && conversations?.length === 0 ? <Text style={styles.subtitle}>{t("prometeo.history.empty")}</Text> : null}
               {conversations?.map((conversation) => (
-                <View key={conversation.id} style={styles.memoryRow}>
-                  <Pressable accessibilityRole="button" disabled={historyBusy} onPress={() => void openConversation(conversation.id)}>
+                <View key={conversation.id} style={styles.memoryRow} testID="prometeo-history-item">
+                  <Pressable accessibilityRole="button" disabled={historyBusy} onPress={() => void openConversation(conversation.id)} style={styles.historyItem}>
                     <Text style={styles.body}>{conversation.title}</Text>
                   </Pressable>
                   <Text style={styles.subtitle}>
                     {new Date(conversation.updatedAt).toLocaleString(lang)}
                     {conversation.projectId ? ` · ${jobOptions.find((job) => job.id === conversation.projectId)?.title ?? conversation.projectId}` : ""}
                   </Text>
-                  <Pressable accessibilityRole="button" disabled={historyBusy} onPress={() => setRenameDraft({ id: conversation.id, title: conversation.title })}>
+                  <Pressable accessibilityRole="button" disabled={historyBusy} onPress={() => setRenameDraft({ id: conversation.id, title: conversation.title })} style={styles.touch}>
                     <Text style={styles.link}>{t("prometeo.history.rename")}</Text>
                   </Pressable>
-                  <Pressable accessibilityRole="button" disabled={historyBusy} onPress={() => confirmDeleteConversation(conversation.id)}>
+                  <Pressable accessibilityRole="button" disabled={historyBusy} onPress={() => confirmDeleteConversation(conversation.id)} style={styles.touch}>
                     <Text style={styles.link}>{t("prometeo.history.delete")}</Text>
                   </Pressable>
                 </View>
@@ -537,7 +573,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
                     placeholderTextColor={theme.colors.muted}
                     style={styles.comment}
                   />
-                  <Pressable accessibilityRole="button" disabled={historyBusy} onPress={() => void saveRename()}>
+                  <Pressable accessibilityRole="button" disabled={historyBusy} onPress={() => void saveRename()} style={styles.touch}>
                     <Text style={styles.link}>{t("prometeo.history.rename")}</Text>
                   </Pressable>
                 </View>
@@ -554,12 +590,12 @@ export default function PrometeoScreen({ navigation, route }: Props) {
         ) : (
           <View key={turn.id} style={styles.assistantRow}>
             <View style={styles.assistantBubble} testID="prometeo-assistant-bubble">
-              <PrometeoReplyView response={turn.text} theme={theme} lang={lang} onCopy={shareCopy} onOpen={openHref} />
+              <PrometeoReplyView response={turn.text} theme={theme} lang={lang} onCopy={shareCopy} onOpen={openHref} fieldMode={fieldMode} />
               <Text style={styles.marks}>
                 {groundingMarks(turn.text, jobOptions.map((job) => job.title)).map((mark) => t(mark === "verified" ? "prometeo.grounding.verified" : "prometeo.grounding.general")).join("  ")}
               </Text>
               <View accessibilityRole="toolbar" accessibilityLabel={t("prometeo.actions.row")} style={styles.actionRow}>
-                <PrometeoCopyAsMenu text={turn.text} lang={lang} theme={theme} />
+                <PrometeoCopyAsMenu text={turn.text} lang={lang} theme={theme} fieldMode={fieldMode} />
                 <Pressable accessibilityRole="button" accessibilityLabel={t("prometeo.pdf.reply")} onPress={() => void sharePdf({ title: t("prometeo.pdf.reply"), body: turn.text })} style={styles.iconBtn}>
                   <Text style={styles.iconBtnText}>PDF</Text>
                 </Pressable>
@@ -584,7 +620,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
                     placeholderTextColor={theme.colors.muted}
                     style={styles.comment}
                   />
-                  <Pressable accessibilityRole="button" onPress={() => void rate(turn, "down", feedbackDraft[turn.id]?.note ?? "")}>
+                  <Pressable accessibilityRole="button" onPress={() => void rate(turn, "down", feedbackDraft[turn.id]?.note ?? "")} style={styles.touch}>
                     <Text style={styles.link}>{t("prometeo.feedback.send")}</Text>
                   </Pressable>
                 </View>
@@ -592,8 +628,8 @@ export default function PrometeoScreen({ navigation, route }: Props) {
               {turn.truncated || prometeoReplyWasCutOff(turn.text) ? (
                 <View style={{ marginTop: 8 }}>
                   <Text style={styles.notice}>{t("prometeo.continuation.incomplete")}</Text>
-                  <Pressable accessibilityRole="button" onPress={() => void sendText(continuePrompt(lang))}><Text style={styles.link}>{t("prometeo.continuation.continue")}</Text></Pressable>
-                  <Pressable accessibilityRole="button" onPress={() => turn.prompt ? void sendText(turn.prompt) : undefined}><Text style={styles.link}>{t("prometeo.continuation.regenerate")}</Text></Pressable>
+                  <Pressable accessibilityRole="button" onPress={() => void sendText(continuePrompt(lang))} style={styles.touch}><Text style={styles.link}>{t("prometeo.continuation.continue")}</Text></Pressable>
+                  <Pressable accessibilityRole="button" onPress={() => turn.prompt ? void sendText(turn.prompt) : undefined} style={styles.touch}><Text style={styles.link}>{t("prometeo.continuation.regenerate")}</Text></Pressable>
                 </View>
               ) : null}
               {turn.proposedActions?.length ? <InlineActions actions={turn.proposedActions} navigation={navigation} styles={styles} lang={lang} /> : null}
@@ -602,7 +638,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
         ))}
         {loading ? <Text accessibilityRole="progressbar" style={styles.notice}>{t("prometeo.thinking")}</Text> : null}
         {turns.length > 0 ? (
-          <Pressable accessibilityRole="button" onPress={() => void sharePdf({ title: t("prometeo.pdf.conversation"), messages: turns.filter((turn) => turn.text.trim()).map((turn) => ({ role: turn.role, text: turn.text, at: turn.at })) })}>
+          <Pressable accessibilityRole="button" onPress={() => void sharePdf({ title: t("prometeo.pdf.conversation"), messages: turns.filter((turn) => turn.text.trim()).map((turn) => ({ role: turn.role, text: turn.text, at: turn.at })) })} style={styles.touch}>
             <Text style={styles.link}>{t("prometeo.pdf.conversation")}</Text>
           </Pressable>
         ) : null}
@@ -612,7 +648,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
         {attachments.length > 0 ? (
           <View style={styles.chips}>
             {attachments.map((item) => (
-              <Pressable key={item.localId} accessibilityRole="button" accessibilityLabel={`${t("prometeo.attach.remove")} ${item.name ?? ""}`} onPress={() => setAttachments((current) => current.filter((entry) => entry.localId !== item.localId))} style={styles.chip}>
+              <Pressable key={item.localId} accessibilityRole="button" accessibilityLabel={`${t("prometeo.attach.remove")} ${item.name ?? ""}`} onPress={() => setAttachments((current) => current.filter((entry) => entry.localId !== item.localId))} style={[styles.chip, styles.touch]}>
                 <Text style={styles.chipText}>{item.name}</Text>
               </Pressable>
             ))}
@@ -628,17 +664,24 @@ export default function PrometeoScreen({ navigation, route }: Props) {
           placeholderTextColor={theme.colors.muted}
           style={styles.input}
         />
-        <View style={styles.composerRow}>
-          <Pressable accessibilityRole="button" accessibilityLabel={listening ? dictation.stop : dictation.start} accessibilityState={{ selected: listening }} onPress={() => void toggleDictation()} style={styles.iconBtn}>
+        <View style={styles.composerRow} testID="prometeo-composer-row">
+          {fieldMode ? (
+            <Pressable testID="prometeo-camera-btn" accessibilityRole="button" accessibilityLabel={t("prometeo.attach.cameraAria")} onPress={() => void attachFrom("camera")} style={styles.cameraPrimary}>
+              <Text style={styles.cameraPrimaryText}>{t("prometeo.attach.camera")}</Text>
+            </Pressable>
+          ) : null}
+          <Pressable testID="prometeo-mic-btn" accessibilityRole="button" accessibilityLabel={listening ? dictation.stop : dictation.start} accessibilityState={{ selected: listening }} onPress={() => void toggleDictation()} style={styles.iconBtn}>
             <Text style={styles.iconBtnText}>{listening ? dictation.stop : dictation.start}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("prometeo.attach.cameraAria")} onPress={() => void attachFrom("camera")} style={styles.iconBtn}>
-            <Text style={styles.iconBtnText}>{t("prometeo.attach.camera")}</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("prometeo.attach.galleryAria")} onPress={() => void attachFrom("gallery")} style={styles.iconBtn}>
+          {fieldMode ? null : (
+            <Pressable testID="prometeo-camera-btn" accessibilityRole="button" accessibilityLabel={t("prometeo.attach.cameraAria")} onPress={() => void attachFrom("camera")} style={styles.iconBtn}>
+              <Text style={styles.iconBtnText}>{t("prometeo.attach.camera")}</Text>
+            </Pressable>
+          )}
+          <Pressable testID="prometeo-gallery-btn" accessibilityRole="button" accessibilityLabel={t("prometeo.attach.galleryAria")} onPress={() => void attachFrom("gallery")} style={styles.iconBtn}>
             <Text style={styles.iconBtnText}>{t("prometeo.attach.gallery")}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={t("prometeo.sendAria")} onPress={() => void sendText(message.trim())} disabled={!canSend} style={[styles.send, !canSend && styles.disabled]}>
+          <Pressable testID="prometeo-send-btn" accessibilityRole="button" accessibilityLabel={t("prometeo.sendAria")} onPress={() => void sendText(message.trim())} disabled={!canSend} style={[styles.send, !canSend && styles.disabled]}>
             {loading || attachBusy ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.sendText}>{t("prometeo.send")}</Text>}
           </Pressable>
         </View>
@@ -651,7 +694,7 @@ function InlineActions({ actions, navigation, styles, lang }: { actions: Promete
   return (
     <View style={{ marginTop: 8, gap: 8 }}>
       {actions.map((action) => (
-        <Pressable key={action.id} accessibilityRole="button" accessibilityLabel={action.label} style={styles.send} onPress={() => {
+        <Pressable key={action.id} accessibilityRole="button" accessibilityLabel={action.label} style={[styles.send, styles.touch]} onPress={() => {
           const input = action.input ?? {};
           if (action.tool === "navigate") {
             const jobId = typeof input.jobId === "string" ? input.jobId : "";
@@ -698,38 +741,49 @@ function InlineActions({ actions, navigation, styles, lang }: { actions: Promete
   );
 }
 
-function buildStyles(theme: ReturnType<typeof useTheme>) {
+function buildStyles(theme: ReturnType<typeof useTheme>, fieldMode: boolean) {
+  const metrics = fieldModeTextMetrics(fieldMode);
+  const touch = fieldMode ? FIELD_TOUCH_MIN : undefined;
+  const borderWidth = fieldMode ? 2 : 1;
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: theme.colors.base },
     transcript: { padding: theme.spacing.lg, gap: theme.spacing.md, paddingBottom: theme.spacing.xl },
-    hero: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth: 1, borderColor: theme.colors.border },
-    title: { color: theme.colors.ink, fontSize: 24, fontWeight: "800" },
-    subtitle: { color: theme.colors.muted, lineHeight: 20, marginTop: theme.spacing.xs },
-    body: { color: theme.colors.ink, lineHeight: 22 },
-    sectionLabel: { color: theme.colors.muted, fontSize: 12, fontWeight: "700", textTransform: "uppercase" },
-    composer: { borderTopWidth: 1, borderTopColor: theme.colors.border, backgroundColor: theme.colors.surface, padding: theme.spacing.md, gap: theme.spacing.sm },
-    input: { minHeight: 44, maxHeight: 120, borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.radius.md, padding: theme.spacing.md, color: theme.colors.ink, backgroundColor: theme.colors.raised, textAlignVertical: "top" },
+    hero: { backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg, padding: theme.spacing.lg, borderWidth, borderColor: theme.colors.border },
+    title: { color: theme.colors.ink, fontSize: metrics.titleSize, fontWeight: "800" },
+    subtitle: { color: theme.colors.muted, fontSize: metrics.fontSize, lineHeight: fieldMode ? 26 : 20, marginTop: theme.spacing.xs },
+    body: { color: theme.colors.ink, fontSize: metrics.fontSize, lineHeight: metrics.lineHeight },
+    sectionLabel: { color: theme.colors.muted, fontSize: fieldMode ? 14 : 12, fontWeight: "700", textTransform: "uppercase" },
+    composer: { borderTopWidth: borderWidth, borderTopColor: theme.colors.border, backgroundColor: theme.colors.surface, padding: theme.spacing.md, gap: theme.spacing.sm },
+    input: { minHeight: fieldMode ? 56 : 44, maxHeight: fieldMode ? 180 : 120, borderWidth, borderColor: theme.colors.border, borderRadius: theme.radius.md, padding: theme.spacing.md, color: theme.colors.ink, backgroundColor: theme.colors.raised, textAlignVertical: "top", fontSize: metrics.fontSize, lineHeight: metrics.lineHeight },
     composerRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: theme.spacing.sm },
-    send: { backgroundColor: theme.colors.brand, borderRadius: theme.radius.md, minHeight: 44, alignItems: "center", justifyContent: "center", paddingHorizontal: theme.spacing.lg },
-    sendText: { color: "#ffffff", fontWeight: "800" },
+    send: { backgroundColor: fieldMode ? theme.colors.brandFill : theme.colors.brand, borderRadius: theme.radius.md, minHeight: fieldMode ? FIELD_TOUCH_MIN : 44, minWidth: touch, alignItems: "center", justifyContent: "center", paddingHorizontal: theme.spacing.lg },
+    sendText: { color: "#ffffff", fontWeight: "800", fontSize: fieldMode ? 16 : undefined },
     disabled: { opacity: 0.5 },
     error: { color: theme.colors.error },
-    notice: { color: theme.colors.warn, fontWeight: "700" },
-    link: { color: theme.colors.brand, fontWeight: "700", marginTop: theme.spacing.sm },
+    notice: { color: theme.colors.warn, fontWeight: "700", fontSize: metrics.fontSize },
+    link: { color: theme.colors.brand, fontWeight: "700", marginTop: fieldMode ? 0 : theme.spacing.sm, fontSize: fieldMode ? 16 : undefined },
     memoryRow: { marginTop: theme.spacing.sm, gap: 4 },
     chips: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing.sm },
-    chip: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 99, paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.sm, backgroundColor: theme.colors.surface },
-    chipText: { color: theme.colors.ink, fontSize: 13, fontWeight: "700" },
+    chip: { borderWidth, borderColor: theme.colors.border, borderRadius: 99, paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.sm, backgroundColor: theme.colors.surface, minHeight: touch, justifyContent: "center" },
+    chipText: { color: theme.colors.ink, fontSize: fieldMode ? 16 : 13, fontWeight: "700" },
     userRow: { alignItems: "flex-end" },
     assistantRow: { alignItems: "flex-start" },
-    userBubble: { maxWidth: "86%", backgroundColor: theme.colors.brandDim, borderColor: theme.colors.brand, borderWidth: 1, borderRadius: 18, borderTopRightRadius: 4, paddingHorizontal: 12, paddingVertical: 10 },
-    assistantBubble: { maxWidth: "92%", backgroundColor: theme.colors.surface, borderColor: theme.colors.border, borderWidth: 1, borderRadius: 18, borderTopLeftRadius: 4, paddingHorizontal: 12, paddingVertical: 10 },
-    userText: { color: theme.colors.ink, lineHeight: 22 },
-    marks: { color: theme.colors.muted, fontSize: 12, fontWeight: "700", marginTop: 8 },
-    actionRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 8 },
-    iconBtn: { borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.raised, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
-    iconBtnText: { color: theme.colors.ink, fontSize: 12, fontWeight: "700" },
-    thanks: { color: theme.colors.muted, fontSize: 12 },
-    comment: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, padding: 8, color: theme.colors.ink, backgroundColor: theme.colors.raised },
+    userBubble: { maxWidth: "86%", backgroundColor: theme.colors.brandDim, borderColor: theme.colors.brand, borderWidth, borderRadius: 18, borderTopRightRadius: 4, paddingHorizontal: 12, paddingVertical: 10 },
+    assistantBubble: { maxWidth: "92%", backgroundColor: theme.colors.surface, borderColor: theme.colors.border, borderWidth, borderRadius: 18, borderTopLeftRadius: 4, paddingHorizontal: 12, paddingVertical: 10 },
+    userText: { color: theme.colors.ink, fontSize: metrics.fontSize, lineHeight: metrics.lineHeight },
+    marks: { color: theme.colors.muted, fontSize: fieldMode ? 14 : 12, fontWeight: "700", marginTop: 8 },
+    actionRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: fieldMode ? 8 : 6, marginTop: 8 },
+    iconBtn: { borderWidth, borderColor: theme.colors.border, backgroundColor: theme.colors.raised, borderRadius: 8, paddingHorizontal: fieldMode ? 14 : 10, paddingVertical: fieldMode ? 12 : 6, minHeight: touch, minWidth: touch, alignItems: "center", justifyContent: "center" },
+    iconBtnText: { color: theme.colors.ink, fontSize: fieldMode ? 16 : 12, fontWeight: "700" },
+    thanks: { color: theme.colors.muted, fontSize: fieldMode ? 14 : 12 },
+    comment: { borderWidth, borderColor: theme.colors.border, borderRadius: 8, padding: fieldMode ? 12 : 8, color: theme.colors.ink, backgroundColor: theme.colors.raised, minHeight: touch, fontSize: metrics.fontSize },
+    touch: fieldMode ? { minHeight: FIELD_TOUCH_MIN, minWidth: FIELD_TOUCH_MIN, justifyContent: "center" } : {},
+    historyItem: fieldMode ? { minHeight: FIELD_TOUCH_MIN, justifyContent: "center", paddingVertical: 8 } : {},
+    fieldToggle: { marginTop: theme.spacing.md, minHeight: FIELD_TOUCH_MIN, minWidth: FIELD_TOUCH_MIN, borderWidth: 2, borderColor: theme.colors.border, borderRadius: theme.radius.md, paddingHorizontal: theme.spacing.lg, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.raised },
+    fieldToggleOn: { backgroundColor: theme.colors.brandFill, borderColor: theme.colors.brandFill },
+    fieldToggleText: { color: theme.colors.ink, fontWeight: "800", fontSize: fieldMode ? 16 : 14 },
+    fieldToggleTextOn: { color: "#ffffff" },
+    cameraPrimary: { backgroundColor: theme.colors.brandFill, borderRadius: theme.radius.md, minHeight: FIELD_CAMERA_MIN, minWidth: FIELD_CAMERA_MIN, paddingHorizontal: theme.spacing.lg, alignItems: "center", justifyContent: "center", flexGrow: 1 },
+    cameraPrimaryText: { color: "#ffffff", fontWeight: "800", fontSize: 18 },
   });
 }
