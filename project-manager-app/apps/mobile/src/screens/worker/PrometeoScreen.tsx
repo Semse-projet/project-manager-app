@@ -16,6 +16,13 @@ import {
 } from "react-native";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import * as ImagePicker from "expo-image-picker";
+import * as DocumentPicker from "expo-document-picker";
+import {
+  PROMETEO_DOCUMENT_PICKER_TYPES,
+  formatPrometeoAttachmentChip,
+  getPrometeoAttachmentValidationError,
+  inferPrometeoAttachmentMime,
+} from "@semse/shared/prometeo-attachments";
 import { applyDictationTranscript, dictationCopy, dictationLocale } from "@semse/shared/prometeo-dictation";
 import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { messageNeedsProjectPicker, pickerJobs, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
@@ -495,6 +502,33 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     if (/^https?:\/\//i.test(href)) void Linking.openURL(href);
   };
 
+  const currentCandidates = () => attachments.map((item) => ({
+    name: item.name ?? "",
+    type: item.mimeType ?? "",
+    size: item.sizeBytes ?? 0,
+  }));
+
+  const localFileSize = async (uri: string, reported?: number | null) => {
+    if (typeof reported === "number" && reported > 0) return reported;
+    try {
+      const blob = await (await fetch(uri)).blob();
+      return blob.size;
+    } catch {
+      return 0;
+    }
+  };
+
+  const addUploaded = async (input: {
+    uri: string;
+    name: string;
+    mimeType: string;
+    sizeBytes: number;
+    source: "camera" | "gallery" | "upload";
+  }) => {
+    const uploaded = await uploadPrometeoAttachment(input);
+    setAttachments((current) => [...current, { ...uploaded, localId: `${Date.now()}-${current.length}` }]);
+  };
+
   const attachFrom = async (source: "camera" | "gallery") => {
     if (attachments.length >= 6) { setError(t("prometeo.attach.limit")); return; }
     try {
@@ -507,15 +541,48 @@ export default function PrometeoScreen({ navigation, route }: Props) {
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.7 });
       if (result.canceled || result.assets.length === 0) return;
       const asset = result.assets[0]!;
+      const name = asset.fileName ?? `prometeo-${Date.now()}.jpg`;
+      const mimeType = inferPrometeoAttachmentMime(name, asset.mimeType ?? "image/jpeg");
+      const sizeBytes = await localFileSize(asset.uri, asset.fileSize);
+      const validationError = getPrometeoAttachmentValidationError([
+        ...currentCandidates(),
+        { name, type: mimeType, size: sizeBytes },
+      ], lang);
+      if (validationError) { setError(validationError); return; }
       setAttachBusy(true);
-      const uploaded = await uploadPrometeoAttachment({
-        uri: asset.uri,
-        name: asset.fileName ?? `prometeo-${Date.now()}.jpg`,
-        mimeType: asset.mimeType ?? "image/jpeg",
-        sizeBytes: asset.fileSize ?? 1,
-        source,
+      await addUploaded({ uri: asset.uri, name, mimeType, sizeBytes, source });
+    } catch {
+      setError(t("prometeo.attach.failed"));
+    } finally {
+      setAttachBusy(false);
+    }
+  };
+
+  const attachDocuments = async () => {
+    if (attachments.length >= 6) { setError(t("prometeo.attach.limit")); return; }
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: [...PROMETEO_DOCUMENT_PICKER_TYPES],
+        multiple: true,
+        copyToCacheDirectory: true,
       });
-      setAttachments((current) => [...current, { ...uploaded, localId: `${Date.now()}` }]);
+      if (result.canceled || !result.assets?.length) return;
+      const picked = [];
+      for (const asset of result.assets) {
+        const name = asset.name?.trim() || `prometeo-${Date.now()}`;
+        const mimeType = inferPrometeoAttachmentMime(name, asset.mimeType);
+        const sizeBytes = await localFileSize(asset.uri, asset.size);
+        picked.push({ uri: asset.uri, name, mimeType, sizeBytes });
+      }
+      const validationError = getPrometeoAttachmentValidationError([
+        ...currentCandidates(),
+        ...picked.map((item) => ({ name: item.name, type: item.mimeType, size: item.sizeBytes })),
+      ], lang);
+      if (validationError) { setError(validationError); return; }
+      setAttachBusy(true);
+      for (const item of picked) {
+        await addUploaded({ ...item, source: "upload" });
+      }
     } catch {
       setError(t("prometeo.attach.failed"));
     } finally {
@@ -814,8 +881,15 @@ export default function PrometeoScreen({ navigation, route }: Props) {
         {attachments.length > 0 ? (
           <View style={styles.chips}>
             {attachments.map((item) => (
-              <Pressable key={item.localId} accessibilityRole="button" accessibilityLabel={`${t("prometeo.attach.remove")} ${item.name ?? ""}`} onPress={() => setAttachments((current) => current.filter((entry) => entry.localId !== item.localId))} style={[styles.chip, styles.touch]}>
-                <Text style={styles.chipText}>{item.name}</Text>
+              <Pressable
+                key={item.localId}
+                testID="prometeo-attachment-chip"
+                accessibilityRole="button"
+                accessibilityLabel={`${t("prometeo.attach.remove")} ${item.name ?? ""}`}
+                onPress={() => setAttachments((current) => current.filter((entry) => entry.localId !== item.localId))}
+                style={[styles.chip, styles.touch]}
+              >
+                <Text style={styles.chipText}>{formatPrometeoAttachmentChip(item.name, item.type, lang)}</Text>
               </Pressable>
             ))}
           </View>
@@ -846,6 +920,9 @@ export default function PrometeoScreen({ navigation, route }: Props) {
           )}
           <Pressable testID="prometeo-gallery-btn" accessibilityRole="button" accessibilityLabel={t("prometeo.attach.galleryAria")} onPress={() => void attachFrom("gallery")} style={styles.iconBtn}>
             <Text style={styles.iconBtnText}>{t("prometeo.attach.gallery")}</Text>
+          </Pressable>
+          <Pressable testID="prometeo-documents-btn" accessibilityRole="button" accessibilityLabel={t("prometeo.attach.documentsAria")} onPress={() => void attachDocuments()} style={styles.iconBtn}>
+            <Text style={styles.iconBtnText}>{t("prometeo.attach.documents")}</Text>
           </Pressable>
           <Pressable
             testID="prometeo-send-btn"

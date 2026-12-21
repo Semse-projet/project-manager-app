@@ -22,6 +22,10 @@ jest.mock("expo-sharing", () => ({
   shareAsync: async () => {},
 }));
 
+jest.mock("expo-document-picker", () => ({
+  getDocumentAsync: jest.fn(async () => ({ canceled: true, assets: null })),
+}));
+
 jest.mock("expo-speech-recognition", () => ({
   ExpoSpeechRecognitionModule: {
     requestPermissionsAsync: async () => ({ granted: false, canAskAgain: false, expires: "never", status: "denied" }),

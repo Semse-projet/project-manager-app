@@ -75,6 +75,11 @@
       "types": "./dist/prometeo-thread-edit.d.ts",
       "import": "./dist/prometeo-thread-edit.js",
       "default": "./dist/prometeo-thread-edit.js"
+    },
+    "./prometeo-attachments": {
+      "types": "./dist/prometeo-attachments.d.ts",
+      "import": "./dist/prometeo-attachments.js",
+      "default": "./dist/prometeo-attachments.js"
     }
   },
   "scripts": {
