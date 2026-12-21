@@ -522,7 +522,20 @@ export class AiModelsController {
         // Un fallo al comprobar el hilo no debe tumbar el chat.
       }
     }
-    const history = await this.resolveChatHistory(actor, requestedThreadId && threadId === requestedThreadId ? threadId : "", runtimeRequest.history);
+    const ownedThreadId = requestedThreadId && threadId === requestedThreadId ? threadId : "";
+    if (runtimeRequest.replaceStoredHistory && Array.isArray(runtimeRequest.replaceStoredMessages) && ownedThreadId && this.conversations) {
+      try {
+        await this.conversations.replaceMessages({
+          tenantId: actor.tenantId,
+          userId: actor.userId,
+          threadId: ownedThreadId,
+          messages: runtimeRequest.replaceStoredMessages,
+        });
+      } catch {
+        // El chat sigue aunque el historial guardado no se pueda reescribir.
+      }
+    }
+    const history = await this.resolveChatHistory(actor, ownedThreadId, runtimeRequest.history);
 
     // AC-14: decide from the authenticated tenant before reading context or
     // invoking the decision layer, tools, memory, or the normal model router.

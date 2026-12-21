@@ -29,6 +29,7 @@ export * from "./prometeo-preferences.js";
 export * from "./prometeo-grounding.js";
 export * from "./prometeo-alerts.js";
 export * from "./prometeo-chat-history.js";
+export * from "./prometeo-thread-edit.js";
 export * from "./technical-drawing-reader.js";
 export * from "./deploy-provenance.js";
 export * from "./universal-connector/contracts.js";

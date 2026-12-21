@@ -193,11 +193,12 @@ async function fetchSemse<T>(path: string, init?: RequestInit): Promise<T> {
   return envelope.data;
 }
 
-async function mutateSemse<T>(path: string, body?: Record<string, unknown>): Promise<T> {
+async function mutateSemse<T>(path: string, body?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   return fetchSemse<T>(path, {
     method: "POST",
     headers: body ? { "content-type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined
+    body: body ? JSON.stringify(body) : undefined,
+    signal,
   });
 }
 
@@ -2599,6 +2600,8 @@ export type PrometeoChatInput = {
   message?: string;
   /** Turnos previos de esta conversación: el servidor no guarda el texto, así que el cliente lo reenvía. */
   history?: Array<{ role: "user" | "assistant"; content: string }>;
+  replaceStoredHistory?: boolean;
+  replaceStoredMessages?: Array<{ role: "user" | "assistant"; content: string }>;
   agentId?: string;
   threadId?: string;
   projectId?: string;
@@ -2617,9 +2620,9 @@ function browserDeviceType(): "mobile" | "desktop" | undefined {
   return window.innerWidth < 480 ? "mobile" : "desktop";
 }
 
-export async function chatWithPrometeo(input: PrometeoChatInput): Promise<PrometeoChatResponse> {
+export async function chatWithPrometeo(input: PrometeoChatInput, signal?: AbortSignal): Promise<PrometeoChatResponse> {
   const deviceType = input.deviceType ?? browserDeviceType();
-  return mutateSemse<PrometeoChatResponse>("/api/semse/cortex/chat", { ...input, ...(deviceType ? { deviceType } : {}) } as Record<string, unknown>);
+  return mutateSemse<PrometeoChatResponse>("/api/semse/cortex/chat", { ...input, ...(deviceType ? { deviceType } : {}) } as Record<string, unknown>, signal);
 }
 
 export async function submitPrometeoFeedback(input: {

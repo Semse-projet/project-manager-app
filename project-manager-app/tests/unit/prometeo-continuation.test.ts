@@ -14,6 +14,8 @@ test("detecta corte por longitud, HTML a medias y el texto de respaldo", () => {
   const mobile = readFileSync(new URL("../../apps/mobile/src/screens/worker/PrometeoScreen.tsx", import.meta.url), "utf8");
   assert.match(panel, /prometeo\.continuation\.continue/);
   assert.match(panel, /prometeo\.continuation\.regenerate/);
+  assert.match(panel, /regenerateAt\(index\)/);
   assert.match(mobile, /continuePrompt\(lang\)/);
+  assert.match(mobile, /regenerateAt\(index\)/);
   assert.match(mobile, /turns\.map/);
 });

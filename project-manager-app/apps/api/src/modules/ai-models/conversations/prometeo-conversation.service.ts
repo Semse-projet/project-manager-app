@@ -113,6 +113,41 @@ export class PrometeoConversationService {
     return row.tenantId !== tenantId || row.userId !== userId;
   }
 
+  async replaceMessages(input: {
+    tenantId: string;
+    userId: string;
+    threadId: string;
+    messages: Array<{ role: "user" | "assistant"; content: string }>;
+  }): Promise<boolean> {
+    const existing = await this.prisma.prometeoConversation.findFirst({
+      where: conversationScope(input.tenantId, input.userId, input.threadId),
+    });
+    if (!existing) return false;
+    const previous = parseStoredMessages(existing.messages);
+    const at = Date.now();
+    const messages = parseStoredMessages(input.messages.map((message, index) => ({
+      id: `r-${at}-${index + 1}`,
+      role: message.role,
+      content: message.content,
+      at: at + index,
+    })));
+    const firstUser = messages.find((message) => message.role === "user")?.content;
+    const previousFirst = previous.find((message) => message.role === "user")?.content;
+    const title = previousFirst && existing.title === conversationTitleFromText(previousFirst) && firstUser
+      ? conversationTitleFromText(firstUser)
+      : existing.title;
+    const searchText = conversationSearchText(title, messages);
+    const result = await this.prisma.prometeoConversation.updateMany({
+      where: conversationScope(input.tenantId, input.userId, input.threadId),
+      data: {
+        title,
+        messages: messages as unknown as Prisma.InputJsonValue,
+        searchText,
+      },
+    });
+    return result.count > 0;
+  }
+
   async appendTurn(input: {
     tenantId: string;
     userId: string;

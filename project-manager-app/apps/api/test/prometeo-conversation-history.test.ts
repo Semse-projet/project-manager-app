@@ -97,6 +97,24 @@ test("el historial lista, abre, renombra y borra solo las conversaciones del usu
   const renamed = await api.renamePrometeoConversation(request(own.userId) as never, own.id, { title: "Pasillo" });
   assert.equal(renamed.data.conversation.title, "Pasillo");
 
+  const rewritten = await service.replaceMessages({
+    tenantId,
+    userId: own.userId,
+    threadId: own.id,
+    messages: [{ role: "user", content: "hola editado" }],
+  });
+  assert.equal(rewritten, true);
+  const afterRewrite = await api.getPrometeoConversation(request(own.userId) as never, own.id);
+  assert.equal(afterRewrite.data.conversation.messages.length, 1);
+  assert.equal(afterRewrite.data.conversation.messages[0]?.content, "hola editado");
+  const peerRewrite = await service.replaceMessages({
+    tenantId,
+    userId: own.userId,
+    threadId: peer.id,
+    messages: [{ role: "user", content: "no" }],
+  });
+  assert.equal(peerRewrite, false);
+
   const deleted = await api.deletePrometeoConversation(request(own.userId) as never, own.id);
   assert.equal(deleted.data.deleted, true);
   const after = await api.listPrometeoConversations(request(own.userId) as never);
