@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { chatWithPrometeo, fetchPrometeoOperationalContext, listPrometeoMemories } from "../../api/prometeo";
+import { chatWithPrometeo, fetchPrometeoOperationalContext, listPrometeoConversations, listPrometeoMemories } from "../../api/prometeo";
 import { fetchProfile } from "../../api/profile";
 import PrometeoScreen from "./PrometeoScreen";
 
@@ -8,6 +8,10 @@ jest.mock("../../api/prometeo", () => ({
   fetchPrometeoOperationalContext: jest.fn(),
   listPrometeoMemories: jest.fn(),
   deletePrometeoMemory: jest.fn(),
+  listPrometeoConversations: jest.fn(),
+  getPrometeoConversation: jest.fn(),
+  renamePrometeoConversation: jest.fn(),
+  deletePrometeoConversation: jest.fn(),
   submitPrometeoFeedback: jest.fn(),
   invokePrometeoTool: jest.fn(),
   approvePrometeoToolInvocation: jest.fn(),
@@ -35,6 +39,7 @@ beforeEach(() => {
   (fetchProfile as jest.Mock).mockResolvedValue({ displayName: "Samuel" });
   (fetchPrometeoOperationalContext as jest.Mock).mockResolvedValue({});
   (listPrometeoMemories as jest.Mock).mockResolvedValue({ memories: [] });
+  (listPrometeoConversations as jest.Mock).mockResolvedValue({ conversations: [] });
   (chatWithPrometeo as jest.Mock)
     .mockResolvedValueOnce({ threadId: "thr-1", agentId: "prometeo", response: "Primera respuesta", mode: "runtime", timestamp: "2026-12-21T00:00:00.000Z" })
     .mockResolvedValueOnce({ threadId: "thr-1", agentId: "prometeo", response: "Segunda respuesta", mode: "runtime", timestamp: "2026-12-21T00:01:00.000Z" });

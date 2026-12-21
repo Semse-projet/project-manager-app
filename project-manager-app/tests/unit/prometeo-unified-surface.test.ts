@@ -52,6 +52,7 @@ test("el panel unificado conserva las funciones del chat completo", () => {
     "PROMETEO_ATTACHMENT_ACCEPT",
     "capture=\"environment\"",
     "PrometeoMemoryPanel",
+    "PrometeoHistoryPanel",
     "PrometeoReplyActions",
     "prometeo.pdf.conversation",
     "prometeo.continuation.continue",
