@@ -115,3 +115,52 @@ it("restaura el modo obra guardado al abrir el chat", async () => {
   await waitFor(() => expect(screen.getByTestId("prometeo-field-mode-toggle").props.accessibilityState?.checked).toBe(true));
   expect(screen.getByTestId("prometeo-camera-btn")).toHaveStyle({ minHeight: 56 });
 });
+
+it("muestra chips de seguimiento tras la respuesta y solo llena el campo", async () => {
+  (chatWithPrometeo as jest.Mock).mockReset();
+  (chatWithPrometeo as jest.Mock).mockResolvedValue({
+    threadId: "thr-1",
+    agentId: "prometeo",
+    response: "Hay evidencias pendientes y un riesgo de retraso.",
+    mode: "runtime",
+    timestamp: "2026-12-21T00:00:00.000Z",
+  });
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  expect(screen.queryByTestId("prometeo-follow-up-chips")).toBeNull();
+
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "estado");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByTestId("prometeo-follow-up-chips")).toBeTruthy());
+  expect(screen.getByText("Review pending evidence")).toBeTruthy();
+
+  await fireEvent.press(screen.getByText("Review pending evidence"));
+  expect(chatWithPrometeo).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("Message for Prometeo").props.value).toBe("What pending evidence is there now?");
+});
+
+it("no muestra chips de seguimiento si la respuesta falla", async () => {
+  (chatWithPrometeo as jest.Mock).mockReset();
+  (chatWithPrometeo as jest.Mock).mockRejectedValue(new Error("sin red"));
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "estado");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByText("sin red")).toBeTruthy());
+  expect(screen.queryByTestId("prometeo-follow-up-chips")).toBeNull();
+});
+
+it("agranda los chips de seguimiento en modo obra", async () => {
+  (chatWithPrometeo as jest.Mock).mockReset();
+  (chatWithPrometeo as jest.Mock).mockResolvedValue({
+    threadId: "thr-1",
+    agentId: "prometeo",
+    response: "Hay un riesgo de retraso.",
+    mode: "runtime",
+    timestamp: "2026-12-21T00:00:00.000Z",
+  });
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  await fireEvent.press(screen.getByTestId("prometeo-field-mode-toggle"));
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "estado");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByTestId("prometeo-follow-up-chips")).toBeTruthy());
+  expect(screen.getByLabelText("What risks are there now?")).toHaveStyle({ minHeight: 48, minWidth: 48 });
+});
