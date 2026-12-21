@@ -1,7 +1,18 @@
-import { apiFetch } from "./client";
+import type { PrometeoAttachment } from "@semse/schemas";
 import type { ChatJobOption } from "@semse/shared/prometeo-project-picker";
+import type { PrometeoChatHistoryTurn } from "@semse/shared/prometeo-chat-history";
+import { API_BASE_URL, apiFetch } from "./client";
+import { presignEvidenceUpload, uploadToPresignedUrl } from "./evidence";
 
-export type PrometeoChatRequest = { message?: string; threadId?: string; projectId?: string; agentId?: string; requestedAction?: string };
+export type PrometeoChatRequest = {
+  message?: string;
+  threadId?: string;
+  projectId?: string;
+  agentId?: string;
+  requestedAction?: string;
+  history?: PrometeoChatHistoryTurn[];
+  attachments?: PrometeoAttachment[];
+};
 export type PrometeoChatAction = { id: string; label: string; tool?: string; requiresApproval?: boolean; input?: Record<string, unknown> };
 export type PrometeoChatResponse = { threadId: string; agentId: string; response: string; mode: string; timestamp: string; proposedActions?: PrometeoChatAction[]; truncated?: boolean };
 
@@ -18,7 +29,44 @@ export function submitPrometeoFeedback(input: { rating: "up" | "down"; prompt: s
 }
 
 export function chatWithPrometeo(input: PrometeoChatRequest): Promise<PrometeoChatResponse> {
-  return apiFetch<PrometeoChatResponse>("/v1/ai-models/prometeo/chat", { method: "POST", body: JSON.stringify({ ...input, deviceType: "mobile", attachments: [], selectedEntities: [] }) });
+  return apiFetch<PrometeoChatResponse>("/v1/ai-models/prometeo/chat", {
+    method: "POST",
+    body: JSON.stringify({
+      ...input,
+      deviceType: "mobile",
+      attachments: input.attachments ?? [],
+      selectedEntities: [],
+    }),
+  });
+}
+
+export async function uploadPrometeoAttachment(input: {
+  uri: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  source: "camera" | "gallery";
+}): Promise<PrometeoAttachment> {
+  const plan = await presignEvidenceUpload({
+    filename: input.name,
+    contentType: input.mimeType || "application/octet-stream",
+    fileSizeBytes: input.sizeBytes,
+    source: input.source === "camera" ? "camera_capture" : "project_copilot",
+  });
+  if (!plan.key) throw new Error("No se pudo preparar el almacenamiento del adjunto.");
+  await uploadToPresignedUrl(plan.uploadUrl, input.uri, plan.contentType || input.mimeType);
+  const type = input.mimeType.startsWith("video/") ? "video" : input.mimeType.startsWith("image/") ? "image" : "file";
+  return {
+    id: `attachment:${plan.key}`,
+    fileId: plan.key,
+    type,
+    source: input.source,
+    name: input.name,
+    mimeType: input.mimeType || "application/octet-stream",
+    sizeBytes: input.sizeBytes,
+    url: `${API_BASE_URL}/v1/uploads/files/${encodeURIComponent(plan.key)}`,
+    metadata: { uploadStatus: "stored" },
+  };
 }
 
 export type PrometeoMemory = { id: string; projectId: string | null; kind: string; text: string; updatedAt?: string };

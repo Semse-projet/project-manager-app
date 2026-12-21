@@ -113,7 +113,8 @@ test("web y móvil reutilizan el formato, la continuación y no abren el chat so
   assert.doesNotMatch(panel, /StreamingAssistantReply/);
   assert.match(panel, /agentPanelMode !== "open"/);
   assert.match(mobile, /prometeoJobIdFromHref/);
-  assert.match(mobile, /renderLabeledTable/);
+  const mobileReply = readFileSync(new URL("apps/mobile/src/prometeo/PrometeoReplyView.tsx", root), "utf8");
+  assert.match(mobileReply, /renderLabeledTable/);
   assert.match(panel, /prometeo\.continuation\.continue/);
   assert.match(panel, /prometeo\.continuation\.regenerate/);
   const copyMenu = readFileSync(new URL("apps/web/app/components/prometeo/PrometeoCopyAsMenu.tsx", root), "utf8");
@@ -128,9 +129,11 @@ test("web y móvil reutilizan el formato, la continuación y no abren el chat so
   assert.match(clipboard, /text\/plain/);
   assert.match(reply, /prometeo\.copy\.block/);
   assert.doesNotMatch(reply, /dangerouslySetInnerHTML/);
-  assert.match(mobile, /canonicalPrometeoMessage/);
+  const mobileCopy = readFileSync(new URL("apps/mobile/src/prometeo/PrometeoCopyAsMenu.tsx", root), "utf8");
+  assert.match(mobileCopy, /canonicalPrometeoMessage/);
   assert.match(mobile, /continuePrompt\(lang\)/);
   assert.match(mobile, /Share\.share/);
+  assert.match(mobileCopy, /Share\.share/);
   assert.match(mobile, /Alert\.alert/);
   assert.match(dashboard, /onClick=\{\(\) => \{ setOpenPrompt\(alert\.prompt\); openPanel\("assistant"\); \}\}/);
   assert.doesNotMatch(dashboard, /useEffect\(\(\) => \{[^}]*openPanel\("assistant"\)/);

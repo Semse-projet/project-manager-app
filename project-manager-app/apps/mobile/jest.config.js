@@ -18,5 +18,7 @@ module.exports = {
     "^@semse/shared/prometeo-preferences$": "<rootDir>/../../packages/shared/dist/prometeo-preferences.js",
     "^@semse/shared/prometeo-grounding$": "<rootDir>/../../packages/shared/dist/prometeo-grounding.js",
     "^@semse/shared/prometeo-alerts$": "<rootDir>/../../packages/shared/dist/prometeo-alerts.js",
+    "^@semse/shared/prometeo-message$": "<rootDir>/../../packages/shared/dist/prometeo-message.js",
+    "^@semse/shared/prometeo-chat-history$": "<rootDir>/../../packages/shared/dist/prometeo-chat-history.js",
   },
 };

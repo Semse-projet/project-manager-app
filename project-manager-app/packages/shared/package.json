@@ -65,6 +65,11 @@
       "types": "./dist/prometeo-alerts.d.ts",
       "import": "./dist/prometeo-alerts.js",
       "default": "./dist/prometeo-alerts.js"
+    },
+    "./prometeo-chat-history": {
+      "types": "./dist/prometeo-chat-history.d.ts",
+      "import": "./dist/prometeo-chat-history.js",
+      "default": "./dist/prometeo-chat-history.js"
     }
   },
   "scripts": {
