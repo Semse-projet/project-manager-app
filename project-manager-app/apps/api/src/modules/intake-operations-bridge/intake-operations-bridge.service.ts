@@ -34,6 +34,7 @@ import type {
   IntakeOperationsBridgeTaskTemplate,
 } from "./intake-operations-bridge.types.js";
 import { sameOrg } from "../../common/resource-scope.js";
+import { carrySourceDocuments } from "../buildops/buildops-source-documents.js";
 
 type StoredJob = {
   id: string;
@@ -647,16 +648,17 @@ export class IntakeOperationsBridgeService {
         tenantId: true,
         orgId: true,
         jobId: true,
+        sourceToolInput: true,
         sourceToolResult: true,
         completion: true,
       },
-    })) as StoredBuildOpsProject | null;
+    })) as (StoredBuildOpsProject & { sourceToolInput?: Prisma.JsonValue }) | null;
 
     const reusedBuildOpsProject = Boolean(existingProject);
     const reusedMilestones = hasStoredMilestones(existingProject?.sourceToolResult ?? null);
     const reusedEvidenceRequirements = hasStoredEvidence(existingProject?.sourceToolResult ?? null);
 
-    const sourceToolInput = {
+    const sourceToolInput = carrySourceDocuments(existingProject?.sourceToolInput, {
       sourceKind: artifacts.sourceKind,
       jobId: job.id,
       projectIntakeId: intake?.id ?? null,
@@ -664,7 +666,7 @@ export class IntakeOperationsBridgeService {
       tool: artifacts.toolName,
       toolInput: artifacts.toolInput,
       missingInputs: artifacts.missingInputs,
-    };
+    });
 
     const sourceToolResult = {
       schemaVersion: SOURCE_TOOL_RESULT_SCHEMA_VERSION,

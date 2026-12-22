@@ -10,11 +10,12 @@ import { BuildOpsLegacyPromotionService } from "./buildops-legacy-promotion.serv
 import { BuildOpsPlanApprovalService } from "./buildops-plan-approval.service.js";
 import { BuildOpsPlanRerunService } from "./buildops-plan-rerun.service.js";
 import { BuildOpsController } from "./buildops.controller.js";
+import { BuildOpsSourceDocumentsController } from "./buildops-source-documents.controller.js";
 import { BuildOpsService } from "./buildops.service.js";
 
 @Module({
   imports: [PrismaModule, LLMModule, forwardRef(() => PaymentsModule), IntakeOperationsBridgeModule, JobsModule, StorageModule],
-  controllers: [BuildOpsController],
+  controllers: [BuildOpsController, BuildOpsSourceDocumentsController],
   providers: [BuildOpsService, BuildOpsPlanApprovalService, BuildOpsLegacyPromotionService, BuildOpsPlanRerunService, OperationalRagContextService],
   exports: [BuildOpsService, BuildOpsPlanApprovalService, BuildOpsLegacyPromotionService, BuildOpsPlanRerunService, OperationalRagContextService],
 })
