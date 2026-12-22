@@ -1046,7 +1046,7 @@ export function AgentChatPanel() {
   const { language, t } = useLanguage();
   const { user } = useCurrentUser();
   const [accountName, setAccountName] = useState<string | undefined>(undefined);
-  const { messages, thinking, sendMessage, stopGeneration, replaceVisibleMessages, clearHistory, restoreConversation, settleAppear, lastReplyMeta, publishJobDraft } = useAgentChat(
+  const { messages, thinking, sendMessage: sendChatMessage, stopGeneration, replaceVisibleMessages, clearHistory, restoreConversation, settleAppear, lastReplyMeta, publishJobDraft } = useAgentChat(
     activeAgent,
     activeConversationId,
     effectiveProjectId,
@@ -1055,6 +1055,11 @@ export function AgentChatPanel() {
     language === "en" ? "en" : "es",
     t,
   );
+  const userTouchedConversation = useRef(false);
+  const sendMessage: typeof sendChatMessage = (...args) => {
+    userTouchedConversation.current = true;
+    return sendChatMessage(...args);
+  };
   useEffect(() => {
     const last = messages[messages.length - 1];
     if (last?.role === "user" || last?.pending) followTranscript.current = true;
@@ -1273,7 +1278,6 @@ export function AgentChatPanel() {
   }, [isOpen, effectiveProjectId, language]);
 
   const restoredHistory = useRef(false);
-  const userTouchedConversation = useRef(false);
   useEffect(() => {
     if (!isOpen || restoredHistory.current || activeConversationId) return;
     restoredHistory.current = true;
@@ -1367,6 +1371,7 @@ export function AgentChatPanel() {
   async function handleSend() {
     const trimmed = input.trim();
     if ((!trimmed && attachmentDrafts.length === 0) || thinking || isUploading) return;
+    userTouchedConversation.current = true;
     const preference = attachmentDrafts.length === 0 ? preferenceChangeFromMessage(trimmed) : null;
     if (preference) {
       setPendingPreference(preference);
@@ -1485,6 +1490,7 @@ export function AgentChatPanel() {
 
   function switchAgent(id: AgentId) {
     if (thinking || isUploading) return;
+    userTouchedConversation.current = true;
     setSelectedAgentId(id);
     clearHistory();
     setInput("");

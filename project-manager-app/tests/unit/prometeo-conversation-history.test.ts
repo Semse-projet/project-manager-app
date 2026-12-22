@@ -87,5 +87,6 @@ test("el panel de historial no muestra identificadores internos de proyecto ni p
   assert.doesNotMatch(panel, /knownJobs\.find\([^)]+\)\?\.title\s*\?\?\s*projectId/);
   assert.doesNotMatch(mobile, /jobOptions\.find\([^)]+\)\?\.title\s*\?\?\s*conversation\.projectId/);
   assert.match(panel, /userTouchedConversation/);
+  assert.match(panel, /userTouchedConversation\.current = true;\s*return sendChatMessage/);
   assert.match(mobile, /userTouchedConversation/);
 });
