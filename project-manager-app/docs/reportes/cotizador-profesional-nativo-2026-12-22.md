@@ -77,7 +77,7 @@ Hallazgo fuera de alcance: `NavBrand` en `app/(app)/layout.tsx` (sin cambios en 
 
 ### Bloqueos y pendientes
 
-1. Resuelto: el worktree tiene ahora su propio `node_modules` (antes era un enlace a otra copia, que quedó intacta). Falta `next build` de producción de la web y CI.
+1. Resuelto: el worktree tiene ahora su propio `node_modules` (antes era un enlace a otra copia, que quedó intacta). `next build` de producción de la web: pasa (exit 0, compilado en 3,5 min, tipos y lint válidos; 34 archivos con advertencias preexistentes, ninguno del cotizador; `/buildops/restoration` 22,4 kB y `/cotizador/profesional` 1,69 kB). Falta CI.
 2. El arnés de laboratorio `packages/tools/test/professional-quote-browser.local.mjs` esperaba el iframe de `/cotizador/profesional`; esa ruta ya no lo sirve. La demo HTML sigue funcionando sola en su puerto como referencia.
 3. Sin CI, sin despliegue. Para producción: CI de la versión integrada, Tesseract en la imagen (commit separable), y activar las variables en Railway con aprobación.
 4. Contrato para ChatGPT (landing/Site): enlace `/cotizador/profesional?lang=es|en`; `HEAD` 204 activo / 404 inactivo.
