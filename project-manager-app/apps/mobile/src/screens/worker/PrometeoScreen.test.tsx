@@ -1,7 +1,9 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { chatWithPrometeo, fetchPrometeoOperationalContext, getPrometeoConversation,
   listPrometeoConversations, listPrometeoMemories } from "../../api/prometeo";
 import { fetchProfile } from "../../api/profile";
+import { FIELD_MODE_STORAGE_KEY } from "../../prometeo/field-mode";
 import PrometeoScreen from "./PrometeoScreen";
 
 jest.mock("../../api/prometeo", () => ({
@@ -35,8 +37,9 @@ const mockNavigation = {
 } as unknown as Parameters<typeof PrometeoScreen>[0]["navigation"];
 const mockRoute = { params: {} } as unknown as Parameters<typeof PrometeoScreen>[0]["route"];
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.clearAllMocks();
+  await AsyncStorage.clear();
   (fetchProfile as jest.Mock).mockResolvedValue({ displayName: "Samuel" });
   (fetchPrometeoOperationalContext as jest.Mock).mockResolvedValue({});
   (listPrometeoMemories as jest.Mock).mockResolvedValue({ memories: [] });
@@ -83,6 +86,35 @@ it("pinta burbujas, deja el compositor abajo y reenvía historial con threadId",
   }));
   expect(screen.getByText("Segunda respuesta")).toBeTruthy();
   expect(screen.getAllByLabelText("Helpful")).toHaveLength(2);
+});
+
+it("activa modo obra, agranda toques, prioriza la cámara y guarda la preferencia", async () => {
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+
+  const toggle = await screen.findByTestId("prometeo-field-mode-toggle");
+  expect(toggle.props.accessibilityState?.checked).toBeFalsy();
+  expect(screen.getByTestId("prometeo-camera-btn")).not.toHaveStyle({ minHeight: 56 });
+
+  await fireEvent.press(toggle);
+
+  await waitFor(() => expect(screen.getByTestId("prometeo-field-mode-toggle").props.accessibilityState?.checked).toBe(true));
+  expect(screen.getByText("Field mode on")).toBeTruthy();
+  expect(screen.getByTestId("prometeo-camera-btn")).toHaveStyle({ minHeight: 56, minWidth: 56 });
+  expect(screen.getByTestId("prometeo-mic-btn")).toHaveStyle({ minHeight: 48, minWidth: 48 });
+  expect(screen.getByTestId("prometeo-gallery-btn")).toHaveStyle({ minHeight: 48, minWidth: 48 });
+  expect(screen.getByTestId("prometeo-send-btn")).toHaveStyle({ minHeight: 48, minWidth: 48 });
+  expect(screen.getByLabelText("Message for Prometeo")).toHaveStyle({ fontSize: 18 });
+  await waitFor(async () => expect(await AsyncStorage.getItem(FIELD_MODE_STORAGE_KEY)).toBe("1"));
+
+  await fireEvent.press(screen.getByText("View history"));
+  await waitFor(() => expect(screen.getByLabelText("Search by title or text")).toBeTruthy());
+});
+
+it("restaura el modo obra guardado al abrir el chat", async () => {
+  await AsyncStorage.setItem(FIELD_MODE_STORAGE_KEY, "1");
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  await waitFor(() => expect(screen.getByTestId("prometeo-field-mode-toggle").props.accessibilityState?.checked).toBe(true));
+  expect(screen.getByTestId("prometeo-camera-btn")).toHaveStyle({ minHeight: 56 });
 });
 
 it("no pisa una conversación nueva si el usuario envía antes de terminar la auto-restauración y oculta IDs internos en el historial", async () => {
