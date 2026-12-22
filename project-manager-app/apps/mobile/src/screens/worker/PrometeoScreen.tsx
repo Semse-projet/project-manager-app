@@ -101,6 +101,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
   const [conversations, setConversations] = useState<PrometeoConversationSummary[] | null>(null);
   const [renameDraft, setRenameDraft] = useState<{ id: string; title: string } | null>(null);
   const restoredHistory = useRef(false);
+  const userTouchedConversation = useRef(false);
   const recapVersion = useRef(0);
   const [chips, setChips] = useState<string[]>(() => suggestionsFromContext({}, lang));
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
@@ -197,9 +198,11 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     restoredHistory.current = true;
     void listPrometeoConversations()
       .then(async (data) => {
+        if (userTouchedConversation.current) return;
         const latest = data.conversations?.[0];
         if (!latest) return;
         const detail = await getPrometeoConversation(latest.id);
+        if (userTouchedConversation.current) return;
         setThreadId(detail.conversation.id);
         if (detail.conversation.projectId) setActiveProjectId(detail.conversation.projectId);
         setTurns(detail.conversation.messages.map((item) => ({
@@ -261,6 +264,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     }
   };
   const startNewConversation = () => {
+    userTouchedConversation.current = true;
     setTurns([]);
     setThreadId(undefined);
     setMessage("");
@@ -269,6 +273,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     setRenameDraft(null);
   };
   const openConversation = async (id: string) => {
+    userTouchedConversation.current = true;
     setHistoryBusy(true);
     setHistoryStatus(null);
     try {
@@ -306,7 +311,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
       if (!result.deleted) throw new Error("Conversation not deleted");
       if (threadId === id) startNewConversation();
       setHistoryStatus("deleted");
-      await reloadHistory();
+      await reloadHistory(historyQuery);
     } catch {
       setHistoryStatus("error");
     } finally {
@@ -314,14 +319,15 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     }
   };
   const saveRename = async () => {
-    if (!renameDraft) return;
+    const trimmed = renameDraft?.title.trim();
+    if (!renameDraft || !trimmed) return;
     setHistoryBusy(true);
     setHistoryStatus(null);
     try {
-      await renamePrometeoConversation(renameDraft.id, renameDraft.title);
+      await renamePrometeoConversation(renameDraft.id, trimmed);
       setRenameDraft(null);
       setHistoryStatus("renamed");
-      await reloadHistory();
+      await reloadHistory(historyQuery);
     } catch {
       setHistoryStatus("error");
     } finally {
@@ -331,6 +337,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
 
   const sendText = async (trimmed: string, projectId = activeProjectId, outgoing = attachments) => {
     if ((!trimmed && outgoing.length === 0) || loading) return;
+    userTouchedConversation.current = true;
     if (trimmed && preferenceChangeFromMessage(trimmed)) {
       setPendingPreference(preferenceChangeFromMessage(trimmed));
       setPreferenceNotice(null);
@@ -553,7 +560,10 @@ export default function PrometeoScreen({ navigation, route }: Props) {
                   </Pressable>
                   <Text style={styles.subtitle}>
                     {new Date(conversation.updatedAt).toLocaleString(lang)}
-                    {conversation.projectId ? ` · ${jobOptions.find((job) => job.id === conversation.projectId)?.title ?? conversation.projectId}` : ""}
+                    {(() => {
+                      const label = conversation.projectId ? jobOptions.find((job) => job.id === conversation.projectId)?.title : undefined;
+                      return label ? ` · ${label}` : "";
+                    })()}
                   </Text>
                   <Pressable accessibilityRole="button" disabled={historyBusy} onPress={() => setRenameDraft({ id: conversation.id, title: conversation.title })} style={styles.touch}>
                     <Text style={styles.link}>{t("prometeo.history.rename")}</Text>

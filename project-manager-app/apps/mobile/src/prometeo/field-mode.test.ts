@@ -49,3 +49,9 @@ it("aplica la paleta de obra solo cuando el modo está activo", () => {
   expect(fieldModeTextMetrics(true).fontSize).toBe(18);
   expect(fieldModeTextMetrics(false).fontSize).toBeUndefined();
 });
+
+it("no lanza rechazo sin capturar si AsyncStorage falla al guardar", async () => {
+  const spy = jest.spyOn(AsyncStorage, "setItem").mockRejectedValueOnce(new Error("disk full"));
+  await expect(saveFieldModePreference(true)).resolves.toBeUndefined();
+  spy.mockRestore();
+});

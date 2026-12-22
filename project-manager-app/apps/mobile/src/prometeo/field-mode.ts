@@ -75,7 +75,11 @@ export async function loadFieldModePreference(): Promise<boolean> {
 }
 
 export async function saveFieldModePreference(enabled: boolean): Promise<void> {
-  await AsyncStorage.setItem(FIELD_MODE_STORAGE_KEY, enabled ? "1" : "0");
+  try {
+    await AsyncStorage.setItem(FIELD_MODE_STORAGE_KEY, enabled ? "1" : "0");
+  } catch {
+    // El modo obra sigue activo en memoria aunque AsyncStorage falle.
+  }
 }
 
 export function applyFieldModeTheme(theme: Theme, enabled: boolean, scheme: "light" | "dark"): Theme {
