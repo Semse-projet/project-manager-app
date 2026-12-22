@@ -78,3 +78,15 @@ test("web y móvil detienen, editan y regeneran sin autoenviar el dictado", () =
   assert.match(panel, /dictation\.start\(input\)/);
   assert.match(screen, /applyDictationTranscript/);
 });
+
+test("el controlador no borra el historial guardado antes de obtener respuesta y aborta solicitudes al cambiar de conversación", () => {
+  const controller = read("apps/api/src/modules/ai-models/ai-models.controller.ts");
+  const web = read("apps/web/components/ai/agent-chat-panel.tsx");
+  const mobile = read("apps/mobile/src/screens/worker/PrometeoScreen.tsx");
+  const replaceIdx = controller.indexOf("await this.conversations.replaceMessages(");
+  const persistIdx = controller.indexOf("private async persistAndOk");
+  assert.ok(replaceIdx > persistIdx && persistIdx > 0, "replaceMessages debe ejecutarse solo dentro de persistAndOk tras obtener respuesta");
+  assert.match(controller, /if \(replaceStoredHistory \|\| history\.length > 0/);
+  assert.match(web, /if \(abortRef\.current !== controller\) return false;/);
+  assert.match(mobile, /if \(abortRef\.current !== controller\) return;/);
+});

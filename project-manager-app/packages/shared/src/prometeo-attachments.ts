@@ -87,6 +87,16 @@ const VIDEO_EXTENSIONS = new Set(["mp4", "mov", "m4v", "webm", "avi"]);
 const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "m4a", "aac", "ogg", "opus"]);
 const DOCUMENT_EXTENSIONS = new Set(["pdf", "txt", "md", "markdown", "doc", "docx"]);
 const FILE_EXTENSIONS = new Set(["csv", "xls", "xlsx", "zip"]);
+const BLOCKED_MIME_TYPES = new Set([
+  "image/svg+xml",
+  "text/html",
+  "application/xhtml+xml",
+  "application/javascript",
+  "text/javascript",
+  "application/x-msdownload",
+  "application/x-sh",
+]);
+
 const BLOCKED_EXTENSIONS = new Set([
   "app",
   "bat",
@@ -171,10 +181,10 @@ export function isPrometeoAttachmentAccepted(
   const mime = normalizedMime(candidate);
   const extension = extensionOf(candidate.name);
 
-  if (!candidate.name.trim() || candidate.size <= 0 || BLOCKED_EXTENSIONS.has(extension)) {
+  if (!candidate.name.trim() || !Number.isFinite(candidate.size) || candidate.size <= 0 || BLOCKED_EXTENSIONS.has(extension)) {
     return false;
   }
-  if (mime === "image/svg+xml" || mime === "text/html" || mime === "application/javascript") {
+  if (BLOCKED_MIME_TYPES.has(mime)) {
     return false;
   }
   if (mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/")) {

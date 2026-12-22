@@ -870,6 +870,7 @@ function useAgentChat(
             },
           }, controller.signal);
 
+          if (abortRef.current !== controller) return false;
           const { response, threadId } = data;
           if (threadId) setActiveConversationId(threadId);
           setLastReplyMeta({
@@ -903,6 +904,7 @@ function useAgentChat(
         }
         return true;
       } catch (err: unknown) {
+        if (abortRef.current !== controller) return false;
         if (stoppedByUser.current || isAbortError(err) && controller.signal.aborted && stoppedByUser.current) {
           setMessages(prev => prev.filter((message) => message.id !== pendingId).map((message, index, list) => (
             index === list.length - 1 && message.role === "user"
@@ -926,8 +928,10 @@ function useAgentChat(
         return false;
       } finally {
         clearTimeout(timeout);
-        if (abortRef.current === controller) abortRef.current = null;
-        setThinking(false);
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          setThinking(false);
+        }
       }
     },
     [activeAgent, activeConversationId, selectedProjectId, pathname, publishJobDraft, publishJobSessionId, setActiveConversationId, t]
@@ -959,6 +963,10 @@ function useAgentChat(
   }, [activeAgent, t, setActiveConversationId]);
 
   const restoreConversation = useCallback((conversation: PrometeoConversationDetail) => {
+    const active = abortRef.current;
+    abortRef.current = null;
+    active?.abort();
+    setThinking(false);
     setActiveConversationId(conversation.id);
     setLastReplyMeta(null);
     setPublishJobDraft(null);
@@ -1265,14 +1273,17 @@ export function AgentChatPanel() {
   }, [isOpen, effectiveProjectId, language]);
 
   const restoredHistory = useRef(false);
+  const userTouchedConversation = useRef(false);
   useEffect(() => {
     if (!isOpen || restoredHistory.current || activeConversationId) return;
     restoredHistory.current = true;
     void fetchPrometeoConversations()
       .then(async (data) => {
+        if (userTouchedConversation.current) return;
         const latest = data.conversations?.[0];
         if (!latest) return;
         const detail = await fetchPrometeoConversation(latest.id);
+        if (userTouchedConversation.current) return;
         restoreConversation(detail.conversation);
         if (detail.conversation.projectId) setSelectedProjectId(detail.conversation.projectId);
       })
@@ -1681,13 +1692,18 @@ export function AgentChatPanel() {
           <PrometeoMemoryPanel onDeleted={clearMemoryRecap} />
           <PrometeoHistoryPanel
             activeId={activeConversationId}
-            projectTitle={(projectId) => knownJobs.find((job) => job.id === projectId)?.title ?? projectId ?? ""}
+            projectTitle={(projectId) => {
+              if (!projectId) return "";
+              if (project?.id === projectId && project.title) return project.title;
+              return knownJobs.find((job) => job.id === projectId)?.title ?? "";
+            }}
             onOpen={(conversation) => {
+              userTouchedConversation.current = true;
               restoreConversation(conversation);
               if (conversation.projectId) setSelectedProjectId(conversation.projectId);
             }}
-            onNew={() => { clearHistory(); setInput(""); clearAttachmentDrafts(); }}
-            onDeletedActive={() => { clearHistory(); setInput(""); clearAttachmentDrafts(); }}
+            onNew={() => { userTouchedConversation.current = true; clearHistory(); setInput(""); clearAttachmentDrafts(); }}
+            onDeletedActive={() => { userTouchedConversation.current = true; clearHistory(); setInput(""); clearAttachmentDrafts(); }}
           />
 
           {/* Messages area */}

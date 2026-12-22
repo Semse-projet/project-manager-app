@@ -68,13 +68,14 @@ export function PrometeoHistoryPanel({
 
   async function rename(id: string, currentTitle: string) {
     const next = window.prompt(t("prometeo.history.renamePrompt"), currentTitle);
-    if (next == null) return;
+    const trimmed = next?.trim();
+    if (!trimmed) return;
     setBusy(true);
     setStatus(null);
     try {
-      await renamePrometeoConversation(id, next);
+      await renamePrometeoConversation(id, trimmed);
       setStatus("renamed");
-      await reload();
+      await reload(query);
     } catch {
       setStatus("error");
     } finally {
@@ -91,7 +92,7 @@ export function PrometeoHistoryPanel({
       if (!result.deleted) throw new Error("Conversation not deleted");
       if (activeId === id) onDeletedActive();
       setStatus("deleted");
-      await reload();
+      await reload(query);
     } catch {
       setStatus("error");
     } finally {
@@ -136,7 +137,10 @@ export function PrometeoHistoryPanel({
               </button>
               <span style={{ fontSize: 12, color: "var(--muted)" }}>
                 {new Date(conversation.updatedAt).toLocaleString(locale)}
-                {conversation.projectId ? ` · ${projectTitle(conversation.projectId)}` : ""}
+                {(() => {
+                  const label = conversation.projectId ? projectTitle(conversation.projectId).trim() : "";
+                  return label ? ` · ${label}` : "";
+                })()}
               </span>
               <div style={{ display: "flex", gap: 8 }}>
                 <button type="button" disabled={busy} onClick={() => void rename(conversation.id, conversation.title)}>{t("prometeo.history.rename")}</button>

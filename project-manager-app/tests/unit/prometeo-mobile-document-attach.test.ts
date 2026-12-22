@@ -121,3 +121,12 @@ test("el chat móvil elige documentos, reutiliza el presign y envía el envelope
   assert.match(shared, /25 \* 1024 \* 1024/);
   assert.match(web, /@semse\/shared\/prometeo-attachments/);
 });
+
+test("rechaza tamaños no finitos (NaN/Infinity) y MIME ejecutables disfrazados con extensión permitida", () => {
+  assert.equal(isPrometeoAttachmentAccepted({ name: "plano.pdf", type: "application/pdf", size: Number.NaN }), false);
+  assert.equal(isPrometeoAttachmentAccepted({ name: "plano.pdf", type: "application/pdf", size: Number.POSITIVE_INFINITY }), false);
+  assert.ok(getPrometeoAttachmentValidationError([{ name: "plano.pdf", type: "application/pdf", size: Number.NaN }], "es"));
+  assert.equal(isPrometeoAttachmentAccepted({ name: "plano.pdf", type: "text/javascript", size: 512 }), false);
+  assert.equal(isPrometeoAttachmentAccepted({ name: "plano.pdf", type: "application/xhtml+xml", size: 512 }), false);
+  assert.equal(isPrometeoAttachmentAccepted({ name: "plano.pdf", type: "application/x-sh", size: 512 }), false);
+});

@@ -122,3 +122,51 @@ test("el historial lista, abre, renombra y borra solo las conversaciones del usu
   assert.equal(rows.some((row) => row.id === peer.id), true);
   assert.equal(rows.some((row) => row.id === otherTenant.id), true);
 });
+
+test("si falla una respuesta al editar o regenerar no se borra el historial guardado previo", async () => {
+  let stored = [
+    { id: "u-1", role: "user", content: "pregunta original", at: 1 },
+    { id: "a-1", role: "assistant", content: "respuesta original", at: 2 },
+  ];
+  let replaceCalls = 0;
+  const prisma = {
+    prometeoConversation: {
+      async findFirst() {
+        return {
+          id: "thr-keep",
+          tenantId,
+          userId: "fictional-worker",
+          projectId: null,
+          title: "Original",
+          messages: stored,
+          searchText: "Original pregunta original respuesta original",
+          createdAt: new Date("2026-12-20T00:00:00.000Z"),
+          updatedAt: new Date("2026-12-21T00:00:00.000Z"),
+        };
+      },
+      async updateMany({ data }: { data: { messages?: typeof stored } }) {
+        replaceCalls += 1;
+        if (data.messages) stored = data.messages;
+        return { count: 1 };
+      },
+    },
+  };
+  const service = new PrometeoConversationService(prisma as never);
+  const failingGateway = {
+    async generatePilotLocalChat() {
+      throw new Error("llm down");
+    },
+  };
+  const unused = undefined as never;
+  const api = new AiModelsController(
+    failingGateway as never, unused, unused, unused, unused, unused, unused, unused,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, service,
+  );
+  // Simula fallo del modelo en tenant piloto restringido: el historial guardado debe quedar intacto
+  await assert.rejects(() => api.prometeoChat(
+    { headers: {}, authContext: { tenantId: "tenant_pilot_local", orgId: "test-crew", userId: "fictional-worker", roles: ["WORKER"], capabilities: ["pilot_local_chat"] } } as never,
+    { message: "editada", threadId: "thr-keep", replaceStoredHistory: true, replaceStoredMessages: [] },
+  ));
+  assert.equal(replaceCalls, 0);
+  assert.equal(stored.length, 2);
+});

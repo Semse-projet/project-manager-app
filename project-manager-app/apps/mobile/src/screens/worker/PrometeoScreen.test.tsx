@@ -1,7 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Alert } from "react-native";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { chatWithPrometeo, fetchPrometeoOperationalContext, invokePrometeoTool, listPrometeoConversations, listPrometeoMemories, uploadPrometeoAttachment } from "../../api/prometeo";
+import { chatWithPrometeo, fetchPrometeoOperationalContext, getPrometeoConversation, invokePrometeoTool, listPrometeoConversations, listPrometeoMemories, uploadPrometeoAttachment } from "../../api/prometeo";
+
 import * as DocumentPicker from "expo-document-picker";
 import { fetchProfile } from "../../api/profile";
 import { FIELD_MODE_STORAGE_KEY } from "../../prometeo/field-mode";
@@ -280,6 +281,79 @@ it("agranda los chips de seguimiento en modo obra", async () => {
   await fireEvent.press(screen.getByLabelText("Send message"));
   await waitFor(() => expect(screen.getByTestId("prometeo-follow-up-chips")).toBeTruthy());
   expect(screen.getByLabelText("What risks are there now?")).toHaveStyle({ minHeight: 48, minWidth: 48 });
+
+});
+it("no pisa una conversación nueva si el usuario envía antes de terminar la auto-restauración y oculta IDs internos en el historial", async () => {
+  let resolveList!: (value: { conversations: Array<{ id: string; title: string; projectId: string | null; createdAt: string; updatedAt: string }> }) => void;
+  (listPrometeoConversations as jest.Mock).mockReturnValueOnce(new Promise((resolve) => { resolveList = resolve; }));
+  (getPrometeoConversation as jest.Mock).mockResolvedValue({
+    conversation: {
+      id: "thr-old",
+      title: "Vieja",
+      projectId: "proj_demo_001",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:00.000Z",
+      messages: [{ id: "m-old", role: "assistant", content: "Mensaje viejo", at: 1 }],
+    },
+  });
+
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "mensaje nuevo");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByText("Primera respuesta")).toBeTruthy());
+
+  resolveList({
+    conversations: [{
+      id: "thr-old",
+      title: "Vieja",
+      projectId: "proj_demo_001",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:00.000Z",
+    }],
+  });
+
+  await waitFor(() => expect(screen.getByText("Primera respuesta")).toBeTruthy());
+  expect(screen.queryByText("Mensaje viejo")).toBeNull();
+
+  // Abrir historial y comprobar que no muestra el ID interno proj_demo_001
+  (listPrometeoConversations as jest.Mock).mockResolvedValueOnce({
+    conversations: [{
+      id: "thr-old",
+      title: "Vieja",
+      projectId: "proj_demo_001",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:00.000Z",
+    }],
+  });
+  await fireEvent.press(screen.getByText("View history"));
+  await waitFor(() => expect(screen.getByText("Vieja")).toBeTruthy());
+  expect(screen.queryByText(/proj_demo_001/)).toBeNull();
+});
+
+it("aborta y descarta la respuesta en vuelo si el usuario inicia una conversación nueva", async () => {
+  let resolveSlow!: (value: { threadId: string; agentId: string; response: string; mode: string; timestamp: string }) => void;
+  (chatWithPrometeo as jest.Mock).mockReset();
+  (chatWithPrometeo as jest.Mock).mockImplementationOnce((_req: unknown, signal?: AbortSignal) => new Promise((resolve) => {
+    resolveSlow = resolve;
+    signal?.addEventListener("abort", () => {
+      // Simula un servidor que aún así resuelve tarde o aborta
+    });
+  }));
+
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "pregunta lenta");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByLabelText("Stop the reply")).toBeTruthy());
+
+  // El usuario inicia una nueva conversación mientras sigue pensando
+  await fireEvent.press(screen.getByText("New conversation"));
+  await waitFor(() => expect(screen.queryByText("pregunta lenta")).toBeNull());
+
+  // La respuesta tardía de la conversación anterior no debe contaminar la nueva
+  resolveSlow({ threadId: "thr-stale", agentId: "prometeo", response: "Respuesta tardía contaminada", mode: "runtime", timestamp: "2026-12-21T00:00:00.000Z" });
+  await waitFor(() => expect(screen.getByLabelText("Send message")).toBeTruthy());
+  expect(screen.queryByText("Respuesta tardía contaminada")).toBeNull();
 });
 
 it("pinta una tarjeta de trabajo, abre el trabajo y agranda el botón en modo obra", async () => {
@@ -333,4 +407,38 @@ it("la aprobación de un hito pide confirmación antes de llamar al registro", a
     input: expect.objectContaining({ milestoneId: "ms_8841" }),
   }));
   alert.mockRestore();
+});
+
+it("muestra alerta de error si falla una acción confirmada desde una tarjeta de obra", async () => {
+  (chatWithPrometeo as jest.Mock).mockReset();
+  (chatWithPrometeo as jest.Mock).mockResolvedValue({
+    threadId: "thr-card-err",
+    agentId: "prometeo",
+    response: "## Cronograma de hitos\n| Hito | Fecha | % |\n| --- | --- | --- |\n| Demolición | 2026-12-28 | 40% |",
+    mode: "runtime",
+    timestamp: "2026-12-21T00:00:00.000Z",
+    proposedActions: [{
+      id: "act-approve-1",
+      namespace: "milestones",
+      tool: "approve_milestone",
+      label: "Approve milestone",
+      requiresApproval: true,
+      input: { milestoneId: "ms-101" },
+    }],
+  });
+  (invokePrometeoTool as jest.Mock).mockRejectedValueOnce(new Error("Sin permisos para aprobar"));
+  const alertSpy = jest.spyOn(Alert, "alert").mockImplementation((_title, _msg, buttons) => {
+    const confirm = buttons?.find((button) => button.style !== "cancel");
+    confirm?.onPress?.();
+  });
+
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "ver hitos");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+
+  const approveBtn = await screen.findByTestId("prometeo-job-card-approve_milestone");
+  await fireEvent.press(approveBtn);
+
+  await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Approve milestone", "Sin permisos para aprobar"));
+  alertSpy.mockRestore();
 });

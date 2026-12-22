@@ -247,3 +247,12 @@ test("la web y el móvil pintan tarjetas sin quitar tabla, tema, acciones ni seg
   assert.equal(prometeoT("es", "prometeo.jobCards.aria"), "Tarjetas de obra");
   assert.equal(prometeoT("en", "prometeo.jobCards.kind.schedule"), "Schedule");
 });
+
+test("exportar PDF desde una tarjeta usa el título de la tarjeta y no la etiqueta del botón", () => {
+  const web = read("apps/web/components/ai/prometeo-job-cards.tsx");
+  const mobile = read("apps/mobile/src/prometeo/PrometeoJobCards.tsx");
+  assert.match(web, /onPdf\(card\.title\)/);
+  assert.match(mobile, /onPdf\(card\.title\)/);
+  assert.doesNotMatch(web, /onPdf\(action\.label\)/);
+  assert.doesNotMatch(mobile, /onPdf\(action\.label\)/);
+});
