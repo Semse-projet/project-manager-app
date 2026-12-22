@@ -1,6 +1,6 @@
 /**
  * Turnos previos que el cliente reenvía a Prometeo.
- * El servidor no conserva el texto de la conversación; sin esto cada pregunta llega sin contexto.
+ * El cliente reenvía los turnos recientes. El servidor también guarda la conversación para retomarla después.
  * Los topes coinciden con `PROMETEO_HISTORY_MAX_TURNS` y `PROMETEO_HISTORY_MAX_TURN_CHARS`.
  */
 

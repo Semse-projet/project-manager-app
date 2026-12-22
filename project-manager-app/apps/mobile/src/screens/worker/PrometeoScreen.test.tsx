@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { chatWithPrometeo, fetchPrometeoOperationalContext, listPrometeoMemories } from "../../api/prometeo";
+import { chatWithPrometeo, fetchPrometeoOperationalContext, getPrometeoConversation,
+  listPrometeoConversations, listPrometeoMemories } from "../../api/prometeo";
 import { fetchProfile } from "../../api/profile";
 import PrometeoScreen from "./PrometeoScreen";
 
@@ -8,6 +9,10 @@ jest.mock("../../api/prometeo", () => ({
   fetchPrometeoOperationalContext: jest.fn(),
   listPrometeoMemories: jest.fn(),
   deletePrometeoMemory: jest.fn(),
+  listPrometeoConversations: jest.fn(),
+  getPrometeoConversation: jest.fn(),
+  renamePrometeoConversation: jest.fn(),
+  deletePrometeoConversation: jest.fn(),
   submitPrometeoFeedback: jest.fn(),
   invokePrometeoTool: jest.fn(),
   approvePrometeoToolInvocation: jest.fn(),
@@ -35,6 +40,7 @@ beforeEach(() => {
   (fetchProfile as jest.Mock).mockResolvedValue({ displayName: "Samuel" });
   (fetchPrometeoOperationalContext as jest.Mock).mockResolvedValue({});
   (listPrometeoMemories as jest.Mock).mockResolvedValue({ memories: [] });
+  (listPrometeoConversations as jest.Mock).mockResolvedValue({ conversations: [] });
   (chatWithPrometeo as jest.Mock)
     .mockResolvedValueOnce({ threadId: "thr-1", agentId: "prometeo", response: "Primera respuesta", mode: "runtime", timestamp: "2026-12-21T00:00:00.000Z" })
     .mockResolvedValueOnce({ threadId: "thr-1", agentId: "prometeo", response: "Segunda respuesta", mode: "runtime", timestamp: "2026-12-21T00:01:00.000Z" });
@@ -77,4 +83,52 @@ it("pinta burbujas, deja el compositor abajo y reenvía historial con threadId",
   }));
   expect(screen.getByText("Segunda respuesta")).toBeTruthy();
   expect(screen.getAllByLabelText("Helpful")).toHaveLength(2);
+});
+
+it("no pisa una conversación nueva si el usuario envía antes de terminar la auto-restauración y oculta IDs internos en el historial", async () => {
+  let resolveList!: (value: { conversations: Array<{ id: string; title: string; projectId: string | null; createdAt: string; updatedAt: string }> }) => void;
+  (listPrometeoConversations as jest.Mock).mockReturnValueOnce(new Promise((resolve) => { resolveList = resolve; }));
+  (getPrometeoConversation as jest.Mock).mockResolvedValue({
+    conversation: {
+      id: "thr-old",
+      title: "Vieja",
+      projectId: "proj_demo_001",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:00.000Z",
+      messages: [{ id: "m-old", role: "assistant", content: "Mensaje viejo", at: 1 }],
+    },
+  });
+
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "mensaje nuevo");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByText("Primera respuesta")).toBeTruthy());
+
+  resolveList({
+    conversations: [{
+      id: "thr-old",
+      title: "Vieja",
+      projectId: "proj_demo_001",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:00.000Z",
+    }],
+  });
+
+  await waitFor(() => expect(screen.getByText("Primera respuesta")).toBeTruthy());
+  expect(screen.queryByText("Mensaje viejo")).toBeNull();
+
+  // Abrir historial y comprobar que no muestra el ID interno proj_demo_001
+  (listPrometeoConversations as jest.Mock).mockResolvedValueOnce({
+    conversations: [{
+      id: "thr-old",
+      title: "Vieja",
+      projectId: "proj_demo_001",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:00.000Z",
+    }],
+  });
+  await fireEvent.press(screen.getByText("View history"));
+  await waitFor(() => expect(screen.getByText("Vieja")).toBeTruthy());
+  expect(screen.queryByText(/proj_demo_001/)).toBeNull();
 });

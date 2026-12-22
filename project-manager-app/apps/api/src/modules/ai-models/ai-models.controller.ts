@@ -1,7 +1,10 @@
 import { PrometeoPilotChatBoundary } from "./prometeo-pilot-chat.guard.js";
 import { randomUUID } from "node:crypto";
-import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Optional, Param, Post, Query, Req } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Optional, Param, Patch, Post, Query, Req } from "@nestjs/common";
 import {
+  PROMETEO_HISTORY_MAX_TURN_CHARS,
+  PROMETEO_HISTORY_MAX_TURNS,
+  prometeoConversationRenameSchema,
   prometeoRequestSchema,
   prometeoResponseSchema,
   type PrometeoCitation,
@@ -53,6 +56,7 @@ import { deviceTypeContextLine, isTechnicalDrawingAttachment, presentPrometeoRep
 import { PrometeoFeedbackService } from "./feedback/prometeo-feedback.service.js";
 import { PrometeoMemoryService } from "./memory/prometeo-memory.service.js";
 import type { PrometeoMemoryKind } from "./memory/prometeo-memory.logic.js";
+import { PrometeoConversationService } from "./conversations/prometeo-conversation.service.js";
 import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 import { isRestrictedTenant } from "../../common/tenant-capability.js";
 
@@ -103,6 +107,7 @@ export class AiModelsController {
     @Optional() private readonly userMemory?: PrometeoMemoryService,
     @Optional() private readonly replyFeedback?: PrometeoFeedbackService,
     @Optional() private readonly technicalDrawings?: TechnicalDrawingChatService,
+    @Optional() private readonly conversations?: PrometeoConversationService,
   ) {}
 
   /**
@@ -435,6 +440,60 @@ export class AiModelsController {
     return ok(rid, { deleted: true });
   }
 
+  @Get("prometeo/conversations")
+  @RequirePermissions("agents:run:create")
+  async listPrometeoConversations(
+    @Req() req: { headers?: Record<string, unknown> },
+    @Query("q") query?: string,
+    @Query("projectId") projectId?: string,
+  ) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    const conversations = await this.requireConversations().list(
+      actor.tenantId,
+      actor.userId,
+      query,
+      projectId?.trim() || null,
+    );
+    return ok(rid, { conversations });
+  }
+
+  @Get("prometeo/conversations/:id")
+  @RequirePermissions("agents:run:create")
+  async getPrometeoConversation(@Req() req: { headers?: Record<string, unknown> }, @Param("id") id: string) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    const conversation = await this.requireConversations().get(actor.tenantId, actor.userId, id);
+    if (!conversation) throw new NotFoundException("conversation not found");
+    return ok(rid, { conversation });
+  }
+
+  @Patch("prometeo/conversations/:id")
+  @RequirePermissions("agents:run:create")
+  async renamePrometeoConversation(
+    @Req() req: { headers?: Record<string, unknown> },
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    const parsed = prometeoConversationRenameSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException("title is required");
+    const conversation = await this.requireConversations().rename(actor.tenantId, actor.userId, id, parsed.data.title);
+    if (!conversation) throw new NotFoundException("conversation not found");
+    return ok(rid, { conversation });
+  }
+
+  @Delete("prometeo/conversations/:id")
+  @RequirePermissions("agents:run:create")
+  async deletePrometeoConversation(@Req() req: { headers?: Record<string, unknown> }, @Param("id") id: string) {
+    const actor = resolveRequestContext(req);
+    const rid = resolveRequestId(req.headers ?? {});
+    const removed = await this.requireConversations().remove(actor.tenantId, actor.userId, id);
+    if (!removed) throw new NotFoundException("conversation not found");
+    return ok(rid, { deleted: true });
+  }
+
   @Post("prometeo/chat")
   @PrometeoPilotChatBoundary("local-chat")
   @RateLimitTier("ai")
@@ -450,9 +509,20 @@ export class AiModelsController {
     const agentId = typeof runtimeRequest.agentId === "string" && runtimeRequest.agentId.trim().length > 0
       ? runtimeRequest.agentId.trim()
       : "assistant";
-    const threadId = typeof runtimeRequest.threadId === "string" && runtimeRequest.threadId.trim().length > 0
+    const requestedThreadId = typeof runtimeRequest.threadId === "string" && runtimeRequest.threadId.trim().length > 0
       ? runtimeRequest.threadId.trim()
-      : randomUUID();
+      : "";
+    let threadId = requestedThreadId || randomUUID();
+    if (requestedThreadId && this.conversations) {
+      try {
+        if (await this.conversations.threadTakenByOther(actor.tenantId, actor.userId, requestedThreadId)) {
+          threadId = randomUUID();
+        }
+      } catch {
+        // Un fallo al comprobar el hilo no debe tumbar el chat.
+      }
+    }
+    const history = await this.resolveChatHistory(actor, requestedThreadId && threadId === requestedThreadId ? threadId : "", runtimeRequest.history);
 
     // AC-14: decide from the authenticated tenant before reading context or
     // invoking the decision layer, tools, memory, or the normal model router.
@@ -462,13 +532,16 @@ export class AiModelsController {
         throw new BadRequestException("Prometeo del piloto solo admite conversación de texto.");
       }
       const result = await this.gateway.generatePilotLocalChat(
-        plainText, normalizeConversationHistory(runtimeRequest.history),
+        plainText, history,
       );
       const response = prometeoResponseSchema.parse({ message: presentPrometeoReply(result.text) });
-      return ok(rid, {
-        ...response, threadId, agentId, response: response.message,
-        mode: "runtime", provider: "ollama", model: result.model, modelSlug: "ollama-local",
-        timestamp: new Date().toISOString(),
+      return this.persistAndOk(rid, actor, {
+        threadId, projectId, message, attachments: runtimeRequest.attachments,
+        envelope: {
+          ...response, threadId, agentId, response: response.message,
+          mode: "runtime", provider: "ollama", model: result.model, modelSlug: "ollama-local",
+          timestamp: new Date().toISOString(),
+        },
       });
     }
 
@@ -486,7 +559,6 @@ export class AiModelsController {
       roles: actor.roles,
       projectId,
     });
-    const history = normalizeConversationHistory(runtimeRequest.history);
     const routed = await this.routeAgentRequest({
       actor,
       message,
@@ -526,17 +598,20 @@ export class AiModelsController {
         routeReason: `${route.primaryAgent}: technical_drawing`,
         mode: "report",
       });
-      return ok(rid, this.buildPrometeoChatEnvelope({
-        threadId,
-        agentId,
-        mode: "report",
-        response: drawingReply.html,
-        route,
-        ctx,
-        runtimeRequest,
-        executionResults,
-        chatActions: [...chatActions, ...(drawingReply.saveAction ? [drawingReply.saveAction] : [])],
-      }));
+      return this.persistAndOk(rid, actor, {
+        threadId, projectId, message, attachments: runtimeRequest.attachments,
+        envelope: this.buildPrometeoChatEnvelope({
+          threadId,
+          agentId,
+          mode: "report",
+          response: drawingReply.html,
+          route,
+          ctx,
+          runtimeRequest,
+          executionResults,
+          chatActions: [...chatActions, ...(drawingReply.saveAction ? [drawingReply.saveAction] : [])],
+        }),
+      });
     }
 
     const NO_PROJECT_REQUIRED: string[] = ["operational_summary", "system_health", "developer_diagnostics", "budget_estimate", "unknown"];
@@ -563,17 +638,20 @@ export class AiModelsController {
         routeReason: `${route.primaryAgent}: no_project_selected`,
         mode: "context_only",
       });
-      return ok(rid, this.buildPrometeoChatEnvelope({
-        threadId,
-        agentId,
-        mode: "context_only",
-        response,
-        route,
-        ctx,
-        runtimeRequest,
-        executionResults,
-        chatActions,
-      }));
+      return this.persistAndOk(rid, actor, {
+        threadId, projectId, message, attachments: runtimeRequest.attachments,
+        envelope: this.buildPrometeoChatEnvelope({
+          threadId,
+          agentId,
+          mode: "context_only",
+          response,
+          route,
+          ctx,
+          runtimeRequest,
+          executionResults,
+          chatActions,
+        }),
+      });
     }
 
     if (intent === "operational_summary") {
@@ -592,17 +670,20 @@ export class AiModelsController {
         routeReason: `${route.primaryAgent}: operational_report`,
         mode: "report",
       });
-      return ok(rid, this.buildPrometeoChatEnvelope({
-        threadId,
-        agentId,
-        mode: "report",
-        response,
-        route,
-        ctx,
-        runtimeRequest,
-        executionResults,
-        chatActions,
-      }));
+      return this.persistAndOk(rid, actor, {
+        threadId, projectId, message, attachments: runtimeRequest.attachments,
+        envelope: this.buildPrometeoChatEnvelope({
+          threadId,
+          agentId,
+          mode: "report",
+          response,
+          route,
+          ctx,
+          runtimeRequest,
+          executionResults,
+          chatActions,
+        }),
+      });
     }
 
     if (intent === "budget_estimate") {
@@ -626,17 +707,20 @@ export class AiModelsController {
           mode: "report",
         });
 
-        return ok(rid, this.buildPrometeoChatEnvelope({
-          threadId,
-          agentId,
-          response: budgetResponse,
-          mode: "report",
-          route,
-          ctx,
-          runtimeRequest,
-          executionResults,
-        chatActions,
-        }));
+        return this.persistAndOk(rid, actor, {
+          threadId, projectId, message, attachments: runtimeRequest.attachments,
+          envelope: this.buildPrometeoChatEnvelope({
+            threadId,
+            agentId,
+            response: budgetResponse,
+            mode: "report",
+            route,
+            ctx,
+            runtimeRequest,
+            executionResults,
+            chatActions,
+          }),
+        });
       }
     }
 
@@ -657,17 +741,20 @@ export class AiModelsController {
           routeReason: `${route.primaryAgent}: project_management`,
           mode: "report",
         });
-        return ok(rid, this.buildPrometeoChatEnvelope({
-          threadId,
-          agentId,
-          mode: "report",
-          response: managed,
-          route,
-          ctx,
-          runtimeRequest,
-          executionResults,
-          chatActions,
-        }));
+        return this.persistAndOk(rid, actor, {
+          threadId, projectId, message, attachments: runtimeRequest.attachments,
+          envelope: this.buildPrometeoChatEnvelope({
+            threadId,
+            agentId,
+            mode: "report",
+            response: managed,
+            route,
+            ctx,
+            runtimeRequest,
+            executionResults,
+            chatActions,
+          }),
+        });
       }
     }
 
@@ -731,14 +818,17 @@ export class AiModelsController {
     });
     // Additive routing hint (Agent Router pilot). Clients may offer the
     // suggested capability (e.g. open Sense Vision); nothing runs from here.
-    return ok(rid, {
-      ...envelope,
-      routing: {
-        action: routed.decision.action,
-        confidence: routed.decision.confidence,
-        reasonCode: routed.decision.reasonCode,
-        source: routed.decision.source,
-        deterministicIntent: routed.deterministicIntent,
+    return this.persistAndOk(rid, actor, {
+      threadId, projectId, message, attachments: runtimeRequest.attachments,
+      envelope: {
+        ...envelope,
+        routing: {
+          action: routed.decision.action,
+          confidence: routed.decision.confidence,
+          reasonCode: routed.decision.reasonCode,
+          source: routed.decision.source,
+          deterministicIntent: routed.deterministicIntent,
+        },
       },
     });
   }
@@ -755,6 +845,61 @@ export class AiModelsController {
   private requireUserMemory(): PrometeoMemoryService {
     if (!this.userMemory) throw new BadRequestException("memory unavailable");
     return this.userMemory;
+  }
+
+  private requireConversations(): PrometeoConversationService {
+    if (!this.conversations) throw new BadRequestException("conversations unavailable");
+    return this.conversations;
+  }
+
+  private async resolveChatHistory(
+    actor: { tenantId: string; userId: string },
+    threadId: string,
+    rawHistory: unknown,
+  ) {
+    const history = normalizeConversationHistory(rawHistory);
+    if (history.length > 0 || !threadId || !this.conversations) return history;
+    try {
+      return normalizeConversationHistory(await this.conversations.historyForPrompt(
+        actor.tenantId,
+        actor.userId,
+        threadId,
+        PROMETEO_HISTORY_MAX_TURNS,
+        PROMETEO_HISTORY_MAX_TURN_CHARS,
+      ));
+    } catch {
+      return history;
+    }
+  }
+
+  private async persistAndOk<T extends { response?: string; message?: string }>(
+    rid: string,
+    actor: { tenantId: string; userId: string },
+    input: {
+      threadId: string;
+      projectId: string | null | undefined;
+      message: string;
+      attachments: Array<{ name?: string; type?: string }>;
+      envelope: T;
+    },
+  ) {
+    const assistantText = (input.envelope.response ?? input.envelope.message ?? "").trim();
+    if (this.conversations && assistantText) {
+      try {
+        await this.conversations.appendTurn({
+          tenantId: actor.tenantId,
+          userId: actor.userId,
+          threadId: input.threadId,
+          projectId: input.projectId ?? null,
+          userText: input.message,
+          assistantText,
+          attachments: input.attachments.map((attachment) => ({ name: attachment.name, type: attachment.type })),
+        });
+      } catch {
+        // El chat sigue aunque el historial no se pueda guardar.
+      }
+    }
+    return ok(rid, input.envelope);
   }
 
   private async captureUserMemory(

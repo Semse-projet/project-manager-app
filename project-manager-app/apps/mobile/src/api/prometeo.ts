@@ -79,6 +79,45 @@ export function deletePrometeoMemory(id: string): Promise<{ deleted: boolean }> 
   return apiFetch<{ deleted: boolean }>(`/v1/ai-models/prometeo/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
+export type PrometeoConversationMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  at: number;
+};
+
+export type PrometeoConversationSummary = {
+  id: string;
+  title: string;
+  projectId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PrometeoConversationDetail = PrometeoConversationSummary & {
+  messages: PrometeoConversationMessage[];
+};
+
+export function listPrometeoConversations(query?: string): Promise<{ conversations: PrometeoConversationSummary[] }> {
+  const suffix = query?.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
+  return apiFetch<{ conversations: PrometeoConversationSummary[] }>(`/v1/ai-models/prometeo/conversations${suffix}`);
+}
+
+export function getPrometeoConversation(id: string): Promise<{ conversation: PrometeoConversationDetail }> {
+  return apiFetch<{ conversation: PrometeoConversationDetail }>(`/v1/ai-models/prometeo/conversations/${encodeURIComponent(id)}`);
+}
+
+export function renamePrometeoConversation(id: string, title: string): Promise<{ conversation: PrometeoConversationSummary }> {
+  return apiFetch<{ conversation: PrometeoConversationSummary }>(`/v1/ai-models/prometeo/conversations/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ title }),
+  });
+}
+
+export function deletePrometeoConversation(id: string): Promise<{ deleted: boolean }> {
+  return apiFetch<{ deleted: boolean }>(`/v1/ai-models/prometeo/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 export type PrometeoContextCounts = {
   jobs?: {
     waitingProposals?: number;

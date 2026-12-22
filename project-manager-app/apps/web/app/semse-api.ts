@@ -2654,6 +2654,46 @@ export async function deletePrometeoMemory(id: string): Promise<{ deleted: boole
   return fetchSemse<{ deleted: boolean }>(`/api/semse/prometeo/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
+export type PrometeoConversationMessageView = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  at: number;
+  attachments?: Array<{ name?: string; type?: string }>;
+};
+
+export type PrometeoConversationSummary = {
+  id: string;
+  title: string;
+  projectId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PrometeoConversationDetail = PrometeoConversationSummary & {
+  messages: PrometeoConversationMessageView[];
+};
+
+export async function fetchPrometeoConversations(query?: string, projectId?: string | null): Promise<{ conversations: PrometeoConversationSummary[] }> {
+  const params = new URLSearchParams();
+  if (query?.trim()) params.set("q", query.trim());
+  if (projectId) params.set("projectId", projectId);
+  const suffix = params.size > 0 ? `?${params.toString()}` : "";
+  return fetchSemse<{ conversations: PrometeoConversationSummary[] }>(`/api/semse/prometeo/conversations${suffix}`);
+}
+
+export async function fetchPrometeoConversation(id: string): Promise<{ conversation: PrometeoConversationDetail }> {
+  return fetchSemse<{ conversation: PrometeoConversationDetail }>(`/api/semse/prometeo/conversations/${encodeURIComponent(id)}`);
+}
+
+export async function renamePrometeoConversation(id: string, title: string): Promise<{ conversation: PrometeoConversationSummary }> {
+  return patchSemse<{ conversation: PrometeoConversationSummary }>(`/api/semse/prometeo/conversations/${encodeURIComponent(id)}`, { title });
+}
+
+export async function deletePrometeoConversation(id: string): Promise<{ deleted: boolean }> {
+  return fetchSemse<{ deleted: boolean }>(`/api/semse/prometeo/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 export async function fetchPrometeoToolRegistry(): Promise<{ generatedAt: string; tools: PrometeoToolDescriptor[] }> {
   return fetchSemse<{ generatedAt: string; tools: PrometeoToolDescriptor[] }>("/api/semse/prometeo/tools");
 }

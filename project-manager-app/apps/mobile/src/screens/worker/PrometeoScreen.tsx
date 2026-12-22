@@ -32,13 +32,18 @@ import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
   approvePrometeoToolInvocation,
   chatWithPrometeo,
+  deletePrometeoConversation,
   deletePrometeoMemory,
   fetchPrometeoOperationalContext,
+  getPrometeoConversation,
   invokePrometeoTool,
+  listPrometeoConversations,
   listPrometeoMemories,
+  renamePrometeoConversation,
   submitPrometeoFeedback,
   uploadPrometeoAttachment,
   type PrometeoChatAction,
+  type PrometeoConversationSummary,
   type PrometeoMemory,
 } from "../../api/prometeo";
 import { fetchProfile, updateAssistantPreferences } from "../../api/profile";
@@ -75,6 +80,16 @@ export default function PrometeoScreen({ navigation, route }: Props) {
   const [memoryLoadError, setMemoryLoadError] = useState(false);
   const [memoryDeleting, setMemoryDeleting] = useState(false);
   const [memoryStatus, setMemoryStatus] = useState<"deleted" | "deleteError" | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoadError, setHistoryLoadError] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [historyStatus, setHistoryStatus] = useState<"deleted" | "renamed" | "error" | null>(null);
+  const [conversations, setConversations] = useState<PrometeoConversationSummary[] | null>(null);
+  const [renameDraft, setRenameDraft] = useState<{ id: string; title: string } | null>(null);
+  const restoredHistory = useRef(false);
+  const userTouchedConversation = useRef(false);
   const recapVersion = useRef(0);
   const [chips, setChips] = useState<string[]>(() => suggestionsFromContext({}, lang));
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
@@ -157,6 +172,27 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     return () => { recapVersion.current++; };
   }, [lang]);
   useEffect(() => {
+    if (restoredHistory.current) return;
+    restoredHistory.current = true;
+    void listPrometeoConversations()
+      .then(async (data) => {
+        if (userTouchedConversation.current) return;
+        const latest = data.conversations?.[0];
+        if (!latest) return;
+        const detail = await getPrometeoConversation(latest.id);
+        if (userTouchedConversation.current) return;
+        setThreadId(detail.conversation.id);
+        if (detail.conversation.projectId) setActiveProjectId(detail.conversation.projectId);
+        setTurns(detail.conversation.messages.map((item) => ({
+          id: item.id,
+          role: item.role,
+          text: item.content,
+          at: item.at,
+        })));
+      })
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
     const prompt = route.params?.prompt;
     if (!prompt) return;
     setMessage(prompt);
@@ -193,8 +229,93 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     }
   };
 
+  const reloadHistory = async (query = historyQuery) => {
+    setHistoryOpen(true);
+    setHistoryLoading(true);
+    setHistoryLoadError(false);
+    try {
+      setConversations((await listPrometeoConversations(query)).conversations ?? []);
+    } catch {
+      setHistoryLoadError(true);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+  const startNewConversation = () => {
+    userTouchedConversation.current = true;
+    setTurns([]);
+    setThreadId(undefined);
+    setMessage("");
+    setAttachments([]);
+    setError(null);
+    setRenameDraft(null);
+  };
+  const openConversation = async (id: string) => {
+    userTouchedConversation.current = true;
+    setHistoryBusy(true);
+    setHistoryStatus(null);
+    try {
+      const detail = await getPrometeoConversation(id);
+      setThreadId(detail.conversation.id);
+      if (detail.conversation.projectId) setActiveProjectId(detail.conversation.projectId);
+      setTurns(detail.conversation.messages.map((item) => ({
+        id: item.id,
+        role: item.role,
+        text: item.content,
+        at: item.at,
+      })));
+      setHistoryOpen(false);
+    } catch {
+      setHistoryStatus("error");
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+  const confirmDeleteConversation = (id: string) => {
+    Alert.alert(t("prometeo.history.delete"), t("prometeo.history.deleteConfirm"), [
+      { text: t("prometeo.history.cancel"), style: "cancel" },
+      {
+        text: t("prometeo.history.delete"),
+        style: "destructive",
+        onPress: () => { void removeConversation(id); },
+      },
+    ]);
+  };
+  const removeConversation = async (id: string) => {
+    setHistoryBusy(true);
+    setHistoryStatus(null);
+    try {
+      const result = await deletePrometeoConversation(id);
+      if (!result.deleted) throw new Error("Conversation not deleted");
+      if (threadId === id) startNewConversation();
+      setHistoryStatus("deleted");
+      await reloadHistory(historyQuery);
+    } catch {
+      setHistoryStatus("error");
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+  const saveRename = async () => {
+    const trimmed = renameDraft?.title.trim();
+    if (!renameDraft || !trimmed) return;
+    setHistoryBusy(true);
+    setHistoryStatus(null);
+    try {
+      await renamePrometeoConversation(renameDraft.id, trimmed);
+      setRenameDraft(null);
+      setHistoryStatus("renamed");
+      await reloadHistory(historyQuery);
+    } catch {
+      setHistoryStatus("error");
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
   const sendText = async (trimmed: string, projectId = activeProjectId, outgoing = attachments) => {
     if ((!trimmed && outgoing.length === 0) || loading) return;
+    userTouchedConversation.current = true;
     if (trimmed && preferenceChangeFromMessage(trimmed)) {
       setPendingPreference(preferenceChangeFromMessage(trimmed));
       setPreferenceNotice(null);
@@ -369,6 +490,70 @@ export default function PrometeoScreen({ navigation, route }: Props) {
               </Pressable>
             </View>
           )) : null}
+        </View>
+        <View style={styles.hero}>
+          <Text style={styles.sectionLabel}>{t("prometeo.history.title")}</Text>
+          <Text style={styles.subtitle}>{t("prometeo.history.hint")}</Text>
+          <Pressable accessibilityRole="button" disabled={historyLoading || historyBusy} onPress={() => historyOpen ? setHistoryOpen(false) : void reloadHistory()}>
+            <Text style={styles.link}>{historyOpen ? t("prometeo.history.hide") : t("prometeo.history.show")}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" onPress={startNewConversation}>
+            <Text style={styles.link}>{t("prometeo.history.new")}</Text>
+          </Pressable>
+          {historyOpen ? (
+            <>
+              <TextInput
+                accessibilityLabel={t("prometeo.history.search")}
+                value={historyQuery}
+                onChangeText={setHistoryQuery}
+                placeholder={t("prometeo.history.search")}
+                placeholderTextColor={theme.colors.muted}
+                style={styles.comment}
+              />
+              <Pressable accessibilityRole="button" disabled={historyLoading || historyBusy} onPress={() => void reloadHistory(historyQuery)}>
+                <Text style={styles.link}>{t("prometeo.history.searchAction")}</Text>
+              </Pressable>
+              {historyLoading ? <ActivityIndicator /> : null}
+              {historyLoadError ? <Text accessibilityRole="alert" style={styles.error}>{t("prometeo.history.loadError")}</Text> : null}
+              {historyStatus ? <Text accessibilityLiveRegion="polite" style={historyStatus === "error" ? styles.error : styles.subtitle}>{historyStatus === "deleted" ? t("prometeo.history.deleted") : historyStatus === "renamed" ? t("prometeo.history.renamed") : t("prometeo.history.error")}</Text> : null}
+              {!historyLoading && !historyLoadError && conversations?.length === 0 ? <Text style={styles.subtitle}>{t("prometeo.history.empty")}</Text> : null}
+              {conversations?.map((conversation) => (
+                <View key={conversation.id} style={styles.memoryRow}>
+                  <Pressable accessibilityRole="button" disabled={historyBusy} onPress={() => void openConversation(conversation.id)}>
+                    <Text style={styles.body}>{conversation.title}</Text>
+                  </Pressable>
+                  <Text style={styles.subtitle}>
+                    {new Date(conversation.updatedAt).toLocaleString(lang)}
+                    {(() => {
+                      const label = conversation.projectId ? jobOptions.find((job) => job.id === conversation.projectId)?.title : undefined;
+                      return label ? ` · ${label}` : "";
+                    })()}
+                  </Text>
+                  <Pressable accessibilityRole="button" disabled={historyBusy} onPress={() => setRenameDraft({ id: conversation.id, title: conversation.title })}>
+                    <Text style={styles.link}>{t("prometeo.history.rename")}</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" disabled={historyBusy} onPress={() => confirmDeleteConversation(conversation.id)}>
+                    <Text style={styles.link}>{t("prometeo.history.delete")}</Text>
+                  </Pressable>
+                </View>
+              ))}
+              {renameDraft ? (
+                <View style={styles.memoryRow}>
+                  <TextInput
+                    accessibilityLabel={t("prometeo.history.renamePrompt")}
+                    value={renameDraft.title}
+                    onChangeText={(title) => setRenameDraft({ id: renameDraft.id, title })}
+                    placeholder={t("prometeo.history.renamePrompt")}
+                    placeholderTextColor={theme.colors.muted}
+                    style={styles.comment}
+                  />
+                  <Pressable accessibilityRole="button" disabled={historyBusy} onPress={() => void saveRename()}>
+                    <Text style={styles.link}>{t("prometeo.history.rename")}</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+            </>
+          ) : null}
         </View>
         {turns.map((turn) => turn.role === "user" ? (
           <View key={turn.id} style={styles.userRow}>

@@ -37,6 +37,8 @@ import {
   approvePrometeoToolInvocation,
   fetchPrometeoOperationalContext,
   fetchPrometeoMemories,
+  fetchPrometeoConversation,
+  fetchPrometeoConversations,
   fetchMyProfile,
   assistantPublishJob,
   updateMyProfile,
@@ -44,6 +46,7 @@ import {
   type AssistantPublishJobResponse,
   type PrometeoAttachment,
   type PrometeoChatResponse,
+  type PrometeoConversationDetail,
   type PrometeoOperationalContext,
   type PrometeoRouteView,
 } from "../../app/semse-api";
@@ -51,6 +54,7 @@ import { useAgentPanelState, type PanelAgentId } from "./agent-panel-state";
 import { DraftPreviewCard } from "./draft-preview-card";
 import { PrometeoReplyActions, PrometeoReplyActionsSlot } from "./prometeo-reply-actions";
 import { PrometeoMemoryPanel } from "./prometeo-memory-panel";
+import { PrometeoHistoryPanel } from "./prometeo-history-panel";
 import { trackProductEvent } from "@/lib/product-intelligence";
 import { buildChatHistory } from "@/lib/prometeo-widget-chat";
 import { safeChatRoute, toChatActionViews, type ChatActionView } from "@/lib/prometeo-chat-actions";
@@ -745,7 +749,12 @@ function useAgentChat(
   const [publishJobDraft, setPublishJobDraft] = useState<AssistantPublishJobResponse | null>(null);
   const [publishJobSessionId, setPublishJobSessionId] = useState<string | null>(null);
 
+  const primedChat = useRef(false);
   useEffect(() => {
+    if (!primedChat.current) {
+      primedChat.current = true;
+      return;
+    }
     setMessages([buildWelcomeMessage(activeAgent, t)]);
     setLastReplyMeta(null);
     setPublishJobDraft(null);
@@ -894,7 +903,21 @@ function useAgentChat(
     setPublishJobSessionId(null);
   }, [activeAgent, t, setActiveConversationId]);
 
-  return { messages, thinking, sendMessage, clearHistory, settleAppear, lastReplyMeta, publishJobDraft };
+  const restoreConversation = useCallback((conversation: PrometeoConversationDetail) => {
+    setActiveConversationId(conversation.id);
+    setLastReplyMeta(null);
+    setPublishJobDraft(null);
+    setPublishJobSessionId(null);
+    setMessages(conversation.messages.map((message) => ({
+      id: message.id,
+      role: message.role,
+      content: message.content,
+      agentId: activeAgent,
+      ts: message.at || Date.now(),
+    })));
+  }, [activeAgent, setActiveConversationId]);
+
+  return { messages, thinking, sendMessage, clearHistory, restoreConversation, settleAppear, lastReplyMeta, publishJobDraft };
 }
 
 // ── Componente principal ──────────────────────────────────────
@@ -956,7 +979,7 @@ export function AgentChatPanel() {
   const { language, t } = useLanguage();
   const { user } = useCurrentUser();
   const [accountName, setAccountName] = useState<string | undefined>(undefined);
-  const { messages, thinking, sendMessage, clearHistory, settleAppear, lastReplyMeta, publishJobDraft } = useAgentChat(
+  const { messages, thinking, sendMessage: sendChatMessage, clearHistory, restoreConversation, settleAppear, lastReplyMeta, publishJobDraft } = useAgentChat(
     activeAgent,
     activeConversationId,
     effectiveProjectId,
@@ -965,6 +988,11 @@ export function AgentChatPanel() {
     language === "en" ? "en" : "es",
     t,
   );
+  const userTouchedConversation = useRef(false);
+  const sendMessage: typeof sendChatMessage = (...args) => {
+    userTouchedConversation.current = true;
+    return sendChatMessage(...args);
+  };
   useEffect(() => {
     const last = messages[messages.length - 1];
     if (last?.role === "user" || last?.pending) followTranscript.current = true;
@@ -1162,6 +1190,23 @@ export function AgentChatPanel() {
     return () => { recapVersion.current++; };
   }, [isOpen, effectiveProjectId, language]);
 
+  const restoredHistory = useRef(false);
+  useEffect(() => {
+    if (!isOpen || restoredHistory.current || activeConversationId) return;
+    restoredHistory.current = true;
+    void fetchPrometeoConversations()
+      .then(async (data) => {
+        if (userTouchedConversation.current) return;
+        const latest = data.conversations?.[0];
+        if (!latest) return;
+        const detail = await fetchPrometeoConversation(latest.id);
+        if (userTouchedConversation.current) return;
+        restoreConversation(detail.conversation);
+        if (detail.conversation.projectId) setSelectedProjectId(detail.conversation.projectId);
+      })
+      .catch(() => undefined);
+  }, [activeConversationId, isOpen, restoreConversation, setSelectedProjectId]);
+
   const clearMemoryRecap = useCallback(() => {
     recapVersion.current++;
     setSessionRecap(null);
@@ -1239,6 +1284,7 @@ export function AgentChatPanel() {
   async function handleSend() {
     const trimmed = input.trim();
     if ((!trimmed && attachmentDrafts.length === 0) || thinking || isUploading) return;
+    userTouchedConversation.current = true;
     const preference = attachmentDrafts.length === 0 ? preferenceChangeFromMessage(trimmed) : null;
     if (preference) {
       setPendingPreference(preference);
@@ -1319,6 +1365,7 @@ export function AgentChatPanel() {
 
   function switchAgent(id: AgentId) {
     if (thinking || isUploading) return;
+    userTouchedConversation.current = true;
     setSelectedAgentId(id);
     clearHistory();
     setInput("");
@@ -1490,6 +1537,21 @@ export function AgentChatPanel() {
             {t("prometeo.memory.privacy")}
           </p>
           <PrometeoMemoryPanel onDeleted={clearMemoryRecap} />
+          <PrometeoHistoryPanel
+            activeId={activeConversationId}
+            projectTitle={(projectId) => {
+              if (!projectId) return "";
+              if (project?.id === projectId && project.title) return project.title;
+              return knownJobs.find((job) => job.id === projectId)?.title ?? "";
+            }}
+            onOpen={(conversation) => {
+              userTouchedConversation.current = true;
+              restoreConversation(conversation);
+              if (conversation.projectId) setSelectedProjectId(conversation.projectId);
+            }}
+            onNew={() => { userTouchedConversation.current = true; clearHistory(); setInput(""); clearAttachmentDrafts(); }}
+            onDeletedActive={() => { userTouchedConversation.current = true; clearHistory(); setInput(""); clearAttachmentDrafts(); }}
+          />
 
           {/* Messages area */}
           <div

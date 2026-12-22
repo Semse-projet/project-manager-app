@@ -88,6 +88,10 @@ de Production Health las verifica junto con las nueve páginas `/modules/*`.
 
 ## Prometeo
 - `POST /v1/ai-models/prometeo/chat` (acepta `PrometeoRequest` multimodal legacy-compatible)
+- `GET /v1/ai-models/prometeo/conversations` (historial del usuario firmado; `q` y `projectId` opcionales)
+- `GET /v1/ai-models/prometeo/conversations/:id`
+- `PATCH /v1/ai-models/prometeo/conversations/:id` (renombrar)
+- `DELETE /v1/ai-models/prometeo/conversations/:id`
 - `GET /v1/prometeo/tools`
 - `POST /v1/prometeo/tools/invoke` (F2: despacha por `descriptor.mode` — lectura ejecuta directo; escritura evalúa `evaluatePrometeoToolPolicy` y, si `approvalPolicy` no es `none`, crea una `PrometeoProposedAction` en vez de ejecutar)
 - `POST /v1/prometeo/tools/invocations/:id/approve` (F2-C/D: aprueba una `PrometeoProposedAction` — `OPS_ADMIN` siempre, o el actor proponente solo si `approvalPolicy: "confirm"`; ejecuta el efecto real y persiste `resultJson`)
