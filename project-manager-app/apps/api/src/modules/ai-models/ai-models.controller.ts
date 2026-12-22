@@ -523,19 +523,10 @@ export class AiModelsController {
       }
     }
     const ownedThreadId = requestedThreadId && threadId === requestedThreadId ? threadId : "";
-    if (runtimeRequest.replaceStoredHistory && Array.isArray(runtimeRequest.replaceStoredMessages) && ownedThreadId && this.conversations) {
-      try {
-        await this.conversations.replaceMessages({
-          tenantId: actor.tenantId,
-          userId: actor.userId,
-          threadId: ownedThreadId,
-          messages: runtimeRequest.replaceStoredMessages,
-        });
-      } catch {
-        // El chat sigue aunque el historial guardado no se pueda reescribir.
-      }
-    }
-    const history = await this.resolveChatHistory(actor, ownedThreadId, runtimeRequest.history);
+    const replaceStoredMessages = runtimeRequest.replaceStoredHistory && Array.isArray(runtimeRequest.replaceStoredMessages) && ownedThreadId
+      ? runtimeRequest.replaceStoredMessages
+      : undefined;
+    const history = await this.resolveChatHistory(actor, ownedThreadId, runtimeRequest.history, runtimeRequest.replaceStoredHistory === true);
 
     // AC-14: decide from the authenticated tenant before reading context or
     // invoking the decision layer, tools, memory, or the normal model router.
@@ -549,7 +540,7 @@ export class AiModelsController {
       );
       const response = prometeoResponseSchema.parse({ message: presentPrometeoReply(result.text) });
       return this.persistAndOk(rid, actor, {
-        threadId, projectId, message, attachments: runtimeRequest.attachments,
+        threadId, projectId, message, attachments: runtimeRequest.attachments, replaceStoredMessages,
         envelope: {
           ...response, threadId, agentId, response: response.message,
           mode: "runtime", provider: "ollama", model: result.model, modelSlug: "ollama-local",
@@ -612,7 +603,7 @@ export class AiModelsController {
         mode: "report",
       });
       return this.persistAndOk(rid, actor, {
-        threadId, projectId, message, attachments: runtimeRequest.attachments,
+        threadId, projectId, message, attachments: runtimeRequest.attachments, replaceStoredMessages,
         envelope: this.buildPrometeoChatEnvelope({
           threadId,
           agentId,
@@ -652,7 +643,7 @@ export class AiModelsController {
         mode: "context_only",
       });
       return this.persistAndOk(rid, actor, {
-        threadId, projectId, message, attachments: runtimeRequest.attachments,
+        threadId, projectId, message, attachments: runtimeRequest.attachments, replaceStoredMessages,
         envelope: this.buildPrometeoChatEnvelope({
           threadId,
           agentId,
@@ -684,7 +675,7 @@ export class AiModelsController {
         mode: "report",
       });
       return this.persistAndOk(rid, actor, {
-        threadId, projectId, message, attachments: runtimeRequest.attachments,
+        threadId, projectId, message, attachments: runtimeRequest.attachments, replaceStoredMessages,
         envelope: this.buildPrometeoChatEnvelope({
           threadId,
           agentId,
@@ -721,7 +712,7 @@ export class AiModelsController {
         });
 
         return this.persistAndOk(rid, actor, {
-          threadId, projectId, message, attachments: runtimeRequest.attachments,
+          threadId, projectId, message, attachments: runtimeRequest.attachments, replaceStoredMessages,
           envelope: this.buildPrometeoChatEnvelope({
             threadId,
             agentId,
@@ -755,7 +746,7 @@ export class AiModelsController {
           mode: "report",
         });
         return this.persistAndOk(rid, actor, {
-          threadId, projectId, message, attachments: runtimeRequest.attachments,
+          threadId, projectId, message, attachments: runtimeRequest.attachments, replaceStoredMessages,
           envelope: this.buildPrometeoChatEnvelope({
             threadId,
             agentId,
@@ -832,7 +823,7 @@ export class AiModelsController {
     // Additive routing hint (Agent Router pilot). Clients may offer the
     // suggested capability (e.g. open Sense Vision); nothing runs from here.
     return this.persistAndOk(rid, actor, {
-      threadId, projectId, message, attachments: runtimeRequest.attachments,
+      threadId, projectId, message, attachments: runtimeRequest.attachments, replaceStoredMessages,
       envelope: {
         ...envelope,
         routing: {
@@ -869,9 +860,10 @@ export class AiModelsController {
     actor: { tenantId: string; userId: string },
     threadId: string,
     rawHistory: unknown,
+    replaceStoredHistory = false,
   ) {
     const history = normalizeConversationHistory(rawHistory);
-    if (history.length > 0 || !threadId || !this.conversations) return history;
+    if (replaceStoredHistory || history.length > 0 || !threadId || !this.conversations) return history;
     try {
       return normalizeConversationHistory(await this.conversations.historyForPrompt(
         actor.tenantId,
@@ -893,12 +885,21 @@ export class AiModelsController {
       projectId: string | null | undefined;
       message: string;
       attachments: Array<{ name?: string; type?: string }>;
+      replaceStoredMessages?: Array<{ role: "user" | "assistant"; content: string }>;
       envelope: T;
     },
   ) {
     const assistantText = (input.envelope.response ?? input.envelope.message ?? "").trim();
     if (this.conversations && assistantText) {
       try {
+        if (input.replaceStoredMessages) {
+          await this.conversations.replaceMessages({
+            tenantId: actor.tenantId,
+            userId: actor.userId,
+            threadId: input.threadId,
+            messages: input.replaceStoredMessages,
+          });
+        }
         await this.conversations.appendTurn({
           tenantId: actor.tenantId,
           userId: actor.userId,
