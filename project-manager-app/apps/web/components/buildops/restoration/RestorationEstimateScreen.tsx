@@ -101,6 +101,7 @@ export function RestorationEstimateScreen({ access, writes }: { access: Access; 
   const [result, setResult] = useState<EstimateResult | null>(null);
   const [calcError, setCalcError] = useState<ScreenError | null>(null);
   const [computedFrom, setComputedFrom] = useState<string | null>(null);
+  const [askedQuestions, setAskedQuestions] = useState<EstimateResult["questions"]>([]);
 
   const [plan, setPlan] = useState<PlanDraft>(INITIAL_PLAN);
   const [planTouched, setPlanTouched] = useState(false);
@@ -117,7 +118,10 @@ export function RestorationEstimateScreen({ access, writes }: { access: Access; 
   useEffect(() => { docsRef.current = docs; }, [docs]);
   useEffect(() => () => docsRef.current.forEach((d) => URL.revokeObjectURL(d.url)), []);
 
-  const answers = useMemo(() => answersFrom(result?.questions ?? [], typedAnswers), [result, typedAnswers]);
+  // Answers come from every question asked so far, not only the latest result: once a question is answered
+  // the server stops asking it, and dropping its answer would make the next estimate different (and the
+  // screen permanently "changed") without the professional touching anything.
+  const answers = useMemo(() => answersFrom(askedQuestions, typedAnswers), [askedQuestions, typedAnswers]);
   const errors: FieldErrors = useMemo(() => validateEstimate(lines, crew), [lines, crew]);
   const planErrors = useMemo(() => validatePlan(plan), [plan]);
   const currentKey = useMemo(() => (Object.keys(errors).length ? null : JSON.stringify(estimateBody(lines, crew, answers))), [errors, lines, crew, answers]);
@@ -195,7 +199,9 @@ export function RestorationEstimateScreen({ access, writes }: { access: Access; 
     setSubmitted(true);
     const first = Object.keys(errors)[0];
     if (first) {
-      document.getElementById(first === "lines" ? "lines-error" : first === "crew" ? "crew-error" : first)?.focus();
+      // The messages only render once submitted is true: wait one frame so the first one exists.
+      const target = first === "lines" ? "lines-error" : first === "crew" ? "crew-error" : first;
+      requestAnimationFrame(() => document.getElementById(target)?.focus());
       return;
     }
     if (calc === "loading") return;
@@ -211,6 +217,7 @@ export function RestorationEstimateScreen({ access, writes }: { access: Access; 
       return;
     }
     setResult(res.data);
+    setAskedQuestions((seen) => [...seen.filter((q) => !res.data.questions.some((n) => n.id === q.id)), ...res.data.questions]);
     setComputedFrom(key);
     setCalc("ready");
     requestAnimationFrame(() => resultRef.current?.focus());
@@ -257,7 +264,7 @@ export function RestorationEstimateScreen({ access, writes }: { access: Access; 
   function startOver() {
     docs.forEach((d) => URL.revokeObjectURL(d.url));
     setDocs([]); setLines([]); setCrew(INITIAL_CREW); setTypedAnswers({}); setTouched(new Set()); setSubmitted(false);
-    setCalc("idle"); setResult(null); setCalcError(null); setComputedFrom(null);
+    setCalc("idle"); setResult(null); setCalcError(null); setComputedFrom(null); setAskedQuestions([]);
     setPlan(INITIAL_PLAN); setPlanTouched(false); setSave("idle"); setSaveError(null); setSaved(null); setRateHint(null);
     window.scrollTo({ top: 0 });
   }

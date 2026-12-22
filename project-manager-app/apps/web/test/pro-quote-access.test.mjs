@@ -52,3 +52,9 @@ test("no lab architecture remains in the entry or the screen: no localhost, ifra
     assert.doesNotMatch(src, /localhost|127\.0\.0\.1|<iframe|usr_worker_001|demo1234|4817/, file);
   }
 });
+
+test("the entry redirects with a relative Location, never one built from the request host", () => {
+  const src = readFileSync(new URL("../app/cotizador/profesional/route.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /NextResponse\.redirect|new URL\([^)]*req\.url/);
+  assert.match(src, /Location: location/);
+});

@@ -76,8 +76,9 @@ export function EstimateResultView({ lang, result, hints = [], typedAnswers, onA
         </Card>
       ) : null}
 
-      <Card as="section" className="grid gap-3" aria-label={es ? "Plan, estimación y tope" : "Plan, estimate and cap"}>
-        <h3 className="text-base font-semibold text-ink">{es ? "Tres valores distintos" : "Three separate values"}</h3>
+      {/* A plain section: Card does not forward aria attributes, and this region needs its name. */}
+      <section aria-labelledby="three-values" className="grid gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+        <h3 id="three-values" className="text-base font-semibold text-ink">{es ? "Plan, estimación y tope" : "Plan, estimate and cap"}</h3>
         <dl className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-lg border border-[var(--border)] p-3">
             <dt className="text-xs text-muted">{es ? "Tu plan" : "Your plan"}</dt>
@@ -108,7 +109,7 @@ export function EstimateResultView({ lang, result, hints = [], typedAnswers, onA
             ) : <p className="text-muted">{es ? "Escribe el precio por día para ver el margen." : "Enter the daily price to see the margin."}</p>}
           </div>
         ) : null}
-      </Card>
+      </section>
 
       <Card as="section" className="grid gap-3">
         <h3 className="text-base font-semibold text-ink">{es ? "Escenarios" : "Scenarios"}</h3>

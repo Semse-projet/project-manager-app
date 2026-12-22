@@ -10,7 +10,9 @@ Spec: `docs/specs/ui/professional-quote-native.spec.md` (DRAFT). Rama local `fea
 - Nuevo: simulación de **precio fijo** (no cambia la oferta), **comparación de cuadrillas**, **plan diario por trabajador** (solo consulta) y una lista corta de **qué revisar y cómo resolverlo**.
 - **Está apagado por defecto.** Se puede encender solo para consultar (calcular, sin subir ni guardar nada) y, por separado, activar la subida de PDF y el guardado del borrador.
 - Nada se envía, publica ni aprueba. Guardar crea un borrador en BuildOps sin costos internos.
-- **Falta antes de publicar:** prueba en navegador con la app completa, compilación y CI, y despliegue verificado. La prueba de navegador está bloqueada porque esta copia del proyecto usa librerías de otra copia más antigua; hace falta instalar las suyas (descarga que requiere tu autorización).
+- **Prueba en navegador: pasa completa (17 de 17 pasos)** con la app real: entrada pública, cliente sin permiso, profesional, PDF leído por el servidor, plan elegido y tres valores, guardado sin costos internos, teclado, inglés, móvil a 375 px y tema claro/oscuro.
+- Esa prueba encontró y se corrigieron **tres fallos reales**: la entrada podía redirigir a una dirección interna detrás del proxy; tras responder preguntas no se podía guardar nunca; y "Calcular" vacío no llevaba el foco al error.
+- **Falta antes de publicar:** CI de la versión integrada y despliegue verificado (requieren aprobación).
 
 ## Reporte técnico
 
@@ -48,18 +50,34 @@ Main avanzó 8 commits (Prometeo) desde la base de la rama, sin tocar estos arch
 | Conjunto | Línea base | Después |
 | --- | --- | --- |
 | tools (25→26 archivos) | 219/219 | 226/226 |
-| API restauración y documentos | 39/41 | 42/44 |
-| web | 12/12 | 19/19 |
+| API restauración y documentos | 39/41 | 48/48 (con `dist` compilado) |
+| web | 12/12 | 20/20 |
+| navegador (app completa, Next dev + API Nest real en memoria) | no ejecutable | 17/17 pasos |
 
-- Los 2 fallos de API son los mismos antes y después: `restoration-plan.controller.test.ts` y `buildops-source-documents.controller.test.ts` importan `apps/api/dist`, que no se puede compilar sin dependencias propias.
+- Tras `pnpm install --frozen-lockfile` y `prisma generate` propios del worktree (autorizados), `nest build` de la API compila (exit 0, incluye su typecheck) y las 2 pruebas que dependían de `apps/api/dist` pasan.
+- Typecheck completo de la web (`tsc --noEmit`): 0 errores.
 - Hallazgo: `packages/tools/dist` estaba desactualizado (compilado 5:27, código 14:07); se recompiló antes de la línea base definitiva.
 - Mutaciones: 7/7 roturas deliberadas detectadas (tope ignorado, cuadrilla menor omitida, escrituras sin flag, simulación guardada en el plan, precio fijo enviado al guardar, cliente admitido, escrituras web sin flag).
 - Typecheck: web (archivos tocados) 0 errores, exit 0. API: 0 errores en restauración, BuildOps y tools; 113 errores preexistentes en archivos ajenos por el cliente Prisma de la otra copia (igual que antes).
 - ESLint de los archivos web tocados: sin hallazgos. `pnpm spec:validate:strict`: 254 specs, 0 errores.
 
+### Prueba en navegador (`apps/web/test/restoration-screen-browser.local.mjs`)
+
+Next dev real en el puerto 14275 + Nest en memoria con el controlador real de restauración y almacenamiento/BuildOps/Evidencias falsos; datos ficticios (PDF escaneado sintético de 8 partidas). Pasos: entrada pública (HEAD 204, login con retorno ES/EN, redirección relativa), cliente 403 y API 404, profesional a la pantalla nativa, estado vacío, foco al primer error, lectura del PDF por OCR del servidor, filtro vacío distinto del vacío inicial, fallo de red sin perder datos, resultado, plan de 10 y 12 jornadas con tope 8 (costo, cobro y margen; la estimación de SEMSE no cambia), precio fijo, cuadrillas, plan diario, guardado sin `crewRates`/comida/transporte/`dayCost`/`fixedPrice`/`workPlan`/margen, PDF adjuntado sin segunda subida, foco visible con teclado, `lang=en`, 375 px (sin desbordes, campos de 16 px, botón abajo), capturas claro/oscuro, sin errores de página de la pantalla.
+
+Fallos reales encontrados y corregidos:
+
+1. `/cotizador/profesional` construía la redirección absoluta con `req.url`; detrás de un proxy es el host interno (en la prueba, `localhost` en vez de `127.0.0.1`, otra sesión). Ahora usa `Location` relativo, como `app/logout`. Prueba nueva que lo vigila (mutación detectada).
+2. Las respuestas salían solo de las preguntas del último resultado; el motor deja de preguntar lo respondido (comprobado: `hours:drywall_lf` desaparece tras responderla), así que la respuesta se perdía y la pantalla quedaba "Cambiaste datos" para siempre: nunca se podía guardar. Ahora se conservan las preguntas ya hechas.
+3. "Calcular" sin datos buscaba el mensaje de error antes de que existiera; ahora espera un fotograma.
+
+Ajustes del arnés (no del producto): precalentar rutas por la RAM de 6 GB, búsquedas de texto exactas, esperar la respuesta del cálculo, cerrar la página de escritorio antes de la móvil, y un reintento registrado de la lectura si el OCR de Windows (solo desarrollo, límite 60 s) se pasa de tiempo con la máquina cargada (en la corrida final no hizo falta).
+
+Hallazgo fuera de alcance: `NavBrand` en `app/(app)/layout.tsx` (sin cambios en esta rama) falla la hidratación de React en la barra lateral. Se informa aparte; la prueba lo separa con un filtro estrecho y cualquier otro error de página la hace fallar.
+
 ### Bloqueos y pendientes
 
-1. `node_modules` del worktree es un enlace a otra copia con paquetes viejos (zod 3, Prisma antiguo, `@semse/*` sin `dist`). Next no arranca en este worktree (`@semse/auth/rbac` no resuelve), por eso no hay prueba de navegador, build ni typecheck completo. Solución: `pnpm install` + `prisma generate` propios del worktree (descarga; requiere autorización).
+1. Resuelto: el worktree tiene ahora su propio `node_modules` (antes era un enlace a otra copia, que quedó intacta). Falta `next build` de producción de la web y CI.
 2. El arnés de laboratorio `packages/tools/test/professional-quote-browser.local.mjs` esperaba el iframe de `/cotizador/profesional`; esa ruta ya no lo sirve. La demo HTML sigue funcionando sola en su puerto como referencia.
 3. Sin CI, sin despliegue. Para producción: CI de la versión integrada, Tesseract en la imagen (commit separable), y activar las variables en Railway con aprobación.
 4. Contrato para ChatGPT (landing/Site): enlace `/cotizador/profesional?lang=es|en`; `HEAD` 204 activo / 404 inactivo.

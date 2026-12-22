@@ -25,9 +25,12 @@ export async function GET(req: NextRequest) {
   const session = cookie ? await decodeSession(cookie) : null;
   const entry = proQuoteEntry({ env: process.env, lang: req.nextUrl.searchParams.get("lang"), roles: session ? session.roles : null });
   if (entry.kind === "off") return new NextResponse(null, { status: 404, headers: noStore });
-  if (entry.kind === "login") return NextResponse.redirect(new URL(entry.location, req.url), { status: 307, headers: noStore });
+  // Relative Location, as in app/logout: behind a proxy req.url carries the internal host, and an
+  // absolute redirect built from it would send the visitor to an address that is not the app's.
+  const redirectTo = (location: string) => new NextResponse(null, { status: 307, headers: { ...noStore, Location: location } });
+  if (entry.kind === "login") return redirectTo(entry.location);
   if (entry.kind === "open") {
-    const res = NextResponse.redirect(new URL(entry.location, req.url), { status: 307, headers: noStore });
+    const res = redirectTo(entry.location);
     // The app renders in the language the visitor chose on the landing.
     res.headers.append("Set-Cookie", languageCookie(entry.lang, req.nextUrl.protocol === "https:"));
     return res;
