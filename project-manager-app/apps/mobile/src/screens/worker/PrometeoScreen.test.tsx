@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { chatWithPrometeo, fetchPrometeoOperationalContext, listPrometeoConversations, listPrometeoMemories } from "../../api/prometeo";
+import { chatWithPrometeo, fetchPrometeoOperationalContext, getPrometeoConversation,
+  listPrometeoConversations, listPrometeoMemories } from "../../api/prometeo";
 import { fetchProfile } from "../../api/profile";
 import PrometeoScreen from "./PrometeoScreen";
 
@@ -82,4 +83,52 @@ it("pinta burbujas, deja el compositor abajo y reenvía historial con threadId",
   }));
   expect(screen.getByText("Segunda respuesta")).toBeTruthy();
   expect(screen.getAllByLabelText("Helpful")).toHaveLength(2);
+});
+
+it("no pisa una conversación nueva si el usuario envía antes de terminar la auto-restauración y oculta IDs internos en el historial", async () => {
+  let resolveList!: (value: { conversations: Array<{ id: string; title: string; projectId: string | null; createdAt: string; updatedAt: string }> }) => void;
+  (listPrometeoConversations as jest.Mock).mockReturnValueOnce(new Promise((resolve) => { resolveList = resolve; }));
+  (getPrometeoConversation as jest.Mock).mockResolvedValue({
+    conversation: {
+      id: "thr-old",
+      title: "Vieja",
+      projectId: "proj_demo_001",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:00.000Z",
+      messages: [{ id: "m-old", role: "assistant", content: "Mensaje viejo", at: 1 }],
+    },
+  });
+
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "mensaje nuevo");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByText("Primera respuesta")).toBeTruthy());
+
+  resolveList({
+    conversations: [{
+      id: "thr-old",
+      title: "Vieja",
+      projectId: "proj_demo_001",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:00.000Z",
+    }],
+  });
+
+  await waitFor(() => expect(screen.getByText("Primera respuesta")).toBeTruthy());
+  expect(screen.queryByText("Mensaje viejo")).toBeNull();
+
+  // Abrir historial y comprobar que no muestra el ID interno proj_demo_001
+  (listPrometeoConversations as jest.Mock).mockResolvedValueOnce({
+    conversations: [{
+      id: "thr-old",
+      title: "Vieja",
+      projectId: "proj_demo_001",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:00.000Z",
+    }],
+  });
+  await fireEvent.press(screen.getByText("View history"));
+  await waitFor(() => expect(screen.getByText("Vieja")).toBeTruthy());
+  expect(screen.queryByText(/proj_demo_001/)).toBeNull();
 });
