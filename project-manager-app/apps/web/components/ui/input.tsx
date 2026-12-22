@@ -9,6 +9,8 @@ type InputProps = InputHTMLAttributes<HTMLInputElement> & {
 
 export function Input({ label, error, hint, className, id, ...props }: InputProps) {
   const inputId = id ?? label?.toLowerCase().replace(/\s+/g, "-");
+  // The message under the field is read with it; callers may still pass their own aria-describedby.
+  const noteId = inputId && (error || hint) ? `${inputId}-note` : undefined;
   return (
     <div className="grid gap-1.5">
       {label ? (
@@ -29,13 +31,15 @@ export function Input({ label, error, hint, className, id, ...props }: InputProp
           error && "border-red-500/40 focus:border-red-500",
           className
         )}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={noteId}
         {...props}
       />
       {hint && !error ? (
-        <p className="text-xs text-muted">{hint}</p>
+        <p id={noteId} className="text-xs text-muted">{hint}</p>
       ) : null}
       {error ? (
-        <p className="text-xs text-[var(--error)]">{error}</p>
+        <p id={noteId} className="text-xs text-[var(--error)]">{error}</p>
       ) : null}
     </div>
   );
@@ -49,6 +53,7 @@ type TextareaProps = TextareaHTMLAttributes<HTMLTextAreaElement> & {
 
 export function Textarea({ label, error, hint, className, id, ...props }: TextareaProps) {
   const inputId = id ?? label?.toLowerCase().replace(/\s+/g, "-");
+  const noteId = inputId && (error || hint) ? `${inputId}-note` : undefined;
   return (
     <div className="grid gap-1.5">
       {label ? (
@@ -69,13 +74,15 @@ export function Textarea({ label, error, hint, className, id, ...props }: Textar
           error && "border-red-500/40",
           className
         )}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={noteId}
         {...props}
       />
       {hint && !error ? (
-        <p className="text-xs text-muted">{hint}</p>
+        <p id={noteId} className="text-xs text-muted">{hint}</p>
       ) : null}
       {error ? (
-        <p className="text-xs text-[var(--error)]">{error}</p>
+        <p id={noteId} className="text-xs text-[var(--error)]">{error}</p>
       ) : null}
     </div>
   );
