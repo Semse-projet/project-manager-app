@@ -10,7 +10,7 @@ Spec: `docs/specs/ui/professional-quote-native.spec.md` (DRAFT). Rama local `fea
 - Nuevo: simulación de **precio fijo** (no cambia la oferta), **comparación de cuadrillas**, **plan diario por trabajador** (solo consulta) y una lista corta de **qué revisar y cómo resolverlo**.
 - **Está apagado por defecto.** Se puede encender solo para consultar (calcular, sin subir ni guardar nada) y, por separado, activar la subida de PDF y el guardado del borrador.
 - Nada se envía, publica ni aprueba. Guardar crea un borrador en BuildOps sin costos internos.
-- **Prueba en navegador: pasa completa (17 de 17 pasos)** con la app real: entrada pública, cliente sin permiso, profesional, PDF leído por el servidor, plan elegido y tres valores, guardado sin costos internos, teclado, inglés, móvil a 375 px y tema claro/oscuro.
+- **Prueba en navegador: pasa completa (16 de 16 pasos)** con la app real: entrada pública, cliente sin permiso, profesional, PDF leído por el servidor, plan elegido y tres valores, guardado sin costos internos, teclado, inglés, móvil a 375 px y tema claro/oscuro.
 - Esa prueba encontró y se corrigieron **tres fallos reales**: la entrada podía redirigir a una dirección interna detrás del proxy; tras responder preguntas no se podía guardar nunca; y "Calcular" vacío no llevaba el foco al error.
 - **Falta antes de publicar:** CI de la versión integrada y despliegue verificado (requieren aprobación).
 
@@ -26,7 +26,7 @@ Spec: `docs/specs/ui/professional-quote-native.spec.md` (DRAFT). Rama local `fea
 | Gate API/web | solo `NODE_ENV` dev/test + flag local | `SEMSE_PRO_QUOTE_ENABLED` (consulta) y `SEMSE_PRO_QUOTE_WRITES` (escrituras); atajo local intacto |
 | Escrituras (plans, scan, source-documents) | mismo gate que el cálculo | gate propio de escrituras |
 
-Main avanzó 8 commits (Prometeo) desde la base de la rama, sin tocar estos archivos. PR #1330 (doc) sigue en borrador. PR abiertos relacionados por tema: #1314/#1315 (intake multioficio): no tocan estos archivos.
+Main (`30c2af00`) va 9 commits por delante de la base de la rama; ningún archivo cambió en ambos lados y la fusión de ensayo (`git merge-tree`, sin escribir nada) no da conflictos. La versión ya fusionada no se ha probado: eso le toca al CI. PR #1330 (doc) sigue en borrador. PR abiertos relacionados por tema: #1314/#1315 (intake multioficio): no tocan estos archivos.
 
 ### Commits de esta sesión
 
@@ -52,7 +52,7 @@ Main avanzó 8 commits (Prometeo) desde la base de la rama, sin tocar estos arch
 | tools (25→26 archivos) | 219/219 | 226/226 |
 | API restauración y documentos | 39/41 | 48/48 (con `dist` compilado) |
 | web | 12/12 | 20/20 |
-| navegador (app completa, Next dev + API Nest real en memoria) | no ejecutable | 17/17 pasos |
+| navegador (app completa, Next dev + API Nest real en memoria) | no ejecutable | 16/16 pasos |
 
 - Tras `pnpm install --frozen-lockfile` y `prisma generate` propios del worktree (autorizados), `nest build` de la API compila (exit 0, incluye su typecheck) y las 2 pruebas que dependían de `apps/api/dist` pasan.
 - Typecheck completo de la web (`tsc --noEmit`): 0 errores.
@@ -73,7 +73,7 @@ Fallos reales encontrados y corregidos:
 
 Ajustes del arnés (no del producto): precalentar rutas por la RAM de 6 GB, búsquedas de texto exactas, esperar la respuesta del cálculo, cerrar la página de escritorio antes de la móvil, y un reintento registrado de la lectura si el OCR de Windows (solo desarrollo, límite 60 s) se pasa de tiempo con la máquina cargada (en la corrida final no hizo falta).
 
-Hallazgo fuera de alcance: `NavBrand` en `app/(app)/layout.tsx` (sin cambios en esta rama) falla la hidratación de React en la barra lateral. Se informa aparte; la prueba lo separa con un filtro estrecho y cualquier otro error de página la hace fallar.
+Hallazgo fuera de alcance: `app/(app)/layout.tsx` (sin cambios en esta rama) falla la hidratación de React. Causa, por lectura del código: `useAppRole()` lee `document.cookie` durante el render; en el servidor no existe y devuelve `client`, y en el navegador devuelve `worker` o `admin`. Afecta a las rutas neutras como `/buildops/...`: el servidor pinta el menú de Cliente y React lo rehace. No se corrigió. La prueba lo separa con un filtro estrecho y cualquier otro error de página la hace fallar.
 
 ### Bloqueos y pendientes
 
