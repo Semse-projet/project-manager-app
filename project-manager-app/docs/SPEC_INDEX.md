@@ -332,6 +332,7 @@ retroactiva.
 | [ui.project-twin-3d](specs/ui/project-twin-3d.spec.md) | ui | APPROVED | COMPLETE | NOT_RUN | UNMERGED | NOT_DEPLOYED | INACTIVE | medium | yes | 2026-12-02 |
 | [ui.prometeo-html-theme](specs/ui/prometeo-html-theme.spec.md) | ui | APPROVED | COMPLETE | NOT_RUN | UNMERGED | NOT_DEPLOYED | INACTIVE | low | yes | 2026-12-20 |
 | [ui.prometeo-mascot-3d](specs/ui/prometeo-mascot-3d.spec.md) | ui | APPROVED | COMPLETE | PASS | MERGED | DEPLOYED | ACTIVE | medium | yes | 2026-10-05 |
+| [ui.prometeo-mobile-chat](specs/ui/prometeo-mobile-chat.spec.md) | ui | APPROVED | COMPLETE | NOT_RUN | UNMERGED | NOT_DEPLOYED | INACTIVE | medium | yes | 2026-12-21 |
 | [ui.prometeo-multimodal-workspace-p3a](specs/ui/prometeo-multimodal-workspace.spec.md) | ui | IMPLEMENTED | legacy | legacy | legacy | legacy | legacy | medium | yes | 2026-07-16 |
 | [ui.prometeo-pdf-copy-i18n](specs/ui/prometeo-pdf-copy-i18n.spec.md) | ui | APPROVED | COMPLETE | NOT_RUN | UNMERGED | NOT_DEPLOYED | INACTIVE | low | yes | 2026-12-20 |
 | [ui.prometeo-smooth-reply](specs/ui/prometeo-smooth-reply.spec.md) | ui | APPROVED | COMPLETE | NOT_RUN | UNMERGED | NOT_DEPLOYED | INACTIVE | low | yes | 2026-12-20 |

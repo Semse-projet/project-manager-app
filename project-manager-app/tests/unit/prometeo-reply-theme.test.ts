@@ -38,7 +38,9 @@ test("la plantilla de producto conserva Arial y los hex claros para PDF y copia"
   assert.match(message, /blocksToEmailHtml/);
   assert.doesNotMatch(message, /themePrometeoReplyStyle/);
   const mobile = read("apps/mobile/src/screens/worker/PrometeoScreen.tsx");
+  const mobileReply = read("apps/mobile/src/prometeo/PrometeoReplyView.tsx");
   assert.doesNotMatch(mobile, /PROMETEO_REPLY_THEME_CSS/);
+  assert.match(mobileReply, /nativePrometeoStyle/);
 });
 
 test("el render web mapea la plantilla a tokens y no reescribe el HTML", () => {
