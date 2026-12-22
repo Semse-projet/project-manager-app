@@ -7,6 +7,7 @@ import { Badge, Button, Card, FeedbackBanner, Input, MetricCardSkeleton, RowSkel
 import { useLanguage } from "@/lib/language-context";
 import {
   answersFrom,
+  reviewHints,
   errorFromStatus,
   estimateBody,
   INITIAL_CREW,
@@ -83,7 +84,7 @@ async function attachDocument(projectId: string, key: string, filename: string):
   return !("error" in attach);
 }
 
-export function RestorationEstimateScreen({ access }: { access: Access }) {
+export function RestorationEstimateScreen({ access, writes }: { access: Access; writes: boolean }) {
   const { language } = useLanguage();
   const lang = language === "en" ? "en" : "es";
   const es = lang === "es";
@@ -286,7 +287,7 @@ export function RestorationEstimateScreen({ access }: { access: Access }) {
             <ArrowLeft size={16} aria-hidden />
             {es ? "Proyectos" : "Projects"}
           </Link>
-          <Badge variant="warn">{es ? "Vista previa local" : "Local preview"}</Badge>
+          <Badge variant="warn">{writes ? (es ? "Borrador: nada se envía" : "Draft: nothing is sent") : (es ? "Modo consulta" : "Consultation mode")}</Badge>
         </div>
 
         <section className="grid gap-2">
@@ -296,7 +297,15 @@ export function RestorationEstimateScreen({ access }: { access: Access }) {
             : "From the scope document to an estimate with days, price, crew and open questions. It is saved as a draft plan: nothing is sent to the client from here."}</p>
         </section>
 
-        {/* 1. Documents */}
+        {/* 1. Documents (needs writes: the PDF is uploaded and read on the server) */}
+        {!writes ? (
+          <Card as="section" className="grid gap-2">
+            <h2 className="text-lg font-semibold text-ink">{es ? "1. Documento de alcance" : "1. Scope document"}</h2>
+            <p className="text-sm text-muted">{es
+              ? "En modo consulta no se suben ni se leen PDF y no se guarda nada. Pega las partidas en el paso 2 (CSV) o escríbelas."
+              : "In consultation mode no PDF is uploaded or read and nothing is saved. Paste the lines in step 2 (CSV) or type them."}</p>
+          </Card>
+        ) : (
         <Card as="section" className="grid gap-3">
           <h2 className="text-lg font-semibold text-ink">{es ? "1. Documento de alcance" : "1. Scope document"}</h2>
           <p className="text-sm text-muted">{es
@@ -356,6 +365,7 @@ export function RestorationEstimateScreen({ access }: { access: Access }) {
           ) : null}
           {docError ? <p role="alert" className="text-sm text-[var(--error)]">{docError}</p> : null}
         </Card>
+        )}
 
         {/* 2. Lines */}
         <Card as="section" className="grid gap-3">
@@ -419,6 +429,13 @@ export function RestorationEstimateScreen({ access }: { access: Access }) {
             {crewField("dailyRate", es ? "Precio por día para el cliente" : "Daily price for the client", es ? "Lo que cobras por cada día de trabajo." : "What you bill per workday.")}
             {crewField("dayLimit", es ? "Días aprobados por adelantado" : "Days approved in advance", es ? "Pasado este número, cada día necesita aprobación escrita." : "Past this number, each day needs written approval.")}
           </div>
+          <fieldset className="grid gap-3 border-t border-[var(--border)] pt-4">
+            <legend className="mb-2 text-[0.68rem] font-semibold uppercase tracking-widest text-muted">{es ? "Tu plan (opcional)" : "Your plan (optional)"}</legend>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {crewField("plannedDays", es ? "Jornadas que planeas" : "Days you plan to work", es ? "Se compara con la estimación de SEMSE y el tope; no los cambia." : "Compared with SEMSE's estimate and the cap; it does not change them.")}
+              {crewField("fixedPrice", es ? "Simular precio fijo" : "Simulate a fixed price", es ? "Solo para ver el margen por escenario. No cambia la oferta." : "Only to see the margin per scenario. It does not change the offer.")}
+            </div>
+          </fieldset>
           {rateHint && crew.dailyRate.trim() === "" ? (
             <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
               <span>{es ? `El documento indica ${money(rateHint.amount, lang)} por día (página ${rateHint.page}).` : `The document states ${money(rateHint.amount, lang)} per day (page ${rateHint.page}).`}</span>
@@ -468,13 +485,19 @@ export function RestorationEstimateScreen({ access }: { access: Access }) {
           ) : null}
           {result ? (
             <div className={stale || calc === "loading" ? "opacity-60" : undefined}>
-              <EstimateResultView lang={lang} result={result} typedAnswers={typedAnswers} onAnswer={(id, v) => setTypedAnswers((a) => ({ ...a, [id]: v }))} />
+              <EstimateResultView lang={lang} result={result} hints={reviewHints(result, lines)} typedAnswers={typedAnswers} onAnswer={(id, v) => setTypedAnswers((a) => ({ ...a, [id]: v }))} />
             </div>
           ) : null}
         </section>
 
-        {/* 5. Save */}
-        {result ? (
+        {/* 5. Save (needs writes) */}
+        {result && !writes ? (
+          <Card as="section" className="grid gap-1">
+            <h2 className="text-lg font-semibold text-ink">{es ? "5. Guardar" : "5. Save"}</h2>
+            <p className="text-sm text-muted">{es ? "Guardar el borrador en BuildOps no está activo todavía. Este cálculo no se guarda ni se envía." : "Saving the draft to BuildOps is not active yet. This calculation is not saved or sent."}</p>
+          </Card>
+        ) : null}
+        {result && writes ? (
           <Card as="section" className="grid gap-4">
             <div className="grid gap-1">
               <h2 className="text-lg font-semibold text-ink">{es ? "5. Guardar como plan borrador" : "5. Save as a draft plan"}</h2>

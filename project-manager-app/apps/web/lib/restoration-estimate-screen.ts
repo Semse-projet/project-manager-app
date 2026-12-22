@@ -26,6 +26,10 @@ export type CrewDraft = {
   transport: string;
   dailyRate: string;
   dayLimit: string;
+  /** Workdays the professional plans to use. Independent of SEMSE's estimate and of the cap. */
+  plannedDays: string;
+  /** Optional fixed price to simulate. Never changes the offer. */
+  fixedPrice: string;
 };
 
 export type PlanDraft = { title: string; clientName: string; location: string; description: string };
@@ -69,7 +73,7 @@ export function emptyLine(after?: DraftLine): DraftLine {
   return { id: newLineId(), item, page: after?.page ?? "1", description: "", quantity: "", unit: "", group: "", status: "included" };
 }
 
-export const INITIAL_CREW: CrewDraft = { crewRates: ["", ""], hoursPerDay: "8", meal: "0", transport: "0", dailyRate: "", dayLimit: "" };
+export const INITIAL_CREW: CrewDraft = { crewRates: ["", ""], hoursPerDay: "8", meal: "0", transport: "0", dailyRate: "", dayLimit: "", plannedDays: "", fixedPrice: "" };
 export const INITIAL_PLAN: PlanDraft = { title: "", clientName: "", location: "", description: "" };
 
 // ---------------------------------------------------------------- CSV import
@@ -154,6 +158,9 @@ export function validateEstimate(lines: DraftLine[], crew: CrewDraft): FieldErro
   if (!nonNegative(crew.transport)) e.transport = { es: "Escribe 0 si no hay transporte.", en: "Enter 0 if there is no transport." };
   if (crew.dailyRate.trim() !== "" && !positive(crew.dailyRate)) e.dailyRate = { es: "Precio por día mayor que 0, o déjalo vacío.", en: "Daily price above 0, or leave it empty." };
   if (crew.dayLimit.trim() !== "" && !(positive(crew.dayLimit) && Number.isInteger(num(crew.dayLimit)))) e.dayLimit = { es: "Número entero de días, o déjalo vacío.", en: "Whole number of days, or leave it empty." };
+  if (crew.plannedDays.trim() !== "" && !(positive(crew.plannedDays) && Number.isInteger(num(crew.plannedDays)) && num(crew.plannedDays) <= 365))
+    e.plannedDays = { es: "Días enteros de 1 a 365, o déjalo vacío.", en: "Whole days from 1 to 365, or leave it empty." };
+  if (crew.fixedPrice.trim() !== "" && !positive(crew.fixedPrice)) e.fixedPrice = { es: "Precio fijo mayor que 0, o déjalo vacío.", en: "Fixed price above 0, or leave it empty." };
   return e;
 }
 
@@ -185,12 +192,16 @@ export function estimateBody(lines: DraftLine[], crew: CrewDraft, answers: Answe
     transport: Number(crew.transport),
     dailyRate: opt(crew.dailyRate),
     dayLimit: opt(crew.dayLimit),
+    plannedDays: opt(crew.plannedDays),
+    fixedPrice: opt(crew.fixedPrice),
   };
 }
 
 export function planBody(lines: DraftLine[], crew: CrewDraft, answers: Answers, plan: PlanDraft) {
   const t = (s: string) => s.trim() || undefined;
-  return { ...estimateBody(lines, crew, answers), title: t(plan.title), clientName: t(plan.clientName), location: t(plan.location), description: t(plan.description) };
+  // The fixed price is a private simulation: it never travels with the plan.
+  const { fixedPrice: _simulationOnly, ...estimate } = estimateBody(lines, crew, answers);
+  return { ...estimate, title: t(plan.title), clientName: t(plan.clientName), location: t(plan.location), description: t(plan.description) };
 }
 
 // ---------------------------------------------------------------- result
@@ -212,7 +223,42 @@ export type EstimateResult = {
   hoursPerDay: number;
   questions: Question[];
   blockers: string[];
+  workPlan?: WorkPlan | null;
+  fixedPrice?: FixedPriceSimulation | null;
+  crewComparison?: CrewOption[];
+  plan?: PlanDay[];
 };
+
+/** The professional's chosen plan: cost of the planned days and what is billed up to the cap. */
+export type WorkPlan = { days: number; directCost: number; billedDays: number; unbilledDays: number; charge: number | null; margin: number | null };
+export type FixedPriceSimulation = { price: number; quotable: boolean; byScenario: { scenario: Scenario["name"]; days: number; cost: number; margin: number }[] };
+export type CrewOption = { crew: number; current: boolean; dayCost: number; days: { probable: number | null; conservative: number | null }; cost: { probable: number | null; conservative: number | null } };
+export type PlanTask = { activity: string; trade: string; zone: string; hours: number };
+export type PlanDay = { day: number; workers: { worker: string; hours: number; tasks: PlanTask[] }[]; unassigned?: { activity: string; zone: string; hours: number }[] };
+
+/**
+ * The three numbers the professional must never confuse, side by side: the days they chose, SEMSE's range,
+ * and the cap on billable days. Each is null when it was not given or cannot be computed.
+ */
+export function threeValues(r: EstimateResult) {
+  const s = summarize(r);
+  return { chosen: r.workPlan?.days ?? null, estimate: s.days, cap: r.dayLimit };
+}
+
+/** One short line per thing to review, saying how to resolve it. Shown above the questions. */
+export function reviewHints(r: EstimateResult, lines: DraftLine[]): Bilingual[] {
+  const out: Bilingual[] = [];
+  const doubtful = lines.filter((l) => l.doubts?.length).length;
+  if (doubtful) out.push({ es: `${doubtful} partida(s) con dudas de lectura: compáralas con el PDF y corrígelas en el paso 2.`, en: `${doubtful} line(s) with reading doubts: compare them with the PDF and fix them in step 2.` });
+  const unclassified = lines.filter((l) => l.status !== "excluded" && l.group === "").length;
+  if (unclassified) out.push({ es: `${unclassified} partida(s) sin grupo: elige el grupo para que entren al cálculo.`, en: `${unclassified} line(s) without a group: choose one so they count.` });
+  const noHours = r.activities.filter((a) => a.quantity > 0 && !NO_HOURS.has(a.status) && !(typeof a.hours === "number" && a.hours > 0)).length;
+  if (noHours) out.push({ es: `${noHours} actividad(es) sin rendimiento: responde las horas en las preguntas o márcalas como pendientes.`, en: `${noHours} activit(ies) without a work rate: answer the hours in the questions or leave them open.` });
+  if (r.counts.open) out.push({ es: `${r.counts.open} partida(s) pendientes: no suman hasta que las incluyas o excluyas.`, en: `${r.counts.open} open line(s): they do not count until you include or exclude them.` });
+  if (r.workPlan && r.workPlan.margin !== null && r.workPlan.margin < 0) out.push({ es: "Tu plan pierde dinero con el tope de cobro: reduce jornadas, ajusta la cuadrilla o negocia el tope.", en: "Your plan loses money with the billing cap: fewer days, a different crew, or a higher cap." });
+  if (r.workPlan && r.workPlan.unbilledDays > 0) out.push({ es: `${r.workPlan.unbilledDays} jornada(s) de tu plan superan el tope: no se cobran sin autorización previa por escrito.`, en: `${r.workPlan.unbilledDays} planned day(s) exceed the cap: not billed without prior written approval.` });
+  return out;
+}
 
 /** Activities that never need hours (same rule as the API's plan builder). */
 const NO_HOURS = new Set(["third_party", "pending_decision", "administrative"]);

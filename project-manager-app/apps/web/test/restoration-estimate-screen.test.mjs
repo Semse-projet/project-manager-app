@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  answersFrom, emptyLine, errorFromStatus, estimateBody, INITIAL_CREW, linesFromScan, missingForPlan, parseScopeCsv, planBody, scanSummary, summarize, validateEstimate, validatePlan,
+  answersFrom, emptyLine, errorFromStatus, estimateBody, INITIAL_CREW, reviewHints, threeValues, linesFromScan, missingForPlan, parseScopeCsv, planBody, scanSummary, summarize, validateEstimate, validatePlan,
 } from "../lib/restoration-estimate-screen.ts";
 import { buildRestorationPlan, RestorationPlanIncompleteError } from "../../api/src/modules/restoration-estimate/restoration-estimate-request.ts";
 
@@ -152,4 +152,42 @@ test("the read summary says what to check, in both languages", () => {
   assert.equal(es.length, 4);
   assert.match(es.join(" "), /2 página.*1 tienen una lectura dudosa.*2, 3.*tachadas/s);
   assert.match(en.join(" "), /Read 2 lines from 2 page.*Lines 2, 3 were not found/s);
+});
+const fictitiousLines = [
+  { id: "a", item: "1", page: "1", description: "Synthetic baseboard", quantity: "160", unit: "LF", group: "baseboard", status: "included" },
+  { id: "b", item: "2", page: "3", description: "Synthetic drywall", quantity: "35", unit: "LF", group: "drywall", status: "included", doubts: ["no_quantity"] },
+  { id: "c", item: "3", page: "8", description: "Excluded line", quantity: "1000", unit: "LF", group: "baseboard", status: "excluded" },
+];
+const fictitiousCrew = { crewRates: ["20", "20", "25"], hoursPerDay: "8", meal: "30", transport: "100", dailyRate: "910", dayLimit: "4", plannedDays: "6", fixedPrice: "4000" };
+
+test("chosen plan and fixed price: validated, sent to the estimate, and the fixed price never travels with the plan", () => {
+  assert.deepEqual(validateEstimate(fictitiousLines, fictitiousCrew), {});
+  const body = estimateBody(fictitiousLines, fictitiousCrew, {});
+  assert.equal(body.plannedDays, 6);
+  assert.equal(body.fixedPrice, 4000);
+  assert.equal(estimateBody(fictitiousLines, { ...fictitiousCrew, plannedDays: "", fixedPrice: "" }, {}).plannedDays, null);
+  const plan = planBody(fictitiousLines, fictitiousCrew, {}, { title: "Fictitious", clientName: "", location: "", description: "" });
+  assert.equal(plan.plannedDays, 6);
+  assert.equal("fixedPrice" in plan, false);
+  for (const plannedDays of ["0", "1.5", "366", "x"]) assert.ok(validateEstimate(fictitiousLines, { ...fictitiousCrew, plannedDays }).plannedDays, plannedDays);
+  for (const fixedPrice of ["0", "-5", "x"]) assert.ok(validateEstimate(fictitiousLines, { ...fictitiousCrew, fixedPrice }).fixedPrice, fixedPrice);
+});
+
+test("with the real engine: 6 planned days at $710 and $910 capped at 4 lose $620, and SEMSE's range is separate", async () => {
+  const { runRestorationEstimate } = await import("../../../packages/tools/dist/index.js");
+  const r = runRestorationEstimate(estimateBody(fictitiousLines, fictitiousCrew, {}));
+  assert.deepEqual(r.workPlan, { days: 6, directCost: 4260, billedDays: 4, unbilledDays: 2, charge: 3640, margin: -620 });
+  const three = threeValues(r);
+  assert.equal(three.chosen, 6);
+  assert.equal(three.cap, 4);
+  assert.deepEqual(three.estimate, summarize(r).days, "the estimate comes from SEMSE's scenarios, not from the plan");
+  const hints = reviewHints(r, fictitiousLines).map((h) => h.es).join(" | ");
+  assert.match(hints, /dudas de lectura/);
+  assert.match(hints, /sin rendimiento/);
+  assert.match(hints, /pierde dinero/);
+  assert.match(hints, /2 jornada\(s\) de tu plan superan el tope/);
+  for (const h of reviewHints(r, fictitiousLines)) { assert.ok(h.es.length < 140 && h.en.length < 140, "short"); assert.ok(h.en, "bilingual"); }
+  // Within the cap and profitable: no warning about the plan.
+  const fine = runRestorationEstimate(estimateBody(fictitiousLines, { ...fictitiousCrew, plannedDays: "4" }, {}));
+  assert.doesNotMatch(reviewHints(fine, fictitiousLines).map((h) => h.es).join(" "), /pierde dinero|superan el tope/);
 });

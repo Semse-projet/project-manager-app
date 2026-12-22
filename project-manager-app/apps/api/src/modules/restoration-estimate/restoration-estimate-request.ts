@@ -1,9 +1,11 @@
 /**
  * Request handling for POST v1/tools/restoration/estimate and POST v1/tools/restoration/plans, kept free of Nest so it can be tested alone.
  *
- * The route is a local-development preview: it answers only when NODE_ENV is development or test, the flag
- * SEMSE_LOCAL_RESTORATION_ESTIMATE is "1" and the caller has the PRO role. Anywhere else it behaves as if it
- * did not exist. It writes nothing and never publishes or approves anything.
+ * Activation (spec ui.professional-quote-native, section 4), always for the PRO role only:
+ *  - SEMSE_PRO_QUOTE_ENABLED=1 turns on the calculation in any environment (consultation: no writes);
+ *  - SEMSE_PRO_QUOTE_WRITES=1 on top of it also turns on PDF reading, saving the draft plan and attaching documents;
+ *  - SEMSE_LOCAL_RESTORATION_ESTIMATE=1 is the development shortcut for both, only with NODE_ENV development or test.
+ * Anywhere else the routes behave as if they did not exist. Nothing here publishes or approves anything.
  *
  * `documentEvidenceId` optionally links the estimate to its source PDF in the Evidence module, uploaded through
  * the existing Evidence flow. Access is decided by EvidenceService.detail, never here. The PDF is not opened:
@@ -19,10 +21,23 @@ export class RestorationEstimateUnavailableError extends Error {}
 export class RestorationEstimateInvalidError extends Error {}
 
 /** Only the fields the calculation understands are forwarded; anything else in the body is dropped. */
-const ALLOWED_FIELDS = ["lines", "answers", "crewRates", "hoursPerDay", "meal", "transport", "dailyRate", "dayLimit"] as const;
+const ALLOWED_FIELDS = ["lines", "answers", "crewRates", "hoursPerDay", "meal", "transport", "dailyRate", "dayLimit", "plannedDays", "fixedPrice"] as const;
 
-export function restorationEstimateEnabled(env: Env): boolean {
+export const PRO_QUOTE_FLAG = "SEMSE_PRO_QUOTE_ENABLED";
+export const PRO_QUOTE_WRITES_FLAG = "SEMSE_PRO_QUOTE_WRITES";
+
+function localPreview(env: Env): boolean {
   return (env.NODE_ENV === "development" || env.NODE_ENV === "test") && env[RESTORATION_ESTIMATE_FLAG] === "1";
+}
+
+/** The calculation (consultation). */
+export function restorationEstimateEnabled(env: Env): boolean {
+  return localPreview(env) || env[PRO_QUOTE_FLAG] === "1";
+}
+
+/** Uploading and reading PDFs, saving the draft plan and attaching documents. Never without the calculation. */
+export function restorationWritesEnabled(env: Env): boolean {
+  return localPreview(env) || (env[PRO_QUOTE_FLAG] === "1" && env[PRO_QUOTE_WRITES_FLAG] === "1");
 }
 
 export function handleRestorationEstimate(input: {
@@ -258,7 +273,7 @@ export async function prepareRestorationPlanRequest(input: {
   /** handleRestorationEstimateRequest, bound to the caller. */
   estimate: (body: unknown) => Promise<Record<string, unknown>>;
 }) {
-  if (!restorationEstimateEnabled(input.env) || !input.roles.includes("PRO")) throw new RestorationEstimateUnavailableError();
+  if (!restorationWritesEnabled(input.env) || !input.roles.includes("PRO")) throw new RestorationEstimateUnavailableError();
   const body = input.body;
   if (typeof body !== "object" || body === null || Array.isArray(body)) throw new RestorationEstimateInvalidError("The body must be a JSON object");
   const b = body as Record<string, unknown>;
@@ -281,7 +296,8 @@ export async function prepareRestorationPlanRequest(input: {
     riskScore: built.riskScore,
     sourceTool: RESTORATION_PLAN_TOOL,
     // Wages, meals and transport are left out on purpose: re-enter them to recalculate.
-    sourceToolInput: { lines, answers: b.answers ?? {}, hoursPerDay: b.hoursPerDay ?? null, dailyRate: b.dailyRate ?? null, dayLimit: b.dayLimit ?? null, crew: Array.isArray(b.crewRates) ? b.crewRates.length : null, documentSource: source },
+    // The chosen plan days are kept; the fixed-price simulation and the plan's cost and margin are not.
+    sourceToolInput: { lines, answers: b.answers ?? {}, hoursPerDay: b.hoursPerDay ?? null, dailyRate: b.dailyRate ?? null, dayLimit: b.dayLimit ?? null, plannedDays: b.plannedDays ?? null, crew: Array.isArray(b.crewRates) ? b.crewRates.length : null, documentSource: source },
     sourceToolResult: built.sourceToolResult,
   };
 }
@@ -310,7 +326,7 @@ export async function handleScopeScanRequest<T>(input: {
   read: (key: string) => Promise<Uint8Array>;
   scan: (pdf: Buffer) => Promise<T>;
 }): Promise<T> {
-  if (!restorationEstimateEnabled(input.env) || !input.roles.includes("PRO")) throw new RestorationEstimateUnavailableError();
+  if (!restorationWritesEnabled(input.env) || !input.roles.includes("PRO")) throw new RestorationEstimateUnavailableError();
   const key = (input.body as { key?: unknown } | null | undefined)?.key;
   if (!isTenantPdfKey(input.tenantId, key)) throw new RestorationEstimateInvalidError("key must be an uploaded PDF of this organization");
   const { exists, sizeBytes } = await input.stat(key);

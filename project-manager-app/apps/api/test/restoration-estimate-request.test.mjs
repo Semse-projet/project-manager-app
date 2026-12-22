@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { handleRestorationEstimate, handleRestorationEstimateRequest, RestorationDocumentNotFoundError, restorationEstimateEnabled, RestorationEstimateInvalidError, RestorationEstimateUnavailableError, RESTORATION_ESTIMATE_FLAG } from "../src/modules/restoration-estimate/restoration-estimate-request.ts";
+import { PRO_QUOTE_FLAG, PRO_QUOTE_WRITES_FLAG, restorationWritesEnabled, handleScopeScanRequest, prepareRestorationPlanRequest, handleRestorationEstimate, handleRestorationEstimateRequest, RestorationDocumentNotFoundError, restorationEstimateEnabled, RestorationEstimateInvalidError, RestorationEstimateUnavailableError, RESTORATION_ESTIMATE_FLAG } from "../src/modules/restoration-estimate/restoration-estimate-request.ts";
 import { runRestorationEstimate } from "../../../packages/tools/dist/index.js";
 
 const on = { NODE_ENV: "development", [RESTORATION_ESTIMATE_FLAG]: "1" };
@@ -32,6 +32,9 @@ test("only the fields the calculation understands are forwarded", () => {
   const { r, seen } = call({ body: { lines: [1], answers: {}, crewRates: [20], hoursPerDay: 8, meal: 1, transport: 2, dailyRate: 3, dayLimit: 4, tenantId: "t", orgId: "o", userId: "u", __proto__: { x: 1 }, extra: "no" } });
   assert.deepEqual(r(), { ok: true });
   assert.deepEqual(Object.keys(seen[0]).sort(), ["answers", "crewRates", "dailyRate", "dayLimit", "hoursPerDay", "lines", "meal", "transport"]);
+  const { r: r2, seen: seen2 } = call({ body: { lines: [1], plannedDays: 5, fixedPrice: 4000 } });
+  r2();
+  assert.deepEqual(seen2[0], { lines: [1], plannedDays: 5, fixedPrice: 4000 });
 });
 
 test("a body that is not a JSON object is rejected", () => {
@@ -107,4 +110,43 @@ test("evidence that is not a PDF document, or a bad id, is a 400 and nothing is 
     await assert.rejects(r, RestorationEstimateInvalidError);
     assert.equal(log.length, 0);
   }
+});
+
+test("production activation: the calculation needs SEMSE_PRO_QUOTE_ENABLED; writes also need SEMSE_PRO_QUOTE_WRITES", () => {
+  const prod = { NODE_ENV: "production" };
+  assert.equal(restorationEstimateEnabled({ ...prod, [PRO_QUOTE_FLAG]: "1" }), true);
+  assert.equal(restorationWritesEnabled({ ...prod, [PRO_QUOTE_FLAG]: "1" }), false, "consultation only");
+  assert.equal(restorationWritesEnabled({ ...prod, [PRO_QUOTE_WRITES_FLAG]: "1" }), false, "writes never without the calculation");
+  assert.equal(restorationWritesEnabled({ ...prod, [PRO_QUOTE_FLAG]: "1", [PRO_QUOTE_WRITES_FLAG]: "1" }), true);
+  for (const v of ["true", "0", "yes", ""]) assert.equal(restorationEstimateEnabled({ ...prod, [PRO_QUOTE_FLAG]: v }), false, v);
+  assert.equal(restorationEstimateEnabled(prod), false, "off by default");
+  assert.equal(restorationWritesEnabled(on), true, "the development shortcut keeps both");
+  assert.equal(restorationWritesEnabled({ NODE_ENV: "production", [RESTORATION_ESTIMATE_FLAG]: "1" }), false);
+  // Still PRO only with the production flag.
+  assert.throws(() => handleRestorationEstimate({ env: { ...prod, [PRO_QUOTE_FLAG]: "1" }, roles: ["CLIENT"], body: {}, run: () => ({}) }), RestorationEstimateUnavailableError);
+});
+
+test("in consultation mode, saving a plan and reading a PDF look absent and touch nothing", async () => {
+  const env = { NODE_ENV: "production", [PRO_QUOTE_FLAG]: "1" };
+  let touched = 0;
+  const touch = async () => { touched++; return {}; };
+  await assert.rejects(prepareRestorationPlanRequest({ env, roles: ["PRO"], body: { title: "x" }, estimate: touch }), RestorationEstimateUnavailableError);
+  await assert.rejects(handleScopeScanRequest({ env, roles: ["PRO"], tenantId: "t1", body: { key: "tenants/t1/evidence/a.pdf" }, stat: touch, read: touch, scan: touch }), RestorationEstimateUnavailableError);
+  assert.equal(touched, 0);
+  assert.deepEqual(handleRestorationEstimate({ env, roles: ["PRO"], body: { lines: [] }, run: () => ({ ok: true }) }), { ok: true }, "the calculation still answers");
+});
+
+test("the chosen plan and the fixed price reach the real calculation; the saved plan keeps the days, never the cost or the simulation", async () => {
+  const good = { ...bodyOf(golden[0].input), plannedDays: 5, fixedPrice: 4000 };
+  const out = handleRestorationEstimate({ env: on, roles: ["PRO"], body: good, run: runRestorationEstimate });
+  assert.equal(out.workPlan.days, 5);
+  assert.equal(out.fixedPrice.price, 4000);
+  assert.ok(out.crewComparison.length >= 2);
+  // A complete fictitious estimate (every included activity has hours) so the plan can be built.
+  const lines = [{ item: 1, page: 1, description: "Synthetic baseboard", quantity: 160, unit: "LF", group: "baseboard", status: "included" }];
+  const body = { title: "Fictitious", lines, crewRates: [20, 20, 25], hoursPerDay: 8, meal: 30, transport: 100, dailyRate: 910, dayLimit: 4, plannedDays: 5, fixedPrice: 4000 };
+  const plan = await prepareRestorationPlanRequest({ env: on, roles: ["PRO"], body, estimate: async (b) => ({ ...handleRestorationEstimate({ env: on, roles: ["PRO"], body: b, run: runRestorationEstimate }), source: null }) });
+  assert.equal(plan.sourceToolInput.plannedDays, 5);
+  const saved = JSON.stringify(plan);
+  for (const internal of ["fixedPrice", "workPlan", "crewComparison", "margin", "crewRates", "\"meal\"", "\"transport\"", "dayCost", "4000"]) assert.ok(!saved.includes(internal), internal + " must not be saved");
 });

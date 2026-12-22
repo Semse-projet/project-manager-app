@@ -39,7 +39,31 @@ export type RestorationEstimateInput = {
   dailyRate?: number | null;
   /** Optional: most workdays that can be billed. */
   dayLimit?: number | null;
+  /** Optional: workdays the professional plans to use. Independent of SEMSE's scenarios and of the cap. */
+  plannedDays?: number | null;
+  /** Optional: a fixed price to simulate per scenario. Never changes the daily billing or the plan. */
+  fixedPrice?: number | null;
 };
+
+const MAX_PLANNED_DAYS = 365;
+const MAX_FIXED_PRICE = 100_000_000;
+
+/**
+ * The single formula for the professional's chosen plan: cost of the planned days, billed days up to the cap,
+ * and the difference. In cents, so 0.1 × 3 is 0.3. Shared by the native screen and the professional draft.
+ */
+export function restorationPlanOutcome({ dayCost, plannedDays, dailyRate, dayLimit }: {
+  dayCost: number; plannedDays: number; dailyRate?: number | null; dayLimit?: number | null;
+}) {
+  const costCents = Math.round(dayCost * 100) * plannedDays;
+  const billedDays = dayLimit === undefined || dayLimit === null ? plannedDays : Math.min(plannedDays, dayLimit);
+  const chargeCents = dailyRate === undefined || dailyRate === null ? null : Math.round(dailyRate * 100) * billedDays;
+  return {
+    days: plannedDays, directCost: costCents / 100, billedDays, unbilledDays: plannedDays - billedDays,
+    charge: chargeCents === null ? null : chargeCents / 100,
+    margin: chargeCents === null ? null : (chargeCents - costCents) / 100,
+  };
+}
 
 const fail = (message: string): never => { throw new RangeError(message); };
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -118,17 +142,37 @@ export function runRestorationEstimate(input: RestorationEstimateInput) {
   if (!(finite(input.meal) && input.meal >= 0)) return fail("Comida por persona inválida");
   if (!(finite(input.transport) && input.transport >= 0)) return fail("Transporte inválido");
   const dailyRate = cleanOptional(input.dailyRate, "dailyRate"), dayLimit = cleanOptional(input.dayLimit, "dayLimit");
+  const plannedDays = cleanOptional(input.plannedDays, "plannedDays");
+  if (plannedDays !== undefined && !(Number.isSafeInteger(plannedDays) && plannedDays >= 1 && plannedDays <= MAX_PLANNED_DAYS))
+    fail(`plannedDays: usa días enteros de 1 a ${MAX_PLANNED_DAYS} / whole days 1-${MAX_PLANNED_DAYS}`);
+  const fixedPrice = cleanOptional(input.fixedPrice, "fixedPrice");
+  if (fixedPrice !== undefined && fixedPrice > MAX_FIXED_PRICE) fail("fixedPrice inválido / invalid");
 
-  const { lines, modes, waits } = prepareRestorationAnswers({ given, answers, rates, hoursPerDay, meal: input.meal, transport: input.transport });
+  const meal = input.meal, transport = input.transport;
+  const { lines, modes, waits } = prepareRestorationAnswers({ given, answers, rates, hoursPerDay, meal, transport });
   const dayCost = modes.dailyCost.total;
+  const simulate = (m: typeof modes, crewSize: number, s: ScenarioName) => simulateSchedule({ activities: m.activities, scenario: s, contingencyRate: DEFAULT_POLICY.contingency[s], crewSize, hoursPerDay, dailyCost: m.dailyCost.total, assumedWaitMinutes: waits });
   const schedules: Partial<Record<ScenarioName, ReturnType<typeof simulateSchedule>>> = {};
   const scheduleDays: Partial<Record<ScenarioName, number>> = {};
   if (modes.scenarios.length) for (const s of SCENARIOS) {
-    const sch = simulateSchedule({ activities: modes.activities, scenario: s, contingencyRate: DEFAULT_POLICY.contingency[s], crewSize: rates.length, hoursPerDay, dailyCost: dayCost, assumedWaitMinutes: waits });
+    const sch = simulate(modes, rates.length, s);
     schedules[s] = sch; scheduleDays[s] = sch.paidDays;
   }
   const probable = schedules.probable;
-  const pricing = comparePricing({ modes, scheduleDays, dailyRate, dayLimit });
+  const pricing = comparePricing({ modes, scheduleDays, dailyRate, dayLimit, closedPrice: fixedPrice });
+
+  // Same scope with one person fewer up to two more. Added people are priced at the crew's average rate.
+  const average = rates.reduce((a, b) => a + b, 0) / rates.length;
+  const crewComparison = [];
+  for (let size = Math.max(1, rates.length - 1); size <= Math.min(MAX_RESTORATION_CREW, rates.length + 2); size++) {
+    const sized = size <= rates.length ? rates.slice(0, size) : [...rates, ...Array(size - rates.length).fill(average)];
+    const m = size === rates.length ? modes : prepareRestorationAnswers({ given, answers, rates: sized, hoursPerDay, meal, transport }).modes;
+    const days = { probable: null as number | null, conservative: null as number | null };
+    if (m.scenarios.length) for (const s of ["probable", "conservative"] as const)
+      days[s] = size === rates.length ? scheduleDays[s]! : simulate(m, size, s).paidDays;
+    const cost = (d: number | null) => (d === null ? null : Math.round(m.dailyCost.total * d * 100) / 100);
+    crewComparison.push({ crew: size, current: size === rates.length, dayCost: m.dailyCost.total, days, cost: { probable: cost(days.probable), conservative: cost(days.conservative) } });
+  }
   const questionnaire = buildQuestionnaire(modes, probable, answers);
   const plan = probable ? planByWorker(probable, rates.map((_, i) => ({ id: `T${i + 1}` })), { hoursPerDay }) : null;
 
@@ -149,6 +193,9 @@ export function runRestorationEstimate(input: RestorationEstimateInput) {
     })),
     activities: modes.activities.map((a) => ({ key: a.activity, label: a.label, quantity: a.quantity, unit: a.unit, hours: a.personHours?.probable ?? null, evidence: a.evidence, source: a.source, status: a.status })),
     crew: rates.length, plan: plan?.days ?? [], whatIf, dailyRate: dailyRate ?? null, dayLimit: dayLimit ?? null, hoursPerDay,
+    workPlan: plannedDays === undefined ? null : restorationPlanOutcome({ dayCost, plannedDays, dailyRate, dayLimit }),
+    fixedPrice: pricing.closed,
+    crewComparison,
     questions: questionnaire.questions,
     blockers: modes.approval.blockers,
     autoPublishBlocked: modes.approval.autoPublishBlocked,

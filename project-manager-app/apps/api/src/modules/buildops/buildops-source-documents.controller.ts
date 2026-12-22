@@ -8,7 +8,7 @@ import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 import { StorageService } from "../../infrastructure/storage/storage.service.js";
-import { restorationEstimateEnabled } from "../restoration-estimate/restoration-estimate-request.js";
+import { restorationWritesEnabled } from "../restoration-estimate/restoration-estimate-request.js";
 import { attachSourceDocument, SourceDocumentError } from "./buildops-source-documents.js";
 
 /** Local-development preview behind the same flag as the restoration estimate. */
@@ -23,7 +23,7 @@ export class BuildOpsSourceDocumentsController {
   @Post()
   @RequirePermissions("projects:read", "evidence:write")
   async attach(@Req() req: FastifyRequest, @Param("projectId") projectId: string, @Body() body: unknown) {
-    if (!restorationEstimateEnabled(process.env)) throw new NotFoundException("Source documents unavailable");
+    if (!restorationWritesEnabled(process.env)) throw new NotFoundException("Source documents unavailable");
     const actor = resolveRequestContext(req as Parameters<typeof resolveRequestContext>[0]);
     const isAdmin = actor.roles.includes("OPS_ADMIN");
     if (!isAdmin && !actor.roles.includes("PRO")) throw new NotFoundException("Source documents unavailable");

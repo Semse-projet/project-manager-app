@@ -7,5 +7,5 @@ export const maxDuration = 180;
 
 /** Reads an uploaded scope PDF into lines. Body: `{ key }` from /api/semse/evidence/presign. */
 export async function POST(request: NextRequest) {
-  return relayRestorationPost(request, "/v1/tools/restoration/scan");
+  return relayRestorationPost(request, "/v1/tools/restoration/scan", "write");
 }

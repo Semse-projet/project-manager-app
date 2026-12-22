@@ -13,6 +13,7 @@ import {
   handleScopeScanRequest,
   prepareRestorationPlanRequest,
   restorationEstimateEnabled,
+  restorationWritesEnabled,
   RestorationDocumentNotFoundError,
   RestorationEstimateInvalidError,
   RestorationEstimateUnavailableError,
@@ -22,7 +23,7 @@ import {
 import { ocrFromEnv, OcrUnavailableError } from "./scan-ocr.js";
 import { scanScopePdf, ScopeScanError } from "./scope-scan.js";
 
-/** Local-development preview; rules in restoration-estimate-request.ts. */
+/** Off by default; activation and rules in restoration-estimate-request.ts (spec ui.professional-quote-native). */
 @Controller("v1/tools/restoration")
 export class RestorationEstimateController {
   constructor(
@@ -35,7 +36,7 @@ export class RestorationEstimateController {
   @Post("scan")
   @RequirePermissions("tools:run", "evidence:write")
   async scan(@Req() req: FastifyRequest, @Body() body: unknown) {
-    if (!restorationEstimateEnabled(process.env)) throw new NotFoundException("Restoration estimate unavailable");
+    if (!restorationWritesEnabled(process.env)) throw new NotFoundException("Restoration estimate unavailable");
     const actor = resolveRequestContext(req as Parameters<typeof resolveRequestContext>[0]);
     try {
       const result = await handleScopeScanRequest({
@@ -74,13 +75,13 @@ export class RestorationEstimateController {
 
   /**
    * Saves the estimate as a draft BuildOps plan in the caller's organization (status "estimating", no job).
-   * A PRO may do this only here, behind the flag: the general POST v1/buildops/projects stays OPS_ADMIN only.
+   * A PRO may do this only here, with writes enabled: the general POST v1/buildops/projects stays OPS_ADMIN only.
    * Approval, publishing and promotion keep their own routes and rules.
    */
   @Post("plans")
   @RequirePermissions("tools:run", "evidence:read", "projects:read")
   async savePlan(@Req() req: FastifyRequest, @Body() body: unknown) {
-    if (!restorationEstimateEnabled(process.env)) throw new NotFoundException("Restoration estimate unavailable");
+    if (!restorationWritesEnabled(process.env)) throw new NotFoundException("Restoration estimate unavailable");
     const actor = resolveRequestContext(req as Parameters<typeof resolveRequestContext>[0]);
     try {
       const plan = await prepareRestorationPlanRequest({ env: process.env, roles: actor.roles, body, estimate: (b) => this.calculate(actor, b) });
