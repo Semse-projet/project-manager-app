@@ -1,21 +1,26 @@
-import { BadRequestException, Body, Controller, NotFoundException, Post, Req, UnprocessableEntityException } from "@nestjs/common";
+import { BadRequestException, Body, Controller, NotFoundException, Post, Req, ServiceUnavailableException, UnprocessableEntityException } from "@nestjs/common";
 import { runRestorationEstimate } from "@semse/tools";
 import type { FastifyRequest } from "fastify";
 import { ok } from "../../common/api-response.js";
 import { RequirePermissions } from "../../common/permissions.decorator.js";
 import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
+import { StorageService } from "../../infrastructure/storage/storage.service.js";
 import { BuildOpsService } from "../buildops/buildops.service.js";
 import { EvidenceService } from "../evidence/evidence.service.js";
 import {
   handleRestorationEstimateRequest,
+  handleScopeScanRequest,
   prepareRestorationPlanRequest,
   restorationEstimateEnabled,
   RestorationDocumentNotFoundError,
   RestorationEstimateInvalidError,
   RestorationEstimateUnavailableError,
   RestorationPlanIncompleteError,
+  ScopeScanFileNotFoundError,
 } from "./restoration-estimate-request.js";
+import { ocrFromEnv, OcrUnavailableError } from "./scan-ocr.js";
+import { scanScopePdf, ScopeScanError } from "./scope-scan.js";
 
 /** Local-development preview; rules in restoration-estimate-request.ts. */
 @Controller("v1/tools/restoration")
@@ -23,7 +28,36 @@ export class RestorationEstimateController {
   constructor(
     private readonly evidenceService: EvidenceService,
     private readonly buildOpsService: BuildOpsService,
+    private readonly storage: StorageService,
   ) {}
+
+  /** Reads an uploaded scope PDF into lines for the professional to review. Saves nothing. */
+  @Post("scan")
+  @RequirePermissions("tools:run", "evidence:write")
+  async scan(@Req() req: FastifyRequest, @Body() body: unknown) {
+    if (!restorationEstimateEnabled(process.env)) throw new NotFoundException("Restoration estimate unavailable");
+    const actor = resolveRequestContext(req as Parameters<typeof resolveRequestContext>[0]);
+    try {
+      const result = await handleScopeScanRequest({
+        env: process.env,
+        roles: actor.roles,
+        tenantId: actor.tenantId,
+        body,
+        stat: (key) => this.storage.stat(key),
+        read: (key) => this.storage.readBuffer(key),
+        scan: async (pdf) => {
+          const { name, ocr } = ocrFromEnv(process.env);
+          return { ocr: name, ...(await scanScopePdf(pdf, ocr)) };
+        },
+      });
+      return ok(resolveRequestId(req.headers ?? {}), result);
+    } catch (error) {
+      if (error instanceof ScopeScanFileNotFoundError) throw new NotFoundException("Document not found");
+      if (error instanceof ScopeScanError) throw new UnprocessableEntityException(error.message);
+      if (error instanceof OcrUnavailableError) throw new ServiceUnavailableException("PDF reading is not installed on this server");
+      throw this.httpError(error);
+    }
+  }
 
   @Post("estimate")
   @RequirePermissions("tools:run", "evidence:read")

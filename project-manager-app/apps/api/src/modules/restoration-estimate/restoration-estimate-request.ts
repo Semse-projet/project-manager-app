@@ -285,3 +285,38 @@ export async function prepareRestorationPlanRequest(input: {
     sourceToolResult: built.sourceToolResult,
   };
 }
+
+/**
+ * POST v1/tools/restoration/scan: reads an uploaded scope PDF into lines. Same gate as the estimate.
+ * Body: `{ key }`, where key comes from POST v1/evidence/presign and the file is already uploaded.
+ * The lines come back for the professional to review; nothing is saved and nothing is trusted as measured.
+ */
+export const MAX_SCAN_PDF_BYTES = 12_000_000;
+/** Missing file (404). */
+export class ScopeScanFileNotFoundError extends Error {}
+
+/** Exactly the shape the upload plan produces: one PDF directly under this tenant's evidence folder. */
+export function isTenantPdfKey(tenantId: string, key: unknown): key is string {
+  const prefix = `tenants/${tenantId}/evidence/`;
+  return typeof key === "string" && key.startsWith(prefix) && /^[A-Za-z0-9][A-Za-z0-9_-]*\.pdf$/.test(key.slice(prefix.length));
+}
+
+export async function handleScopeScanRequest<T>(input: {
+  env: Env;
+  roles: readonly string[];
+  tenantId: string;
+  body: unknown;
+  stat: (key: string) => Promise<{ exists: boolean; sizeBytes: number }>;
+  read: (key: string) => Promise<Uint8Array>;
+  scan: (pdf: Buffer) => Promise<T>;
+}): Promise<T> {
+  if (!restorationEstimateEnabled(input.env) || !input.roles.includes("PRO")) throw new RestorationEstimateUnavailableError();
+  const key = (input.body as { key?: unknown } | null | undefined)?.key;
+  if (!isTenantPdfKey(input.tenantId, key)) throw new RestorationEstimateInvalidError("key must be an uploaded PDF of this organization");
+  const { exists, sizeBytes } = await input.stat(key);
+  if (!exists) throw new ScopeScanFileNotFoundError();
+  if (sizeBytes > MAX_SCAN_PDF_BYTES) throw new RestorationEstimateInvalidError("El PDF pesa más de 12 MB / The PDF is over 12 MB");
+  const bytes = Buffer.from(await input.read(key));
+  if (bytes.subarray(0, 5).toString("latin1") !== "%PDF-") throw new RestorationEstimateInvalidError("El archivo no es un PDF / The file is not a PDF");
+  return input.scan(bytes);
+}
