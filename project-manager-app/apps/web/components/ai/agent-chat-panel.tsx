@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { NAMED_AGENTS, type NamedAgentRole } from "@semse/agents";
 import { shouldRenderPrometeoHtml, continuePrompt, prometeoReplyWasCutOff } from "@semse/shared/prometeo-html";
 import { shouldFollowTranscript } from "@semse/shared/prometeo-message";
-import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
+import { fillFollowUpTemplate, followUpSuggestionsFromReply, suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
 import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { buildPrometeoPdf, prometeoDeviceTimeZone, prometeoPdfFilename, type PrometeoPdfInput } from "@semse/shared/prometeo-pdf";
 import { preferenceChangeFromMessage, preferenceSummary, type AssistantPreferencePatch } from "@semse/shared/prometeo-preferences";
@@ -936,6 +936,7 @@ export function AgentChatPanel() {
   const [composerError, setComposerError] = useState<UiMessage | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const followTranscript = useRef(true);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -1397,13 +1398,14 @@ export function AgentChatPanel() {
     const jobs = pickerJobs({ portfolio: liveContext?.jobs.portfolio, recent: liveContext?.jobs.recent });
     if (jobs.length > 0) setProjectChoices(jobs);
   }, [messages, effectiveProjectId, thinking, liveContext]);
+  const suggestionCounts = {
+    pendingEvidence: liveContext?.evidences?.pendingReview,
+    waitingJobs: liveContext?.jobs.waitingProposals,
+    openDisputes: liveContext?.disputes?.open,
+    pendingMilestones: liveContext?.milestones?.pendingApproval,
+  };
   const suggestions = activeAgent === "assistant" && liveContext
-    ? suggestionsFromContext({
-      pendingEvidence: liveContext.evidences?.pendingReview,
-      waitingJobs: liveContext.jobs.waitingProposals,
-      openDisputes: liveContext.disputes?.open,
-      pendingMilestones: liveContext.milestones?.pendingApproval,
-    }, language)
+    ? suggestionsFromContext(suggestionCounts, language)
     : activeAgent === "assistant"
       ? [t("prometeo.suggest.summary"), t("prometeo.suggest.risks"), t("prometeo.suggest.next")]
       : (SUGGESTION_KEYS[activeAgent] ?? SUGGESTION_KEYS.assistant).map((key) => t(key));
@@ -1412,6 +1414,23 @@ export function AgentChatPanel() {
   const linkedJob = project?.jobId ? knownJobs.find((item) => item.id === project.jobId) : undefined;
   const projectName = project?.title ?? shownProject?.title;
   const jobName = linkedJob?.title && linkedJob.title !== projectName ? linkedJob.title : undefined;
+  const latestAssistant = [...messages].reverse().find((message) => message.role === "assistant" && message.id !== "welcome");
+  const lastFollowUpMessage = latestAssistant && !latestAssistant.pending && !latestAssistant.failed && latestAssistant.status !== "degraded"
+    ? latestAssistant
+    : undefined;
+  const followUps = activeAgent === "assistant" && lastFollowUpMessage && !thinking
+    ? followUpSuggestionsFromReply({
+      reply: lastFollowUpMessage.content,
+      jobTitle: jobName ?? linkedJob?.title,
+      projectTitle: projectName,
+      counts: suggestionCounts,
+      completed: true,
+    })
+    : [];
+  function applyFollowUp(prompt: string) {
+    setInput(prompt);
+    composerRef.current?.focus();
+  }
   const pdfContext = (): Pick<PrometeoPdfInput, "language" | "exportedAt" | "timeZone" | "userName" | "projectName" | "jobName" | "jobId"> => ({
     language: language === "en" ? "en" : "es",
     exportedAt: new Date(),
@@ -1630,6 +1649,29 @@ export function AgentChatPanel() {
                           pdf={pdfContext()}
                           onPdf={downloadPrometeoPdf}
                         />
+                        {followUps.length > 0 && lastFollowUpMessage?.id === message.id && !message.failed ? (
+                          <div
+                            data-testid="prometeo-follow-up-chips"
+                            role="group"
+                            aria-label={t("prometeo.followUp.aria")}
+                            style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}
+                          >
+                            {followUps.map((chip) => (
+                              <button
+                                key={chip.id}
+                                type="button"
+                                onClick={() => applyFollowUp(fillFollowUpTemplate(t(chip.promptKey), chip.job))}
+                                style={{
+                                  padding: "7px 14px", borderRadius: 99, fontSize: 12, fontWeight: 600,
+                                  border: "1px solid var(--border)", background: "var(--raised)",
+                                  color: "var(--muted)", cursor: "pointer",
+                                }}
+                              >
+                                {fillFollowUpTemplate(t(chip.labelKey), chip.job)}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
                       </>
                     ) : null}
                     {message.status === "degraded" && message.retryText ? (
@@ -1849,6 +1891,7 @@ export function AgentChatPanel() {
                   {dictation.listening ? t("prometeo.dictation.stop") : t("prometeo.dictation.start")}
                 </button>
                 <textarea
+                  ref={composerRef}
                   value={input}
                   disabled={thinking || isUploading}
                   onChange={event => setInput(event.target.value)}

@@ -11,7 +11,8 @@ export const PROMETEO_CAPABILITIES: readonly PrometeoCapability[] = [
   { id: "inline-actions", summary: "botones; lo sensible pide confirmación" },
   { id: "reply-feedback", summary: "pulgar arriba o abajo" },
   { id: "user-memory", summary: "memoria visible y borrable" },
-  { id: "proactive-suggestions", summary: "chips al abrir con conteos reales" },
+  { id: "proactive-suggestions", summary: "chips al abrir" },
+  { id: "follow-up-suggestions", summary: "chips tras cada respuesta" },
   { id: "portfolio-summary", summary: "resumen de cartera sin proyecto" },
   { id: "responsive-tables", summary: "tablas apiladas en pantalla angosta" },
   { id: "voice-dictation", summary: "dictado sin envío automático" },
@@ -22,7 +23,7 @@ export const PROMETEO_CAPABILITIES: readonly PrometeoCapability[] = [
   { id: "preference-commands", summary: "idioma o modo, con confirmación" },
   { id: "grounding-marks", summary: "dato verificado o general" },
   { id: "proactive-alerts", summary: "aviso en el tablero" },
-  { id: "technical-drawings", summary: "lee JPG, PNG y PDF; no inventa medidas" },
+  { id: "technical-drawings", summary: "lee JPG, PNG y PDF" },
 ];
 
 const MANIFEST_CHAR_BUDGET = 900;

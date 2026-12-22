@@ -27,7 +27,7 @@ import { groundingMarks } from "@semse/shared/prometeo-grounding";
 import { preferenceChangeFromMessage, preferenceSummary, type AssistantPreferencePatch } from "@semse/shared/prometeo-preferences";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
-import { suggestionsFromContext } from "@semse/shared/prometeo-suggestions";
+import { fillFollowUpTemplate, followUpSuggestionsFromReply, suggestionsFromContext, type FollowUpSuggestion } from "@semse/shared/prometeo-suggestions";
 import type { PrometeoAttachment } from "@semse/schemas";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
@@ -104,6 +104,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
   const userTouchedConversation = useRef(false);
   const recapVersion = useRef(0);
   const [chips, setChips] = useState<string[]>(() => suggestionsFromContext({}, lang));
+  const [suggestionCounts, setSuggestionCounts] = useState<{ pendingEvidence?: number; waitingJobs?: number; openDisputes?: number; pendingMilestones?: number }>({});
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [projectChoices, setProjectChoices] = useState<ChatJobOption[]>([]);
   const [jobOptions, setJobOptions] = useState<ChatJobOption[]>([]);
@@ -172,12 +173,14 @@ export default function PrometeoScreen({ navigation, route }: Props) {
   useEffect(() => {
     fetchPrometeoOperationalContext()
       .then((ctx) => {
-        setChips(suggestionsFromContext({
+        const counts = {
           pendingEvidence: ctx.evidences?.pendingReview,
           waitingJobs: ctx.jobs?.waitingProposals,
           openDisputes: ctx.disputes?.open,
           pendingMilestones: ctx.milestones?.pendingApproval,
-        }, lang));
+        };
+        setSuggestionCounts(counts);
+        setChips(suggestionsFromContext(counts, lang));
         setJobOptions(pickerJobs({ portfolio: ctx.jobs?.portfolio, recent: ctx.jobs?.recent }));
       })
       .catch(() => setChips(suggestionsFromContext({}, lang)));
@@ -435,6 +438,16 @@ export default function PrometeoScreen({ navigation, route }: Props) {
   }, [turns, loading]);
 
   const canSend = (message.trim().length > 0 || attachments.length > 0) && !loading && !attachBusy;
+  const lastAssistantTurn = [...turns].reverse().find((turn) => turn.role === "assistant");
+  const followUps: FollowUpSuggestion[] = lastAssistantTurn && !loading && !error
+    ? followUpSuggestionsFromReply({
+      reply: lastAssistantTurn.text,
+      jobTitle: jobOptions.find((job) => job.id === activeProjectId)?.title,
+      counts: suggestionCounts,
+      completed: true,
+    })
+    : [];
+  const applyFollowUp = (prompt: string) => setMessage(prompt);
 
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={88}>
@@ -643,6 +656,21 @@ export default function PrometeoScreen({ navigation, route }: Props) {
                 </View>
               ) : null}
               {turn.proposedActions?.length ? <InlineActions actions={turn.proposedActions} navigation={navigation} styles={styles} lang={lang} /> : null}
+              {followUps.length > 0 && lastAssistantTurn?.id === turn.id ? (
+                <View testID="prometeo-follow-up-chips" accessibilityLabel={t("prometeo.followUp.aria")} style={[styles.chips, { marginTop: 8 }]}>
+                  {followUps.map((chip) => (
+                    <Pressable
+                      key={chip.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={fillFollowUpTemplate(t(chip.labelKey), chip.job)}
+                      onPress={() => applyFollowUp(fillFollowUpTemplate(t(chip.promptKey), chip.job))}
+                      style={[styles.chip, styles.touch]}
+                    >
+                      <Text style={styles.chipText}>{fillFollowUpTemplate(t(chip.labelKey), chip.job)}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
             </View>
           </View>
         ))}

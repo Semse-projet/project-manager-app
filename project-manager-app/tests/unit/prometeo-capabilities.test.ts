@@ -8,6 +8,7 @@ const REQUIRED = [
   "reply-feedback",
   "user-memory",
   "proactive-suggestions",
+  "follow-up-suggestions",
   "portfolio-summary",
   "responsive-tables",
   "voice-dictation",
