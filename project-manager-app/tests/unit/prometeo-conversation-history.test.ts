@@ -80,3 +80,12 @@ test("web y móvil muestran historial bilingüe y piden confirmación al borrar"
   assert.equal(prometeoT("es", "prometeo.history.new"), "Nueva conversación");
   assert.equal(prometeoT("en", "prometeo.history.new"), "New conversation");
 });
+
+test("el panel de historial no muestra identificadores internos de proyecto ni pisa chats nuevos al auto-restaurar", () => {
+  const panel = read("apps/web/components/ai/agent-chat-panel.tsx");
+  const mobile = read("apps/mobile/src/screens/worker/PrometeoScreen.tsx");
+  assert.doesNotMatch(panel, /knownJobs\.find\([^)]+\)\?\.title\s*\?\?\s*projectId/);
+  assert.doesNotMatch(mobile, /jobOptions\.find\([^)]+\)\?\.title\s*\?\?\s*conversation\.projectId/);
+  assert.match(panel, /userTouchedConversation/);
+  assert.match(mobile, /userTouchedConversation/);
+});
