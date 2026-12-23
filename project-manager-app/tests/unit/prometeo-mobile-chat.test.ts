@@ -56,6 +56,7 @@ test("la pantalla móvil es un chat con contexto, burbujas y compositor abajo", 
   assert.match(screen, /prometeo.history.title/);
   assert.match(screen, /Alert.alert/);
   assert.match(screen, /launchCameraAsync/);
+  assert.match(screen, /getDocumentAsync/);
   assert.doesNotMatch(screen, /Consultar a Prometeo/);
   assert.doesNotMatch(screen, />Respuesta</);
   assert.match(api, /history/);
