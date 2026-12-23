@@ -14,7 +14,7 @@
  * Money is computed in integer cents.
  */
 import { evaluateRestoration } from "./restoration-estimate.js";
-import type { ActivityResult, RestorationInput } from "./restoration-estimate.js";
+import type { ActivityResult, RestorationInput, ZoneWork } from "./restoration-estimate.js";
 
 export type EvidenceLevel = "referential" | "historical" | "calibrated";
 export type Confidence = "muy_baja" | "baja" | "media" | "alta";
@@ -94,6 +94,12 @@ export type ActivityEstimate = {
   lineItems: number[];
   label: string;
   quantity: number;
+  /** Quantity the hours are computed on (one pass left counts half). */
+  laborQuantity?: number;
+  /** Quantity already executed: shown, never counted. */
+  doneQuantity?: number;
+  /** Work per room named by the document. Absent = the whole job. */
+  zones?: ZoneWork[];
   unit: string;
   evidence: EvidenceLevel | null;
   /** Level requested vs the level actually accepted (a historical spec with too few samples is downgraded). */
@@ -160,7 +166,7 @@ export function estimateRestorationModes(input: ModesInput) {
   }
 
   const activities: ActivityEstimate[] = base.activities.map((a) => {
-    const common = { activity: a.key, lineItems: a.lineItems, label: a.label, quantity: a.quantity, unit: a.unit, status: a.status, note: a.note };
+    const common = { activity: a.key, lineItems: a.lineItems, label: a.label, quantity: a.quantity, laborQuantity: a.laborQuantity, doneQuantity: a.doneQuantity, zones: a.zones, unit: a.unit, status: a.status, note: a.note };
     const none = { evidence: null, confidence: null, yield: null, personHours: null, source: null, version: null, conditions: null, dependencies: null, waitMinutes: null };
     if (a.status !== "pending_yield") return { ...common, ...none };
     const b = best.get(a.key);
@@ -169,7 +175,7 @@ export function estimateRestorationModes(input: ModesInput) {
     return {
       ...common, evidence: b.level, downgradedFrom: b.downgradedFrom, confidence: s.confidence,
       yield: { slowest: s.slowest, typical: s.typical, fastest: s.fastest },
-      personHours: { optimistic: a.quantity / s.fastest, probable: a.quantity / s.typical, conservative: a.quantity / s.slowest },
+      personHours: { optimistic: a.laborQuantity / s.fastest, probable: a.laborQuantity / s.typical, conservative: a.laborQuantity / s.slowest },
       source: s.source, version: s.version, conditions: s.conditions, dependencies: s.dependencies, waitMinutes: s.waitMinutes ?? null,
       status: "calculated" as const, note: undefined,
     };

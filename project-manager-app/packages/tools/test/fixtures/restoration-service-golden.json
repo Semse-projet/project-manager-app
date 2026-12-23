@@ -205,6 +205,18 @@
           "unit": "LF"
         },
         {
+          "group": "drywall_finish",
+          "key": "drywall_finish",
+          "label": "Lijado y acabado de drywall",
+          "unit": "LF"
+        },
+        {
+          "group": "texture",
+          "key": "wall_texture",
+          "label": "Textura de paredes",
+          "unit": "SF"
+        },
+        {
           "group": "primer",
           "key": "primer_pva",
           "label": "Imprimación PVA",
@@ -247,6 +259,12 @@
           "unit": "SF"
         },
         {
+          "group": "touchup",
+          "key": "touchup_cleanup",
+          "label": "Retoques y limpieza final",
+          "unit": "EA"
+        },
+        {
           "group": "debris",
           "key": "debris_container",
           "label": "Contenedor de escombros (retiro)",
@@ -271,7 +289,9 @@
         "excluded": 0,
         "open": 1
       },
+      "zones": [],
       "scopeStatus": "partial",
+      "partial": true,
       "dayCost": 710,
       "recommendedPrice": null,
       "scenarios": [
@@ -286,8 +306,8 @@
         {
           "name": "probable",
           "personHours": 21.3,
-          "days": 1,
-          "cost": 710,
+          "days": 2,
+          "cost": 1420,
           "lowerBound": true,
           "billing": null
         },
@@ -304,7 +324,9 @@
         {
           "key": "baseboard_install",
           "label": "Instalar zócalos",
+          "labelEn": "Install baseboard",
           "quantity": 120,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 6,
           "evidence": "referential",
@@ -314,7 +336,9 @@
         {
           "key": "trim_mask",
           "label": "Enmascarar para pintura",
+          "labelEn": "Mask for paint",
           "quantity": 120,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 0.6545573555882834,
           "evidence": "referential",
@@ -324,7 +348,9 @@
         {
           "key": "trim_finish",
           "label": "Sellar y pintar zócalos",
+          "labelEn": "Seal and paint baseboard",
           "quantity": 120,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 4.363636363636363,
           "evidence": "referential",
@@ -334,7 +360,9 @@
         {
           "key": "drywall_lf",
           "label": "Drywall hasta dos pies de altura",
+          "labelEn": "Drywall up to two feet high",
           "quantity": 40,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": null,
           "evidence": null,
@@ -344,7 +372,9 @@
         {
           "key": "primer_pva",
           "label": "Imprimación PVA",
+          "labelEn": "PVA primer",
           "quantity": 300,
+          "doneQuantity": 0,
           "unit": "SF",
           "hours": 1.5,
           "evidence": "referential",
@@ -354,7 +384,9 @@
         {
           "key": "wall_paint_2coats",
           "label": "Pintar paredes, dos manos",
+          "labelEn": "Paint walls, two coats",
           "quantity": 900,
+          "doneQuantity": 0,
           "unit": "SF",
           "hours": 6,
           "evidence": "referential",
@@ -364,7 +396,9 @@
         {
           "key": "protection_plastic",
           "label": "Proteger con plástico y cinta",
+          "labelEn": "Protect with plastic and tape",
           "quantity": 150,
+          "doneQuantity": 0,
           "unit": "SF",
           "hours": null,
           "evidence": null,
@@ -374,7 +408,9 @@
         {
           "key": "debris_protection",
           "label": "Protección bajo el contenedor",
+          "labelEn": "Protection under the container",
           "quantity": 20,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": null,
           "evidence": null,
@@ -384,7 +420,9 @@
         {
           "key": "fees_open",
           "label": "Impuestos, seguros, permisos y cargos",
+          "labelEn": "Taxes, insurance, permits and fees",
           "quantity": 0,
+          "doneQuantity": 0,
           "unit": "EA",
           "hours": null,
           "evidence": null,
@@ -393,62 +431,148 @@
         }
       ],
       "crew": 3,
-      "plan": [
+      "crewMethod": "mixed",
+      "plan": [],
+      "blocked": [
         {
-          "day": 1,
-          "workers": [
+          "activity": "primer_pva",
+          "label": "Imprimación PVA",
+          "zone": null,
+          "hours": 1.73,
+          "reasons": [
             {
-              "worker": "T1",
-              "hours": 6.9,
-              "tasks": [
-                {
-                  "activity": "baseboard_install",
-                  "trade": "carpentry",
-                  "zone": "obra completa",
-                  "hours": 6.9
-                }
-              ]
+              "kind": "hours",
+              "key": "drywall_lf"
             },
             {
-              "worker": "T2",
-              "hours": 6.9,
-              "tasks": [
-                {
-                  "activity": "wall_paint_2coats",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 6.9
-                }
-              ]
-            },
-            {
-              "worker": "T3",
-              "hours": 7.5,
-              "tasks": [
-                {
-                  "activity": "trim_finish",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 5.02
-                },
-                {
-                  "activity": "primer_pva",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 1.73
-                },
-                {
-                  "activity": "trim_mask",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 0.75
-                }
-              ]
+              "kind": "wait",
+              "key": "drywall_compound"
             }
           ],
-          "unassigned": []
+          "labelEn": "PVA primer",
+          "text": {
+            "es": "faltan las horas de «Drywall hasta dos pies de altura»; falta confirmar: secado del compuesto de drywall antes de lijar o cubrir",
+            "en": "hours missing for \"Drywall up to two feet high\"; to confirm: drywall compound drying before sanding or covering it"
+          }
+        },
+        {
+          "activity": "wall_paint_2coats",
+          "label": "Pintar paredes, dos manos",
+          "zone": null,
+          "hours": 6.9,
+          "reasons": [
+            {
+              "kind": "hours",
+              "key": "drywall_lf"
+            },
+            {
+              "kind": "wait",
+              "key": "drywall_compound"
+            },
+            {
+              "kind": "wait",
+              "key": "wall_paint_intercoat"
+            }
+          ],
+          "labelEn": "Paint walls, two coats",
+          "text": {
+            "es": "faltan las horas de «Drywall hasta dos pies de altura»; falta confirmar: secado del compuesto de drywall antes de lijar o cubrir; falta confirmar: secado entre la primera y la segunda mano de pared",
+            "en": "hours missing for \"Drywall up to two feet high\"; to confirm: drywall compound drying before sanding or covering it; to confirm: drying between the first and second wall coat"
+          }
+        },
+        {
+          "activity": "baseboard_install",
+          "label": "Instalar zócalos",
+          "zone": null,
+          "hours": 6.9,
+          "reasons": [
+            {
+              "kind": "hours",
+              "key": "drywall_lf"
+            },
+            {
+              "kind": "wait",
+              "key": "drywall_compound"
+            },
+            {
+              "kind": "wait",
+              "key": "wall_paint_intercoat"
+            },
+            {
+              "kind": "wait",
+              "key": "wall_paint_cure"
+            }
+          ],
+          "labelEn": "Install baseboard",
+          "text": {
+            "es": "faltan las horas de «Drywall hasta dos pies de altura»; falta confirmar: secado del compuesto de drywall antes de lijar o cubrir; falta confirmar: secado entre la primera y la segunda mano de pared; falta confirmar: secado de la pared pintada antes de instalar el zócalo",
+            "en": "hours missing for \"Drywall up to two feet high\"; to confirm: drywall compound drying before sanding or covering it; to confirm: drying between the first and second wall coat; to confirm: painted wall drying before the baseboard goes on"
+          }
+        },
+        {
+          "activity": "trim_mask",
+          "label": "Enmascarar para pintura",
+          "zone": null,
+          "hours": 0.75,
+          "reasons": [
+            {
+              "kind": "hours",
+              "key": "drywall_lf"
+            },
+            {
+              "kind": "wait",
+              "key": "drywall_compound"
+            },
+            {
+              "kind": "wait",
+              "key": "wall_paint_intercoat"
+            },
+            {
+              "kind": "wait",
+              "key": "wall_paint_cure"
+            }
+          ],
+          "labelEn": "Mask for paint",
+          "text": {
+            "es": "faltan las horas de «Drywall hasta dos pies de altura»; falta confirmar: secado del compuesto de drywall antes de lijar o cubrir; falta confirmar: secado entre la primera y la segunda mano de pared; falta confirmar: secado de la pared pintada antes de instalar el zócalo",
+            "en": "hours missing for \"Drywall up to two feet high\"; to confirm: drywall compound drying before sanding or covering it; to confirm: drying between the first and second wall coat; to confirm: painted wall drying before the baseboard goes on"
+          }
+        },
+        {
+          "activity": "trim_finish",
+          "label": "Sellar y pintar zócalos",
+          "zone": null,
+          "hours": 5.02,
+          "reasons": [
+            {
+              "kind": "hours",
+              "key": "drywall_lf"
+            },
+            {
+              "kind": "wait",
+              "key": "drywall_compound"
+            },
+            {
+              "kind": "wait",
+              "key": "wall_paint_intercoat"
+            },
+            {
+              "kind": "wait",
+              "key": "wall_paint_cure"
+            },
+            {
+              "kind": "wait",
+              "key": "trim_seal_to_paint"
+            }
+          ],
+          "labelEn": "Seal and paint baseboard",
+          "text": {
+            "es": "faltan las horas de «Drywall hasta dos pies de altura»; falta confirmar: secado del compuesto de drywall antes de lijar o cubrir; falta confirmar: secado entre la primera y la segunda mano de pared; falta confirmar: secado de la pared pintada antes de instalar el zócalo; falta confirmar: secado entre sellar y pintar el zócalo",
+            "en": "hours missing for \"Drywall up to two feet high\"; to confirm: drywall compound drying before sanding or covering it; to confirm: drying between the first and second wall coat; to confirm: painted wall drying before the baseboard goes on; to confirm: drying between sealing and painting the trim"
+          }
         }
       ],
+      "outsidePlan": null,
       "whatIf": [],
       "dailyRate": null,
       "dayLimit": null,
@@ -467,20 +591,110 @@
           "cost": {
             "probable": 960,
             "conservative": 1440
-          }
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 2,
+                "conservative": 3
+              },
+              "cost": {
+                "probable": 960,
+                "conservative": 1440
+              },
+              "personHours": 21.3,
+              "idleHours": 10.7
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 3,
+                "conservative": 6
+              },
+              "cost": {
+                "probable": 1440,
+                "conservative": 2880
+              },
+              "personHours": 21.3,
+              "idleHours": 26.7
+            }
+          ]
         },
         {
           "crew": 3,
           "current": true,
           "dayCost": 710,
           "days": {
-            "probable": 1,
+            "probable": 2,
             "conservative": 2
           },
           "cost": {
-            "probable": 710,
+            "probable": 1420,
             "conservative": 1420
-          }
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 2,
+                "conservative": 2
+              },
+              "cost": {
+                "probable": 1420,
+                "conservative": 1420
+              },
+              "personHours": 21.3,
+              "idleHours": 26.7
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 3,
+                "conservative": 4
+              },
+              "cost": {
+                "probable": 2130,
+                "conservative": 2840
+              },
+              "personHours": 21.3,
+              "idleHours": 50.7
+            }
+          ]
         },
         {
           "crew": 4,
@@ -493,7 +707,52 @@
           "cost": {
             "probable": 913.36,
             "conservative": 1826.72
-          }
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 1,
+                "conservative": 2
+              },
+              "cost": {
+                "probable": 913.36,
+                "conservative": 1826.72
+              },
+              "personHours": 21.3,
+              "idleHours": 10.7
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 2,
+                "conservative": 3
+              },
+              "cost": {
+                "probable": 1826.72,
+                "conservative": 2740.08
+              },
+              "personHours": 21.3,
+              "idleHours": 42.7
+            }
+          ]
         },
         {
           "crew": 5,
@@ -506,7 +765,52 @@
           "cost": {
             "probable": 1116.72,
             "conservative": 2233.44
-          }
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 1,
+                "conservative": 2
+              },
+              "cost": {
+                "probable": 1116.72,
+                "conservative": 2233.44
+              },
+              "personHours": 21.3,
+              "idleHours": 18.7
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 2,
+                "conservative": 3
+              },
+              "cost": {
+                "probable": 2233.44,
+                "conservative": 3350.16
+              },
+              "personHours": 21.3,
+              "idleHours": 58.7
+            }
+          ]
         }
       ],
       "questions": [
@@ -517,7 +821,7 @@
           "unit": "person-hours",
           "text": {
             "es": "¿Cuántas horas-persona toma «Drywall hasta dos pies de altura» (40 LF)? Indica si es medición propia o estimación.",
-            "en": "How many person-hours does \"Drywall hasta dos pies de altura\" (40 LF) take? State whether it is your own measurement or an estimate."
+            "en": "How many person-hours does \"Drywall up to two feet high\" (40 LF) take? State whether it is your own measurement or an estimate."
           },
           "why": {
             "es": "No hay rendimiento utilizable para esta actividad; sin horas queda fuera del presupuesto.",
@@ -532,7 +836,7 @@
           "unit": "person-hours",
           "text": {
             "es": "¿Cuántas horas-persona toma «Proteger con plástico y cinta» (150 SF)? Indica si es medición propia o estimación.",
-            "en": "How many person-hours does \"Proteger con plástico y cinta\" (150 SF) take? State whether it is your own measurement or an estimate."
+            "en": "How many person-hours does \"Protect with plastic and tape\" (150 SF) take? State whether it is your own measurement or an estimate."
           },
           "why": {
             "es": "No hay rendimiento utilizable para esta actividad; sin horas queda fuera del presupuesto.",
@@ -547,7 +851,7 @@
           "unit": null,
           "text": {
             "es": "Decide cómo tratar «Protección bajo el contenedor»: incluir, excluir o cotizar aparte.",
-            "en": "Decide how to treat \"Protección bajo el contenedor\": include, exclude or quote separately."
+            "en": "Decide how to treat \"Protection under the container\": include, exclude or quote separately."
           },
           "why": {
             "es": "Partida pendiente de decisión; mantiene el alcance incompleto.",
@@ -562,7 +866,7 @@
           "unit": null,
           "text": {
             "es": "«Impuestos, seguros, permisos y cargos» es administrativa/abierta. ¿Tiene costo en obra?",
-            "en": "\"Impuestos, seguros, permisos y cargos\" is administrative/open. Does it carry an on-site cost?"
+            "en": "\"Taxes, insurance, permits and fees\" is administrative/open. Does it carry an on-site cost?"
           },
           "why": {
             "es": "No se puede clasificar sin tu confirmación.",
@@ -571,32 +875,47 @@
           "unblocks": "scopeStatus"
         },
         {
-          "id": "wait:trim_seal_to_paint",
-          "kind": "wait_time",
-          "required": true,
-          "unit": "minutes",
-          "text": {
-            "es": "¿Cuánto debe esperar entre pasos para «trim_seal_to_paint» (entre pasadas de trim_finish)? Usa la ficha técnica del producto.",
-            "en": "How long must work wait for \"trim_seal_to_paint\" (entre pasadas de trim_finish)? Use the product data sheet."
-          },
-          "why": {
-            "es": "Sin este dato la duración es una cota inferior.",
-            "en": "Without this value the duration is only a lower bound."
-          },
-          "unblocks": "schedule"
-        },
-        {
           "id": "wait:wall_paint_intercoat",
           "kind": "wait_time",
           "required": true,
           "unit": "minutes",
           "text": {
-            "es": "¿Cuánto debe esperar entre pasos para «wall_paint_intercoat» (entre pasadas de wall_paint_2coats)? Usa la ficha técnica del producto.",
-            "en": "How long must work wait for \"wall_paint_intercoat\" (entre pasadas de wall_paint_2coats)? Use the product data sheet."
+            "es": "¿Cuántos minutos falta esperar: secado entre la primera y la segunda mano de pared? Usa la ficha técnica del producto. Si ya está seco, escribe 0.",
+            "en": "How many minutes are left to wait: drying between the first and second wall coat? Use the product data sheet. If it is already dry, enter 0."
           },
           "why": {
-            "es": "Sin este dato la duración es una cota inferior.",
-            "en": "Without this value the duration is only a lower bound."
+            "es": "Sin este dato el plan diario se detiene aquí y los días son un mínimo.",
+            "en": "Without it the daily plan stops here and the days are a minimum."
+          },
+          "unblocks": "schedule"
+        },
+        {
+          "id": "wait:trim_seal_to_paint",
+          "kind": "wait_time",
+          "required": true,
+          "unit": "minutes",
+          "text": {
+            "es": "¿Cuántos minutos falta esperar: secado entre sellar y pintar el zócalo? Usa la ficha técnica del producto. Si ya está seco, escribe 0.",
+            "en": "How many minutes are left to wait: drying between sealing and painting the trim? Use the product data sheet. If it is already dry, enter 0."
+          },
+          "why": {
+            "es": "Sin este dato el plan diario se detiene aquí y los días son un mínimo.",
+            "en": "Without it the daily plan stops here and the days are a minimum."
+          },
+          "unblocks": "schedule"
+        },
+        {
+          "id": "wait:wall_paint_cure",
+          "kind": "wait_time",
+          "required": true,
+          "unit": "minutes",
+          "text": {
+            "es": "¿Cuántos minutos falta esperar: secado de la pared pintada antes de instalar el zócalo? Usa la ficha técnica del producto. Si ya está seco, escribe 0.",
+            "en": "How many minutes are left to wait: painted wall drying before the baseboard goes on? Use the product data sheet. If it is already dry, enter 0."
+          },
+          "why": {
+            "es": "Sin este dato el plan diario se detiene aquí y los días son un mínimo.",
+            "en": "Without it the daily plan stops here and the days are a minimum."
           },
           "unblocks": "schedule"
         },
@@ -624,6 +943,36 @@
         "Horas no estimadas (sin rendimiento utilizable): Proteger con plástico y cinta (150 SF).",
         "Evidencia más débil: referential. Se requiere calibración con mediciones reales confirmadas para aprobar.",
         "Secuencia, secado y dependencias sin validar."
+      ],
+      "review": [
+        {
+          "es": "Falta decidir: Protección bajo el contenedor.",
+          "en": "To decide: Protection under the container."
+        },
+        {
+          "es": "Cargo abierto sin importe: Impuestos, seguros, permisos y cargos.",
+          "en": "Open charge without an amount: Taxes, insurance, permits and fees."
+        },
+        {
+          "es": "Partidas por confirmar: 9.",
+          "en": "Lines to confirm: 9."
+        },
+        {
+          "es": "Faltan las horas de «Drywall hasta dos pies de altura».",
+          "en": "Hours missing for \"Drywall up to two feet high\"."
+        },
+        {
+          "es": "Faltan las horas de «Proteger con plástico y cinta».",
+          "en": "Hours missing for \"Protect with plastic and tape\"."
+        },
+        {
+          "es": "Las horas son estimaciones: falta medir rendimientos reales de tu cuadrilla.",
+          "en": "Hours are estimates: your crew's real production rates have not been measured."
+        },
+        {
+          "es": "Una persona debe validar la secuencia y los secados.",
+          "en": "A person must validate the sequence and the drying times."
+        }
       ],
       "autoPublishBlocked": true
     }
@@ -843,6 +1192,18 @@
           "unit": "LF"
         },
         {
+          "group": "drywall_finish",
+          "key": "drywall_finish",
+          "label": "Lijado y acabado de drywall",
+          "unit": "LF"
+        },
+        {
+          "group": "texture",
+          "key": "wall_texture",
+          "label": "Textura de paredes",
+          "unit": "SF"
+        },
+        {
           "group": "primer",
           "key": "primer_pva",
           "label": "Imprimación PVA",
@@ -885,6 +1246,12 @@
           "unit": "SF"
         },
         {
+          "group": "touchup",
+          "key": "touchup_cleanup",
+          "label": "Retoques y limpieza final",
+          "unit": "EA"
+        },
+        {
           "group": "debris",
           "key": "debris_container",
           "label": "Contenedor de escombros (retiro)",
@@ -909,7 +1276,9 @@
         "excluded": 0,
         "open": 1
       },
+      "zones": [],
       "scopeStatus": "partial",
+      "partial": true,
       "dayCost": 710,
       "recommendedPrice": null,
       "scenarios": [
@@ -938,33 +1307,11 @@
         {
           "name": "probable",
           "personHours": 44.3,
-          "days": 2,
-          "cost": 1420,
-          "lowerBound": true,
-          "billing": {
-            "scenario": "probable",
-            "days": 2,
-            "cost": 1420,
-            "billed": 1620,
-            "margin": 200,
-            "withinLimitDays": 2,
-            "exceedsLimit": false,
-            "pendingApprovalDays": 0,
-            "pendingApprovalAmount": 0,
-            "ifAllDaysApproved": {
-              "billed": 1620,
-              "margin": 200
-            }
-          }
-        },
-        {
-          "name": "conservative",
-          "personHours": 66.56,
           "days": 3,
           "cost": 2130,
           "lowerBound": true,
           "billing": {
-            "scenario": "conservative",
+            "scenario": "probable",
             "days": 3,
             "cost": 2130,
             "billed": 2430,
@@ -978,13 +1325,37 @@
               "margin": 300
             }
           }
+        },
+        {
+          "name": "conservative",
+          "personHours": 66.56,
+          "days": 4,
+          "cost": 2840,
+          "lowerBound": true,
+          "billing": {
+            "scenario": "conservative",
+            "days": 4,
+            "cost": 2840,
+            "billed": 3240,
+            "margin": 400,
+            "withinLimitDays": 4,
+            "exceedsLimit": false,
+            "pendingApprovalDays": 0,
+            "pendingApprovalAmount": 0,
+            "ifAllDaysApproved": {
+              "billed": 3240,
+              "margin": 400
+            }
+          }
         }
       ],
       "activities": [
         {
           "key": "baseboard_install",
           "label": "Instalar zócalos",
+          "labelEn": "Install baseboard",
           "quantity": 120,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 6,
           "evidence": "referential",
@@ -994,7 +1365,9 @@
         {
           "key": "trim_mask",
           "label": "Enmascarar para pintura",
+          "labelEn": "Mask for paint",
           "quantity": 120,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 0.6545573555882834,
           "evidence": "referential",
@@ -1004,7 +1377,9 @@
         {
           "key": "trim_finish",
           "label": "Sellar y pintar zócalos",
+          "labelEn": "Seal and paint baseboard",
           "quantity": 120,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 4.363636363636363,
           "evidence": "referential",
@@ -1014,17 +1389,21 @@
         {
           "key": "drywall_lf",
           "label": "Drywall hasta dos pies de altura",
+          "labelEn": "Drywall up to two feet high",
           "quantity": 40,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 10,
           "evidence": "referential",
-          "source": "horas indicadas en la demo (estimación, no medición)",
+          "source": "horas indicadas por el profesional (estimación, no medición)",
           "status": "calculated"
         },
         {
           "key": "primer_pva",
           "label": "Imprimación PVA",
+          "labelEn": "PVA primer",
           "quantity": 300,
+          "doneQuantity": 0,
           "unit": "SF",
           "hours": 1.5,
           "evidence": "referential",
@@ -1034,7 +1413,9 @@
         {
           "key": "wall_paint_2coats",
           "label": "Pintar paredes, dos manos",
+          "labelEn": "Paint walls, two coats",
           "quantity": 900,
+          "doneQuantity": 0,
           "unit": "SF",
           "hours": 6,
           "evidence": "referential",
@@ -1044,17 +1425,21 @@
         {
           "key": "protection_plastic",
           "label": "Proteger con plástico y cinta",
+          "labelEn": "Protect with plastic and tape",
           "quantity": 150,
+          "doneQuantity": 0,
           "unit": "SF",
           "hours": 10,
           "evidence": "referential",
-          "source": "horas indicadas en la demo (estimación, no medición)",
+          "source": "horas indicadas por el profesional (estimación, no medición)",
           "status": "calculated"
         },
         {
           "key": "debris_protection",
           "label": "Protección bajo el contenedor",
+          "labelEn": "Protection under the container",
           "quantity": 20,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": null,
           "evidence": null,
@@ -1064,7 +1449,9 @@
         {
           "key": "fees_open",
           "label": "Impuestos, seguros, permisos y cargos",
+          "labelEn": "Taxes, insurance, permits and fees",
           "quantity": 0,
+          "doneQuantity": 0,
           "unit": "EA",
           "hours": null,
           "evidence": null,
@@ -1073,128 +1460,181 @@
         }
       ],
       "crew": 3,
+      "crewMethod": "mixed",
       "plan": [
         {
           "day": 1,
           "workers": [
             {
               "worker": "T1",
-              "hours": 8,
+              "hours": 7.67,
               "tasks": [
+                {
+                  "activity": "protection_plastic",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 3.83,
+                  "start": 0,
+                  "end": 3.83
+                },
                 {
                   "activity": "drywall_lf",
                   "trade": "drywall",
-                  "zone": "obra completa",
-                  "hours": 8
+                  "zone": null,
+                  "hours": 3.83,
+                  "start": 3.83,
+                  "end": 7.67
                 }
               ]
             },
             {
               "worker": "T2",
-              "hours": 7.98,
+              "hours": 7.67,
               "tasks": [
+                {
+                  "activity": "protection_plastic",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 3.83,
+                  "start": 0,
+                  "end": 3.83
+                },
                 {
                   "activity": "drywall_lf",
                   "trade": "drywall",
-                  "zone": "obra completa",
-                  "hours": 3.5
-                },
-                {
-                  "activity": "primer_pva",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 1.73
-                },
-                {
-                  "activity": "trim_finish",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 1.5
-                },
-                {
-                  "activity": "wall_paint_2coats",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 0.75
-                },
-                {
-                  "activity": "protection_plastic",
-                  "trade": "general",
-                  "zone": "obra completa",
-                  "hours": 0.5
+                  "zone": null,
+                  "hours": 3.83,
+                  "start": 3.83,
+                  "end": 7.67
                 }
               ]
             },
             {
               "worker": "T3",
-              "hours": 7.65,
-              "tasks": [
-                {
-                  "activity": "baseboard_install",
-                  "trade": "carpentry",
-                  "zone": "obra completa",
-                  "hours": 6.9
-                },
-                {
-                  "activity": "trim_mask",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 0.75
-                }
-              ]
-            }
-          ],
-          "unassigned": []
-        },
-        {
-          "day": 2,
-          "workers": [
-            {
-              "worker": "T1",
-              "hours": 8,
+              "hours": 7.67,
               "tasks": [
                 {
                   "activity": "protection_plastic",
                   "trade": "general",
-                  "zone": "obra completa",
-                  "hours": 8
-                }
-              ]
-            },
-            {
-              "worker": "T2",
-              "hours": 6.52,
-              "tasks": [
-                {
-                  "activity": "protection_plastic",
-                  "trade": "general",
-                  "zone": "obra completa",
-                  "hours": 3
+                  "zone": null,
+                  "hours": 3.83,
+                  "start": 0,
+                  "end": 3.83
                 },
                 {
-                  "activity": "trim_finish",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 3.52
-                }
-              ]
-            },
-            {
-              "worker": "T3",
-              "hours": 6.15,
-              "tasks": [
-                {
-                  "activity": "wall_paint_2coats",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 6.15
+                  "activity": "drywall_lf",
+                  "trade": "drywall",
+                  "zone": null,
+                  "hours": 3.83,
+                  "start": 3.83,
+                  "end": 7.67
                 }
               ]
             }
           ],
-          "unassigned": []
+          "withinPlan": true
         }
       ],
+      "blocked": [
+        {
+          "activity": "primer_pva",
+          "label": "Imprimación PVA",
+          "zone": null,
+          "hours": 1.73,
+          "reasons": [
+            {
+              "kind": "wait",
+              "key": "drywall_compound"
+            }
+          ],
+          "labelEn": "PVA primer",
+          "text": {
+            "es": "falta confirmar: secado del compuesto de drywall antes de lijar o cubrir",
+            "en": "to confirm: drywall compound drying before sanding or covering it"
+          }
+        },
+        {
+          "activity": "wall_paint_2coats",
+          "label": "Pintar paredes, dos manos",
+          "zone": null,
+          "hours": 6.9,
+          "reasons": [
+            {
+              "kind": "wait",
+              "key": "drywall_compound"
+            }
+          ],
+          "labelEn": "Paint walls, two coats",
+          "text": {
+            "es": "falta confirmar: secado del compuesto de drywall antes de lijar o cubrir",
+            "en": "to confirm: drywall compound drying before sanding or covering it"
+          }
+        },
+        {
+          "activity": "baseboard_install",
+          "label": "Instalar zócalos",
+          "zone": null,
+          "hours": 6.9,
+          "reasons": [
+            {
+              "kind": "wait",
+              "key": "drywall_compound"
+            },
+            {
+              "kind": "wait",
+              "key": "wall_paint_cure"
+            }
+          ],
+          "labelEn": "Install baseboard",
+          "text": {
+            "es": "falta confirmar: secado del compuesto de drywall antes de lijar o cubrir; falta confirmar: secado de la pared pintada antes de instalar el zócalo",
+            "en": "to confirm: drywall compound drying before sanding or covering it; to confirm: painted wall drying before the baseboard goes on"
+          }
+        },
+        {
+          "activity": "trim_mask",
+          "label": "Enmascarar para pintura",
+          "zone": null,
+          "hours": 0.75,
+          "reasons": [
+            {
+              "kind": "wait",
+              "key": "drywall_compound"
+            },
+            {
+              "kind": "wait",
+              "key": "wall_paint_cure"
+            }
+          ],
+          "labelEn": "Mask for paint",
+          "text": {
+            "es": "falta confirmar: secado del compuesto de drywall antes de lijar o cubrir; falta confirmar: secado de la pared pintada antes de instalar el zócalo",
+            "en": "to confirm: drywall compound drying before sanding or covering it; to confirm: painted wall drying before the baseboard goes on"
+          }
+        },
+        {
+          "activity": "trim_finish",
+          "label": "Sellar y pintar zócalos",
+          "zone": null,
+          "hours": 5.02,
+          "reasons": [
+            {
+              "kind": "wait",
+              "key": "drywall_compound"
+            },
+            {
+              "kind": "wait",
+              "key": "wall_paint_cure"
+            }
+          ],
+          "labelEn": "Seal and paint baseboard",
+          "text": {
+            "es": "falta confirmar: secado del compuesto de drywall antes de lijar o cubrir; falta confirmar: secado de la pared pintada antes de instalar el zócalo",
+            "en": "to confirm: drywall compound drying before sanding or covering it; to confirm: painted wall drying before the baseboard goes on"
+          }
+        }
+      ],
+      "outsidePlan": null,
       "whatIf": [
         {
           "scenario": "conservative",
@@ -1313,26 +1753,116 @@
           "current": false,
           "dayCost": 480,
           "days": {
-            "probable": 3,
+            "probable": 4,
             "conservative": 5
           },
           "cost": {
-            "probable": 1440,
+            "probable": 1920,
             "conservative": 2400
-          }
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 4,
+                "conservative": 5
+              },
+              "cost": {
+                "probable": 1920,
+                "conservative": 2400
+              },
+              "personHours": 44.3,
+              "idleHours": 19.7
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 6,
+                "conservative": 9
+              },
+              "cost": {
+                "probable": 2880,
+                "conservative": 4320
+              },
+              "personHours": 44.3,
+              "idleHours": 51.7
+            }
+          ]
         },
         {
           "crew": 3,
           "current": true,
           "dayCost": 710,
           "days": {
-            "probable": 2,
-            "conservative": 3
+            "probable": 3,
+            "conservative": 4
           },
           "cost": {
-            "probable": 1420,
-            "conservative": 2130
-          }
+            "probable": 2130,
+            "conservative": 2840
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 3,
+                "conservative": 4
+              },
+              "cost": {
+                "probable": 2130,
+                "conservative": 2840
+              },
+              "personHours": 44.3,
+              "idleHours": 27.7
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 6,
+                "conservative": 9
+              },
+              "cost": {
+                "probable": 4260,
+                "conservative": 6390
+              },
+              "personHours": 44.3,
+              "idleHours": 99.7
+            }
+          ]
         },
         {
           "crew": 4,
@@ -1345,7 +1875,52 @@
           "cost": {
             "probable": 1826.72,
             "conservative": 2740.08
-          }
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 2,
+                "conservative": 3
+              },
+              "cost": {
+                "probable": 1826.72,
+                "conservative": 2740.08
+              },
+              "personHours": 44.3,
+              "idleHours": 19.7
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 6,
+                "conservative": 9
+              },
+              "cost": {
+                "probable": 5480.16,
+                "conservative": 8220.24
+              },
+              "personHours": 44.3,
+              "idleHours": 147.7
+            }
+          ]
         },
         {
           "crew": 5,
@@ -1353,12 +1928,57 @@
           "dayCost": 1116.72,
           "days": {
             "probable": 2,
-            "conservative": 2
+            "conservative": 3
           },
           "cost": {
             "probable": 2233.44,
-            "conservative": 2233.44
-          }
+            "conservative": 3350.16
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 2,
+                "conservative": 3
+              },
+              "cost": {
+                "probable": 2233.44,
+                "conservative": 3350.16
+              },
+              "personHours": 44.3,
+              "idleHours": 35.7
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 5,
+                "conservative": 7
+              },
+              "cost": {
+                "probable": 5583.6,
+                "conservative": 7817.04
+              },
+              "personHours": 44.3,
+              "idleHours": 155.7
+            }
+          ]
         }
       ],
       "questions": [
@@ -1369,7 +1989,7 @@
           "unit": "person-hours",
           "text": {
             "es": "¿Cuántas horas-persona toma «Protección bajo el contenedor» (20 LF)? Indica si es medición propia o estimación.",
-            "en": "How many person-hours does \"Protección bajo el contenedor\" (20 LF) take? State whether it is your own measurement or an estimate."
+            "en": "How many person-hours does \"Protection under the container\" (20 LF) take? State whether it is your own measurement or an estimate."
           },
           "why": {
             "es": "No hay rendimiento utilizable para esta actividad; sin horas queda fuera del presupuesto.",
@@ -1383,12 +2003,27 @@
           "required": true,
           "unit": "minutes",
           "text": {
-            "es": "¿Cuánto debe esperar entre pasos para «drywall_compound» (drywall_lf → primer_pva)? Usa la ficha técnica del producto.",
-            "en": "How long must work wait for \"drywall_compound\" (drywall_lf → primer_pva)? Use the product data sheet."
+            "es": "¿Cuántos minutos falta esperar: secado del compuesto de drywall antes de lijar o cubrir? Usa la ficha técnica del producto. Si ya está seco, escribe 0.",
+            "en": "How many minutes are left to wait: drywall compound drying before sanding or covering it? Use the product data sheet. If it is already dry, enter 0."
           },
           "why": {
-            "es": "Sin este dato la duración es una cota inferior.",
-            "en": "Without this value the duration is only a lower bound."
+            "es": "Sin este dato el plan diario se detiene aquí y los días son un mínimo.",
+            "en": "Without it the daily plan stops here and the days are a minimum."
+          },
+          "unblocks": "schedule"
+        },
+        {
+          "id": "wait:wall_paint_cure",
+          "kind": "wait_time",
+          "required": true,
+          "unit": "minutes",
+          "text": {
+            "es": "¿Cuántos minutos falta esperar: secado de la pared pintada antes de instalar el zócalo? Usa la ficha técnica del producto. Si ya está seco, escribe 0.",
+            "en": "How many minutes are left to wait: painted wall drying before the baseboard goes on? Use the product data sheet. If it is already dry, enter 0."
+          },
+          "why": {
+            "es": "Sin este dato el plan diario se detiene aquí y los días son un mínimo.",
+            "en": "Without it the daily plan stops here and the days are a minimum."
           },
           "unblocks": "schedule"
         },
@@ -1414,6 +2049,28 @@
         "Horas no estimadas (sin rendimiento utilizable): Protección bajo el contenedor (20 LF).",
         "Evidencia más débil: referential. Se requiere calibración con mediciones reales confirmadas para aprobar.",
         "Secuencia, secado y dependencias sin validar."
+      ],
+      "review": [
+        {
+          "es": "Cargo abierto sin importe: Impuestos, seguros, permisos y cargos.",
+          "en": "Open charge without an amount: Taxes, insurance, permits and fees."
+        },
+        {
+          "es": "Partidas por confirmar: 9.",
+          "en": "Lines to confirm: 9."
+        },
+        {
+          "es": "Faltan las horas de «Protección bajo el contenedor».",
+          "en": "Hours missing for \"Protection under the container\"."
+        },
+        {
+          "es": "Las horas son estimaciones: falta medir rendimientos reales de tu cuadrilla.",
+          "en": "Hours are estimates: your crew's real production rates have not been measured."
+        },
+        {
+          "es": "Una persona debe validar la secuencia y los secados.",
+          "en": "A person must validate the sequence and the drying times."
+        }
       ],
       "autoPublishBlocked": true
     }
@@ -1512,7 +2169,8 @@
         "wait:trim_seal_to_paint": 30,
         "wait:wall_paint_intercoat": 30,
         "hours:debris_protection": 10,
-        "wait:drywall_compound": 30
+        "wait:drywall_compound": 30,
+        "wait:wall_paint_cure": 60
       },
       "crewRates": [
         30,
@@ -1633,6 +2291,18 @@
           "unit": "LF"
         },
         {
+          "group": "drywall_finish",
+          "key": "drywall_finish",
+          "label": "Lijado y acabado de drywall",
+          "unit": "LF"
+        },
+        {
+          "group": "texture",
+          "key": "wall_texture",
+          "label": "Textura de paredes",
+          "unit": "SF"
+        },
+        {
           "group": "primer",
           "key": "primer_pva",
           "label": "Imprimación PVA",
@@ -1675,6 +2345,12 @@
           "unit": "SF"
         },
         {
+          "group": "touchup",
+          "key": "touchup_cleanup",
+          "label": "Retoques y limpieza final",
+          "unit": "EA"
+        },
+        {
           "group": "debris",
           "key": "debris_container",
           "label": "Contenedor de escombros (retiro)",
@@ -1699,7 +2375,9 @@
         "excluded": 0,
         "open": 1
       },
+      "zones": [],
       "scopeStatus": "partial",
+      "partial": true,
       "dayCost": 780,
       "recommendedPrice": null,
       "scenarios": [
@@ -1750,22 +2428,22 @@
         {
           "name": "conservative",
           "personHours": 79.56,
-          "days": 5,
-          "cost": 3900,
+          "days": 4,
+          "cost": 3120,
           "lowerBound": false,
           "billing": {
             "scenario": "conservative",
-            "days": 5,
-            "cost": 3900,
+            "days": 4,
+            "cost": 3120,
             "billed": null,
             "margin": null,
             "withinLimitDays": null,
             "exceedsLimit": false,
-            "pendingApprovalDays": 5,
-            "pendingApprovalAmount": 6000,
+            "pendingApprovalDays": 4,
+            "pendingApprovalAmount": 4800,
             "ifAllDaysApproved": {
-              "billed": 6000,
-              "margin": 2100
+              "billed": 4800,
+              "margin": 1680
             }
           }
         }
@@ -1774,7 +2452,9 @@
         {
           "key": "baseboard_install",
           "label": "Instalar zócalos",
+          "labelEn": "Install baseboard",
           "quantity": 120,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 6,
           "evidence": "referential",
@@ -1784,7 +2464,9 @@
         {
           "key": "trim_mask",
           "label": "Enmascarar para pintura",
+          "labelEn": "Mask for paint",
           "quantity": 120,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 0.6545573555882834,
           "evidence": "referential",
@@ -1794,7 +2476,9 @@
         {
           "key": "trim_finish",
           "label": "Sellar y pintar zócalos",
+          "labelEn": "Seal and paint baseboard",
           "quantity": 120,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 4.363636363636363,
           "evidence": "referential",
@@ -1804,17 +2488,21 @@
         {
           "key": "drywall_lf",
           "label": "Drywall hasta dos pies de altura",
+          "labelEn": "Drywall up to two feet high",
           "quantity": 40,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 10,
           "evidence": "referential",
-          "source": "horas indicadas en la demo (estimación, no medición)",
+          "source": "horas indicadas por el profesional (estimación, no medición)",
           "status": "calculated"
         },
         {
           "key": "primer_pva",
           "label": "Imprimación PVA",
+          "labelEn": "PVA primer",
           "quantity": 300,
+          "doneQuantity": 0,
           "unit": "SF",
           "hours": 1.5,
           "evidence": "referential",
@@ -1824,7 +2512,9 @@
         {
           "key": "wall_paint_2coats",
           "label": "Pintar paredes, dos manos",
+          "labelEn": "Paint walls, two coats",
           "quantity": 900,
+          "doneQuantity": 0,
           "unit": "SF",
           "hours": 6,
           "evidence": "referential",
@@ -1834,27 +2524,33 @@
         {
           "key": "protection_plastic",
           "label": "Proteger con plástico y cinta",
+          "labelEn": "Protect with plastic and tape",
           "quantity": 150,
+          "doneQuantity": 0,
           "unit": "SF",
           "hours": 10,
           "evidence": "referential",
-          "source": "horas indicadas en la demo (estimación, no medición)",
+          "source": "horas indicadas por el profesional (estimación, no medición)",
           "status": "calculated"
         },
         {
           "key": "debris_protection",
           "label": "Protección bajo el contenedor",
+          "labelEn": "Protection under the container",
           "quantity": 20,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 10,
           "evidence": "referential",
-          "source": "horas indicadas en la demo (estimación, no medición)",
+          "source": "horas indicadas por el profesional (estimación, no medición)",
           "status": "calculated"
         },
         {
           "key": "fees_open",
           "label": "Impuestos, seguros, permisos y cargos",
+          "labelEn": "Taxes, insurance, permits and fees",
           "quantity": 0,
+          "doneQuantity": 0,
           "unit": "EA",
           "hours": null,
           "evidence": null,
@@ -1863,6 +2559,7 @@
         }
       ],
       "crew": 2,
+      "crewMethod": "mixed",
       "plan": [
         {
           "day": 1,
@@ -1872,70 +2569,126 @@
               "hours": 10,
               "tasks": [
                 {
+                  "activity": "protection_plastic",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 5.75,
+                  "start": 0,
+                  "end": 5.75
+                },
+                {
                   "activity": "drywall_lf",
                   "trade": "drywall",
-                  "zone": "obra completa",
-                  "hours": 10
+                  "zone": null,
+                  "hours": 4.25,
+                  "start": 5.75,
+                  "end": 10
                 }
               ]
             },
             {
               "worker": "T2",
-              "hours": 9.98,
+              "hours": 10,
               "tasks": [
+                {
+                  "activity": "protection_plastic",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 5.75,
+                  "start": 0,
+                  "end": 5.75
+                },
                 {
                   "activity": "drywall_lf",
                   "trade": "drywall",
-                  "zone": "obra completa",
-                  "hours": 1.5
-                },
-                {
-                  "activity": "baseboard_install",
-                  "trade": "carpentry",
-                  "zone": "obra completa",
-                  "hours": 6.75
-                },
-                {
-                  "activity": "primer_pva",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 1.73
+                  "zone": null,
+                  "hours": 4.25,
+                  "start": 5.75,
+                  "end": 10
                 }
               ]
             }
           ],
-          "unassigned": []
+          "withinPlan": true
         },
         {
           "day": 2,
           "workers": [
             {
               "worker": "T1",
-              "hours": 9.07,
+              "hours": 10,
               "tasks": [
+                {
+                  "activity": "drywall_lf",
+                  "trade": "drywall",
+                  "zone": null,
+                  "hours": 1.5,
+                  "start": 0,
+                  "end": 1.5
+                },
+                {
+                  "activity": "debris_protection",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 0.5,
+                  "start": 1.5,
+                  "end": 2
+                },
+                {
+                  "activity": "primer_pva",
+                  "trade": "painting",
+                  "zone": null,
+                  "hours": 0.86,
+                  "start": 2,
+                  "end": 2.86
+                },
+                {
+                  "activity": "debris_protection",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 2,
+                  "start": 2.86,
+                  "end": 4.86
+                },
                 {
                   "activity": "wall_paint_2coats",
                   "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 6.9
+                  "zone": null,
+                  "hours": 1.73,
+                  "start": 4.86,
+                  "end": 6.59
                 },
                 {
-                  "activity": "trim_finish",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 1.27
+                  "activity": "debris_protection",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 0.5,
+                  "start": 6.59,
+                  "end": 7.09
                 },
                 {
-                  "activity": "trim_mask",
+                  "activity": "wall_paint_2coats",
                   "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 0.75
+                  "zone": null,
+                  "hours": 1.73,
+                  "start": 7.09,
+                  "end": 8.81
+                },
+                {
+                  "activity": "debris_protection",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 1,
+                  "start": 8.81,
+                  "end": 9.81
                 },
                 {
                   "activity": "baseboard_install",
                   "trade": "carpentry",
-                  "zone": "obra completa",
-                  "hours": 0.15
+                  "zone": null,
+                  "hours": 0.19,
+                  "start": 9.81,
+                  "end": 10
                 }
               ]
             },
@@ -1944,59 +2697,199 @@
               "hours": 10,
               "tasks": [
                 {
-                  "activity": "protection_plastic",
-                  "trade": "general",
-                  "zone": "obra completa",
-                  "hours": 6.25
+                  "activity": "drywall_lf",
+                  "trade": "drywall",
+                  "zone": null,
+                  "hours": 1.5,
+                  "start": 0,
+                  "end": 1.5
                 },
                 {
-                  "activity": "trim_finish",
+                  "activity": "debris_protection",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 0.5,
+                  "start": 1.5,
+                  "end": 2
+                },
+                {
+                  "activity": "primer_pva",
                   "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 3.75
+                  "zone": null,
+                  "hours": 0.86,
+                  "start": 2,
+                  "end": 2.86
+                },
+                {
+                  "activity": "debris_protection",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 2,
+                  "start": 2.86,
+                  "end": 4.86
+                },
+                {
+                  "activity": "wall_paint_2coats",
+                  "trade": "painting",
+                  "zone": null,
+                  "hours": 1.73,
+                  "start": 4.86,
+                  "end": 6.59
+                },
+                {
+                  "activity": "debris_protection",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 0.5,
+                  "start": 6.59,
+                  "end": 7.09
+                },
+                {
+                  "activity": "wall_paint_2coats",
+                  "trade": "painting",
+                  "zone": null,
+                  "hours": 1.73,
+                  "start": 7.09,
+                  "end": 8.81
+                },
+                {
+                  "activity": "debris_protection",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 1,
+                  "start": 8.81,
+                  "end": 9.81
+                },
+                {
+                  "activity": "baseboard_install",
+                  "trade": "carpentry",
+                  "zone": null,
+                  "hours": 0.19,
+                  "start": 9.81,
+                  "end": 10
                 }
               ]
             }
           ],
-          "unassigned": []
+          "withinPlan": true
         },
         {
           "day": 3,
           "workers": [
             {
               "worker": "T1",
-              "hours": 10,
+              "hours": 7.9,
               "tasks": [
+                {
+                  "activity": "baseboard_install",
+                  "trade": "carpentry",
+                  "zone": null,
+                  "hours": 3.26,
+                  "start": 0,
+                  "end": 3.26
+                },
+                {
+                  "activity": "trim_mask",
+                  "trade": "painting",
+                  "zone": null,
+                  "hours": 0.38,
+                  "start": 3.26,
+                  "end": 3.64
+                },
+                {
+                  "activity": "trim_finish",
+                  "trade": "painting",
+                  "zone": null,
+                  "hours": 1.25,
+                  "start": 3.64,
+                  "end": 4.89
+                },
                 {
                   "activity": "debris_protection",
                   "trade": "general",
-                  "zone": "obra completa",
-                  "hours": 10
+                  "zone": null,
+                  "hours": 0.5,
+                  "start": 4.89,
+                  "end": 5.39
+                },
+                {
+                  "activity": "trim_finish",
+                  "trade": "painting",
+                  "zone": null,
+                  "hours": 1.25,
+                  "start": 5.39,
+                  "end": 6.65
+                },
+                {
+                  "activity": "debris_protection",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 1.25,
+                  "start": 6.65,
+                  "end": 7.9
                 }
               ]
             },
             {
               "worker": "T2",
-              "hours": 6.75,
+              "hours": 7.9,
               "tasks": [
+                {
+                  "activity": "baseboard_install",
+                  "trade": "carpentry",
+                  "zone": null,
+                  "hours": 3.26,
+                  "start": 0,
+                  "end": 3.26
+                },
+                {
+                  "activity": "trim_mask",
+                  "trade": "painting",
+                  "zone": null,
+                  "hours": 0.38,
+                  "start": 3.26,
+                  "end": 3.64
+                },
+                {
+                  "activity": "trim_finish",
+                  "trade": "painting",
+                  "zone": null,
+                  "hours": 1.25,
+                  "start": 3.64,
+                  "end": 4.89
+                },
                 {
                   "activity": "debris_protection",
                   "trade": "general",
-                  "zone": "obra completa",
-                  "hours": 1.5
+                  "zone": null,
+                  "hours": 0.5,
+                  "start": 4.89,
+                  "end": 5.39
                 },
                 {
-                  "activity": "protection_plastic",
+                  "activity": "trim_finish",
+                  "trade": "painting",
+                  "zone": null,
+                  "hours": 1.25,
+                  "start": 5.39,
+                  "end": 6.65
+                },
+                {
+                  "activity": "debris_protection",
                   "trade": "general",
-                  "zone": "obra completa",
-                  "hours": 5.25
+                  "zone": null,
+                  "hours": 1.25,
+                  "start": 6.65,
+                  "end": 7.9
                 }
               ]
             }
           ],
-          "unassigned": []
+          "withinPlan": true
         }
       ],
+      "blocked": [],
+      "outsidePlan": null,
       "whatIf": [
         {
           "scenario": "conservative",
@@ -2102,21 +2995,6 @@
             "billed": 8400,
             "margin": 2940
           }
-        },
-        {
-          "scenario": "conservative",
-          "days": 8,
-          "cost": 6240,
-          "billed": null,
-          "margin": null,
-          "withinLimitDays": null,
-          "exceedsLimit": false,
-          "pendingApprovalDays": 8,
-          "pendingApprovalAmount": 9600,
-          "ifAllDaysApproved": {
-            "billed": 9600,
-            "margin": 3360
-          }
         }
       ],
       "dailyRate": 1200,
@@ -2131,12 +3009,58 @@
           "dayCost": 405,
           "days": {
             "probable": 6,
-            "conservative": 9
+            "conservative": 8
           },
           "cost": {
             "probable": 2430,
-            "conservative": 3645
-          }
+            "conservative": 3240
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 6,
+                "conservative": 8
+              },
+              "cost": {
+                "probable": 2430,
+                "conservative": 3240
+              },
+              "personHours": 55.8,
+              "idleHours": 4.2
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "one_person",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": false,
+              "reason": "one_person",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            }
+          ]
         },
         {
           "crew": 2,
@@ -2144,12 +3068,57 @@
           "dayCost": 780,
           "days": {
             "probable": 3,
-            "conservative": 5
+            "conservative": 4
           },
           "cost": {
             "probable": 2340,
-            "conservative": 3900
-          }
+            "conservative": 3120
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 3,
+                "conservative": 4
+              },
+              "cost": {
+                "probable": 2340,
+                "conservative": 3120
+              },
+              "personHours": 55.8,
+              "idleHours": 4.2
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 5,
+                "conservative": 7
+              },
+              "cost": {
+                "probable": 3900,
+                "conservative": 5460
+              },
+              "personHours": 55.8,
+              "idleHours": 44.2
+            }
+          ]
         },
         {
           "crew": 3,
@@ -2162,7 +3131,52 @@
           "cost": {
             "probable": 2260,
             "conservative": 3390
-          }
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 2,
+                "conservative": 3
+              },
+              "cost": {
+                "probable": 2260,
+                "conservative": 3390
+              },
+              "personHours": 55.8,
+              "idleHours": 4.2
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 5,
+                "conservative": 7
+              },
+              "cost": {
+                "probable": 5650,
+                "conservative": 7910
+              },
+              "personHours": 55.8,
+              "idleHours": 94.2
+            }
+          ]
         },
         {
           "crew": 4,
@@ -2175,7 +3189,52 @@
           "cost": {
             "probable": 2960,
             "conservative": 4440
-          }
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 2,
+                "conservative": 3
+              },
+              "cost": {
+                "probable": 2960,
+                "conservative": 4440
+              },
+              "personHours": 55.8,
+              "idleHours": 24.2
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 5,
+                "conservative": 7
+              },
+              "cost": {
+                "probable": 7400,
+                "conservative": 10360
+              },
+              "personHours": 55.8,
+              "idleHours": 144.2
+            }
+          ]
         }
       ],
       "questions": [
@@ -2200,6 +3259,24 @@
         "Partidas abiertas: 9.",
         "Evidencia más débil: referential. Se requiere calibración con mediciones reales confirmadas para aprobar.",
         "Secuencia, secado y dependencias sin validar."
+      ],
+      "review": [
+        {
+          "es": "Cargo abierto sin importe: Impuestos, seguros, permisos y cargos.",
+          "en": "Open charge without an amount: Taxes, insurance, permits and fees."
+        },
+        {
+          "es": "Partidas por confirmar: 9.",
+          "en": "Lines to confirm: 9."
+        },
+        {
+          "es": "Las horas son estimaciones: falta medir rendimientos reales de tu cuadrilla.",
+          "en": "Hours are estimates: your crew's real production rates have not been measured."
+        },
+        {
+          "es": "Una persona debe validar la secuencia y los secados.",
+          "en": "A person must validate the sequence and the drying times."
+        }
       ],
       "autoPublishBlocked": true
     }
@@ -2417,6 +3494,18 @@
           "unit": "LF"
         },
         {
+          "group": "drywall_finish",
+          "key": "drywall_finish",
+          "label": "Lijado y acabado de drywall",
+          "unit": "LF"
+        },
+        {
+          "group": "texture",
+          "key": "wall_texture",
+          "label": "Textura de paredes",
+          "unit": "SF"
+        },
+        {
           "group": "primer",
           "key": "primer_pva",
           "label": "Imprimación PVA",
@@ -2459,6 +3548,12 @@
           "unit": "SF"
         },
         {
+          "group": "touchup",
+          "key": "touchup_cleanup",
+          "label": "Retoques y limpieza final",
+          "unit": "EA"
+        },
+        {
           "group": "debris",
           "key": "debris_container",
           "label": "Contenedor de escombros (retiro)",
@@ -2483,7 +3578,9 @@
         "excluded": 2,
         "open": 0
       },
+      "zones": [],
       "scopeStatus": "complete",
+      "partial": true,
       "dayCost": 710,
       "recommendedPrice": 1775,
       "scenarios": [
@@ -2498,16 +3595,16 @@
         {
           "name": "probable",
           "personHours": 44.3,
-          "days": 2,
-          "cost": 1420,
+          "days": 3,
+          "cost": 2130,
           "lowerBound": true,
           "billing": null
         },
         {
           "name": "conservative",
           "personHours": 66.56,
-          "days": 3,
-          "cost": 2130,
+          "days": 4,
+          "cost": 2840,
           "lowerBound": true,
           "billing": null
         }
@@ -2516,7 +3613,9 @@
         {
           "key": "baseboard_install",
           "label": "Instalar zócalos",
+          "labelEn": "Install baseboard",
           "quantity": 120,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 6,
           "evidence": "referential",
@@ -2526,7 +3625,9 @@
         {
           "key": "trim_mask",
           "label": "Enmascarar para pintura",
+          "labelEn": "Mask for paint",
           "quantity": 120,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 0.6545573555882834,
           "evidence": "referential",
@@ -2536,7 +3637,9 @@
         {
           "key": "trim_finish",
           "label": "Sellar y pintar zócalos",
+          "labelEn": "Seal and paint baseboard",
           "quantity": 120,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 4.363636363636363,
           "evidence": "referential",
@@ -2546,17 +3649,21 @@
         {
           "key": "drywall_lf",
           "label": "Drywall hasta dos pies de altura",
+          "labelEn": "Drywall up to two feet high",
           "quantity": 40,
+          "doneQuantity": 0,
           "unit": "LF",
           "hours": 10,
           "evidence": "referential",
-          "source": "horas indicadas en la demo (estimación, no medición)",
+          "source": "horas indicadas por el profesional (estimación, no medición)",
           "status": "calculated"
         },
         {
           "key": "primer_pva",
           "label": "Imprimación PVA",
+          "labelEn": "PVA primer",
           "quantity": 300,
+          "doneQuantity": 0,
           "unit": "SF",
           "hours": 1.5,
           "evidence": "referential",
@@ -2566,7 +3673,9 @@
         {
           "key": "wall_paint_2coats",
           "label": "Pintar paredes, dos manos",
+          "labelEn": "Paint walls, two coats",
           "quantity": 900,
+          "doneQuantity": 0,
           "unit": "SF",
           "hours": 6,
           "evidence": "referential",
@@ -2576,137 +3685,192 @@
         {
           "key": "protection_plastic",
           "label": "Proteger con plástico y cinta",
+          "labelEn": "Protect with plastic and tape",
           "quantity": 150,
+          "doneQuantity": 0,
           "unit": "SF",
           "hours": 10,
           "evidence": "referential",
-          "source": "horas indicadas en la demo (estimación, no medición)",
+          "source": "horas indicadas por el profesional (estimación, no medición)",
           "status": "calculated"
         }
       ],
       "crew": 3,
+      "crewMethod": "mixed",
       "plan": [
         {
           "day": 1,
           "workers": [
             {
               "worker": "T1",
-              "hours": 8,
+              "hours": 7.67,
               "tasks": [
+                {
+                  "activity": "protection_plastic",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 3.83,
+                  "start": 0,
+                  "end": 3.83
+                },
                 {
                   "activity": "drywall_lf",
                   "trade": "drywall",
-                  "zone": "obra completa",
-                  "hours": 8
+                  "zone": null,
+                  "hours": 3.83,
+                  "start": 3.83,
+                  "end": 7.67
                 }
               ]
             },
             {
               "worker": "T2",
-              "hours": 7.98,
+              "hours": 7.67,
               "tasks": [
+                {
+                  "activity": "protection_plastic",
+                  "trade": "general",
+                  "zone": null,
+                  "hours": 3.83,
+                  "start": 0,
+                  "end": 3.83
+                },
                 {
                   "activity": "drywall_lf",
                   "trade": "drywall",
-                  "zone": "obra completa",
-                  "hours": 3.5
-                },
-                {
-                  "activity": "primer_pva",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 1.73
-                },
-                {
-                  "activity": "trim_finish",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 1.5
-                },
-                {
-                  "activity": "wall_paint_2coats",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 0.75
-                },
-                {
-                  "activity": "protection_plastic",
-                  "trade": "general",
-                  "zone": "obra completa",
-                  "hours": 0.5
+                  "zone": null,
+                  "hours": 3.83,
+                  "start": 3.83,
+                  "end": 7.67
                 }
               ]
             },
             {
               "worker": "T3",
-              "hours": 7.65,
-              "tasks": [
-                {
-                  "activity": "baseboard_install",
-                  "trade": "carpentry",
-                  "zone": "obra completa",
-                  "hours": 6.9
-                },
-                {
-                  "activity": "trim_mask",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 0.75
-                }
-              ]
-            }
-          ],
-          "unassigned": []
-        },
-        {
-          "day": 2,
-          "workers": [
-            {
-              "worker": "T1",
-              "hours": 8,
+              "hours": 7.67,
               "tasks": [
                 {
                   "activity": "protection_plastic",
                   "trade": "general",
-                  "zone": "obra completa",
-                  "hours": 8
-                }
-              ]
-            },
-            {
-              "worker": "T2",
-              "hours": 6.52,
-              "tasks": [
-                {
-                  "activity": "protection_plastic",
-                  "trade": "general",
-                  "zone": "obra completa",
-                  "hours": 3
+                  "zone": null,
+                  "hours": 3.83,
+                  "start": 0,
+                  "end": 3.83
                 },
                 {
-                  "activity": "trim_finish",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 3.52
-                }
-              ]
-            },
-            {
-              "worker": "T3",
-              "hours": 6.15,
-              "tasks": [
-                {
-                  "activity": "wall_paint_2coats",
-                  "trade": "painting",
-                  "zone": "obra completa",
-                  "hours": 6.15
+                  "activity": "drywall_lf",
+                  "trade": "drywall",
+                  "zone": null,
+                  "hours": 3.83,
+                  "start": 3.83,
+                  "end": 7.67
                 }
               ]
             }
           ],
-          "unassigned": []
+          "withinPlan": true
         }
       ],
+      "blocked": [
+        {
+          "activity": "primer_pva",
+          "label": "Imprimación PVA",
+          "zone": null,
+          "hours": 1.73,
+          "reasons": [
+            {
+              "kind": "wait",
+              "key": "drywall_compound"
+            }
+          ],
+          "labelEn": "PVA primer",
+          "text": {
+            "es": "falta confirmar: secado del compuesto de drywall antes de lijar o cubrir",
+            "en": "to confirm: drywall compound drying before sanding or covering it"
+          }
+        },
+        {
+          "activity": "wall_paint_2coats",
+          "label": "Pintar paredes, dos manos",
+          "zone": null,
+          "hours": 6.9,
+          "reasons": [
+            {
+              "kind": "wait",
+              "key": "drywall_compound"
+            }
+          ],
+          "labelEn": "Paint walls, two coats",
+          "text": {
+            "es": "falta confirmar: secado del compuesto de drywall antes de lijar o cubrir",
+            "en": "to confirm: drywall compound drying before sanding or covering it"
+          }
+        },
+        {
+          "activity": "baseboard_install",
+          "label": "Instalar zócalos",
+          "zone": null,
+          "hours": 6.9,
+          "reasons": [
+            {
+              "kind": "wait",
+              "key": "drywall_compound"
+            },
+            {
+              "kind": "wait",
+              "key": "wall_paint_cure"
+            }
+          ],
+          "labelEn": "Install baseboard",
+          "text": {
+            "es": "falta confirmar: secado del compuesto de drywall antes de lijar o cubrir; falta confirmar: secado de la pared pintada antes de instalar el zócalo",
+            "en": "to confirm: drywall compound drying before sanding or covering it; to confirm: painted wall drying before the baseboard goes on"
+          }
+        },
+        {
+          "activity": "trim_mask",
+          "label": "Enmascarar para pintura",
+          "zone": null,
+          "hours": 0.75,
+          "reasons": [
+            {
+              "kind": "wait",
+              "key": "drywall_compound"
+            },
+            {
+              "kind": "wait",
+              "key": "wall_paint_cure"
+            }
+          ],
+          "labelEn": "Mask for paint",
+          "text": {
+            "es": "falta confirmar: secado del compuesto de drywall antes de lijar o cubrir; falta confirmar: secado de la pared pintada antes de instalar el zócalo",
+            "en": "to confirm: drywall compound drying before sanding or covering it; to confirm: painted wall drying before the baseboard goes on"
+          }
+        },
+        {
+          "activity": "trim_finish",
+          "label": "Sellar y pintar zócalos",
+          "zone": null,
+          "hours": 5.02,
+          "reasons": [
+            {
+              "kind": "wait",
+              "key": "drywall_compound"
+            },
+            {
+              "kind": "wait",
+              "key": "wall_paint_cure"
+            }
+          ],
+          "labelEn": "Seal and paint baseboard",
+          "text": {
+            "es": "falta confirmar: secado del compuesto de drywall antes de lijar o cubrir; falta confirmar: secado de la pared pintada antes de instalar el zócalo",
+            "en": "to confirm: drywall compound drying before sanding or covering it; to confirm: painted wall drying before the baseboard goes on"
+          }
+        }
+      ],
+      "outsidePlan": null,
       "whatIf": [],
       "dailyRate": null,
       "dayLimit": null,
@@ -2719,26 +3883,116 @@
           "current": false,
           "dayCost": 480,
           "days": {
-            "probable": 3,
+            "probable": 4,
             "conservative": 5
           },
           "cost": {
-            "probable": 1440,
+            "probable": 1920,
             "conservative": 2400
-          }
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 4,
+                "conservative": 5
+              },
+              "cost": {
+                "probable": 1920,
+                "conservative": 2400
+              },
+              "personHours": 44.3,
+              "idleHours": 19.7
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 6,
+                "conservative": 9
+              },
+              "cost": {
+                "probable": 2880,
+                "conservative": 4320
+              },
+              "personHours": 44.3,
+              "idleHours": 51.7
+            }
+          ]
         },
         {
           "crew": 3,
           "current": true,
           "dayCost": 710,
           "days": {
-            "probable": 2,
-            "conservative": 3
+            "probable": 3,
+            "conservative": 4
           },
           "cost": {
-            "probable": 1420,
-            "conservative": 2130
-          }
+            "probable": 2130,
+            "conservative": 2840
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 3,
+                "conservative": 4
+              },
+              "cost": {
+                "probable": 2130,
+                "conservative": 2840
+              },
+              "personHours": 44.3,
+              "idleHours": 27.7
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 6,
+                "conservative": 9
+              },
+              "cost": {
+                "probable": 4260,
+                "conservative": 6390
+              },
+              "personHours": 44.3,
+              "idleHours": 99.7
+            }
+          ]
         },
         {
           "crew": 4,
@@ -2751,7 +4005,52 @@
           "cost": {
             "probable": 1826.72,
             "conservative": 2740.08
-          }
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 2,
+                "conservative": 3
+              },
+              "cost": {
+                "probable": 1826.72,
+                "conservative": 2740.08
+              },
+              "personHours": 44.3,
+              "idleHours": 19.7
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 6,
+                "conservative": 9
+              },
+              "cost": {
+                "probable": 5480.16,
+                "conservative": 8220.24
+              },
+              "personHours": 44.3,
+              "idleHours": 147.7
+            }
+          ]
         },
         {
           "crew": 5,
@@ -2759,12 +4058,57 @@
           "dayCost": 1116.72,
           "days": {
             "probable": 2,
-            "conservative": 2
+            "conservative": 3
           },
           "cost": {
             "probable": 2233.44,
-            "conservative": 2233.44
-          }
+            "conservative": 3350.16
+          },
+          "methods": [
+            {
+              "method": "mixed",
+              "available": true,
+              "days": {
+                "probable": 2,
+                "conservative": 3
+              },
+              "cost": {
+                "probable": 2233.44,
+                "conservative": 3350.16
+              },
+              "personHours": 44.3,
+              "idleHours": 35.7
+            },
+            {
+              "method": "room",
+              "available": false,
+              "reason": "no_zones",
+              "days": {
+                "probable": null,
+                "conservative": null
+              },
+              "cost": {
+                "probable": null,
+                "conservative": null
+              },
+              "personHours": null,
+              "idleHours": null
+            },
+            {
+              "method": "function",
+              "available": true,
+              "days": {
+                "probable": 5,
+                "conservative": 7
+              },
+              "cost": {
+                "probable": 5583.6,
+                "conservative": 7817.04
+              },
+              "personHours": 44.3,
+              "idleHours": 155.7
+            }
+          ]
         }
       ],
       "questions": [
@@ -2774,12 +4118,27 @@
           "required": true,
           "unit": "minutes",
           "text": {
-            "es": "¿Cuánto debe esperar entre pasos para «drywall_compound» (drywall_lf → primer_pva)? Usa la ficha técnica del producto.",
-            "en": "How long must work wait for \"drywall_compound\" (drywall_lf → primer_pva)? Use the product data sheet."
+            "es": "¿Cuántos minutos falta esperar: secado del compuesto de drywall antes de lijar o cubrir? Usa la ficha técnica del producto. Si ya está seco, escribe 0.",
+            "en": "How many minutes are left to wait: drywall compound drying before sanding or covering it? Use the product data sheet. If it is already dry, enter 0."
           },
           "why": {
-            "es": "Sin este dato la duración es una cota inferior.",
-            "en": "Without this value the duration is only a lower bound."
+            "es": "Sin este dato el plan diario se detiene aquí y los días son un mínimo.",
+            "en": "Without it the daily plan stops here and the days are a minimum."
+          },
+          "unblocks": "schedule"
+        },
+        {
+          "id": "wait:wall_paint_cure",
+          "kind": "wait_time",
+          "required": true,
+          "unit": "minutes",
+          "text": {
+            "es": "¿Cuántos minutos falta esperar: secado de la pared pintada antes de instalar el zócalo? Usa la ficha técnica del producto. Si ya está seco, escribe 0.",
+            "en": "How many minutes are left to wait: painted wall drying before the baseboard goes on? Use the product data sheet. If it is already dry, enter 0."
+          },
+          "why": {
+            "es": "Sin este dato el plan diario se detiene aquí y los días son un mínimo.",
+            "en": "Without it the daily plan stops here and the days are a minimum."
           },
           "unblocks": "schedule"
         },
@@ -2802,6 +4161,16 @@
       "blockers": [
         "Evidencia más débil: referential. Se requiere calibración con mediciones reales confirmadas para aprobar.",
         "Secuencia, secado y dependencias sin validar."
+      ],
+      "review": [
+        {
+          "es": "Las horas son estimaciones: falta medir rendimientos reales de tu cuadrilla.",
+          "en": "Hours are estimates: your crew's real production rates have not been measured."
+        },
+        {
+          "es": "Una persona debe validar la secuencia y los secados.",
+          "en": "A person must validate the sequence and the drying times."
+        }
       ],
       "autoPublishBlocked": true
     }

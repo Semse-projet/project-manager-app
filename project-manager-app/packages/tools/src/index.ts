@@ -6,6 +6,7 @@ export * from "./core/restoration-estimate.js";
 export * from "./core/restoration-modes.js";
 export * from "./core/restoration-reference-yields.js";
 export * from "./core/restoration-schedule.js";
+export * from "./core/restoration-crew.js";
 export * from "./core/material-engine.js";
 export * from "./core/validation-engine.js";
 export * from "./core/risk-engine.js";

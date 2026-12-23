@@ -1,90 +1,22 @@
 /**
  * Planning layer on top of the restoration estimate + schedule simulation. Pure functions, no I/O.
  *
- *  1. planByWorker       — daily plan per worker, trade, zone, hours (from a simulated schedule).
- *  2. comparePricing     — closed price vs per-day price vs per-unit price, with explicit risk bearer.
- *  3. buildQuestionnaire — asks ONLY for data still missing, in Spanish and English, and shrinks as answers arrive.
- *  4. learning           — yield observations: organization-scoped, human-confirmed, never mixed across tenants.
+ *  1. comparePricing     — closed price vs per-day price vs per-unit price, with explicit risk bearer.
+ *  2. buildQuestionnaire — asks ONLY for data still missing, in Spanish and English, and shrinks as answers arrive.
+ *  3. learning           — yield observations: organization-scoped, human-confirmed, never mixed across tenants.
  *
- * Nothing here invents a rate. Trade labels are classifications, not prices. Missing data stays missing and is asked for.
+ * The daily plan per person comes from the simulation itself (restoration-schedule, restoration-crew).
+ * Nothing here invents a rate. Missing data stays missing and is asked for.
  */
 import type { estimateRestorationModes, YieldSpec, Observation } from "./restoration-modes.js";
 import { HISTORICAL_MIN_SAMPLES, yieldFromObservations } from "./restoration-modes.js";
+import { activityLabel } from "./restoration-estimate.js";
 import type { ScheduleResult } from "./restoration-schedule.js";
 
 export type ModesResult = ReturnType<typeof estimateRestorationModes>;
 const r2 = (n: number): number => Math.round(n * 100) / 100;
 
-/* ───────────────────────── 1. Plan per worker ───────────────────────── */
-
-/** Classification of each activity into a trade. A label for assignment only; carries no rate. */
-export const DEFAULT_ACTIVITY_TRADES: Record<string, string> = {
-  insulation_r13: "insulation", drywall_lf: "drywall", protection_plastic: "general",
-  baseboard_install: "carpentry", bifold_reset: "carpentry", cabinet_lower: "carpentry", appliance_move: "general",
-  trim_mask: "painting", trim_finish: "painting", primer_pva: "painting", wall_paint_2coats: "painting",
-};
-
-export type Worker = { id: string; /** Empty or absent = generalist (can do any trade). */ trades?: string[] };
-export type WorkerTask = { activity: string; trade: string; zone: string; hours: number };
-export type WorkerDay = { worker: string; hours: number; tasks: WorkerTask[] };
-export type DayAssignment = {
-  day: number;
-  workers: WorkerDay[];
-  /** Hours the roster could not take (no worker with the trade or capacity). Never silently dropped. */
-  unassigned: { activity: string; trade: string; zone: string; hours: number; reason: "no_worker_for_trade" | "no_capacity" }[];
-};
-
-export function planByWorker(
-  schedule: ScheduleResult,
-  workers: Worker[],
-  opts: { hoursPerDay: number; activityTrades?: Record<string, string> },
-): { days: DayAssignment[]; totalsByWorker: Record<string, number>; totalUnassignedHours: number; notes: string[] } {
-  if (!workers.length || new Set(workers.map((w) => w.id)).size !== workers.length) throw new RangeError("workers must be non-empty with unique ids");
-  if (!(opts.hoursPerDay > 0)) throw new RangeError("hoursPerDay must be > 0");
-  const trades = { ...DEFAULT_ACTIVITY_TRADES, ...opts.activityTrades };
-  const totals: Record<string, number> = Object.fromEntries(workers.map((w) => [w.id, 0]));
-  let unassignedTotal = 0;
-
-  const days: DayAssignment[] = schedule.dayPlan.map((d) => {
-    const cap = new Map(workers.map((w) => [w.id, opts.hoursPerDay]));
-    const byWorker = new Map<string, WorkerTask[]>(workers.map((w) => [w.id, []]));
-    const unassigned: DayAssignment["unassigned"] = [];
-    // Largest, most-specialized work first so generalists absorb the leftovers.
-    const jobs: WorkerTask[] = [];
-    for (const [zone, acts] of Object.entries(d.byZone)) for (const [activity, hours] of Object.entries(acts)) jobs.push({ activity, trade: trades[activity] ?? "general", zone, hours });
-    const eligible = (t: WorkerTask) => workers.filter((w) => !w.trades?.length || w.trades.includes(t.trade));
-    jobs.sort((a, b) => eligible(a).length - eligible(b).length || b.hours - a.hours);
-    for (const job of jobs) {
-      let left = job.hours;
-      const pool = eligible(job);
-      if (!pool.length) { unassigned.push({ ...job, reason: "no_worker_for_trade" }); unassignedTotal += job.hours; continue; }
-      while (left > 1e-9) {
-        const w = [...pool].sort((a, b) => cap.get(b.id)! - cap.get(a.id)!)[0];
-        const room = cap.get(w.id)!;
-        if (room <= 1e-9) { unassigned.push({ ...job, hours: r2(left), reason: "no_capacity" }); unassignedTotal += left; break; }
-        const give = Math.min(left, room);
-        cap.set(w.id, room - give); left -= give;
-        byWorker.get(w.id)!.push({ ...job, hours: r2(give) });
-        totals[w.id] += give;
-      }
-    }
-    return {
-      day: d.day,
-      workers: workers.map((w) => ({ worker: w.id, hours: r2(byWorker.get(w.id)!.reduce((s, t) => s + t.hours, 0)), tasks: byWorker.get(w.id)! })),
-      unassigned,
-    };
-  });
-  return {
-    days, totalsByWorker: Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, r2(v)])), totalUnassignedHours: r2(unassignedTotal),
-    notes: [
-      "La asignación es un reparto de horas simulado; las horas se suponen divisibles entre trabajadores.",
-      "Los oficios son etiquetas de clasificación; no implican tarifa distinta por oficio.",
-      ...(schedule.lowerBound ? ["El cronograma es una COTA INFERIOR: hay esperas desconocidas o actividades sin horas."] : []),
-    ],
-  };
-}
-
-/* ───────────────────────── 2. Pricing modes ───────────────────────── */
+/* ───────────────────────── 1. Pricing modes ───────────────────────── */
 
 export type PricingInput = {
   modes: ModesResult;
@@ -163,7 +95,7 @@ export function comparePricing(input: PricingInput) {
   };
 }
 
-/* ───────────────────────── 3. Dynamic questionnaire ───────────────────────── */
+/* ───────────────────────── 2. Dynamic questionnaire ───────────────────────── */
 
 export type Bilingual = { es: string; en: string };
 export type Question = {
@@ -171,6 +103,20 @@ export type Question = {
   required: boolean; unit: string | null; text: Bilingual; why: Bilingual; unblocks: string;
 };
 export type Answers = Record<string, unknown>;
+
+const WAIT_LABELS: Record<string, Bilingual> = {
+  drywall_compound: { es: "secado del compuesto de drywall antes de lijar o cubrir", en: "drywall compound drying before sanding or covering it" },
+  texture_dry: { es: "secado de la textura antes de imprimar", en: "texture drying before primer" },
+  primer_recoat: { es: "secado de la imprimación antes de pintar", en: "primer drying before paint" },
+  wall_paint_intercoat: { es: "secado entre la primera y la segunda mano de pared", en: "drying between the first and second wall coat" },
+  wall_paint_cure: { es: "secado de la pared pintada antes de instalar el zócalo", en: "painted wall drying before the baseboard goes on" },
+  trim_seal_to_paint: { es: "secado entre sellar y pintar el zócalo", en: "drying between sealing and painting the trim" },
+  trim_paint_cure: { es: "secado de la pintura del zócalo", en: "trim paint drying" },
+};
+/** Plain name of a drying time, for questions and blocks. */
+export function waitLabel(key: string): Bilingual {
+  return WAIT_LABELS[key] ?? { es: key, en: key };
+}
 
 function validAnswer(q: Question, answers?: Answers): boolean {
   // A free-form answer must never stand in for validation of the underlying schedule.
@@ -187,23 +133,26 @@ export function buildQuestionnaire(modes: ModesResult, schedule?: Pick<ScheduleR
   const add = (q: Question) => { if (!qs.some((x) => x.id === q.id)) qs.push(q); };
 
   for (const a of modes.activities) {
+    const labelEn = activityLabel(a.activity).en;
     if (a.status === "pending_yield" && !a.personHours)
       add({ id: `hours:${a.activity}`, kind: "measurement", required: true, unit: "person-hours",
-        text: { es: `¿Cuántas horas-persona toma «${a.label}» (${a.quantity} ${a.unit})? Indica si es medición propia o estimación.`, en: `How many person-hours does "${a.label}" (${a.quantity} ${a.unit}) take? State whether it is your own measurement or an estimate.` },
+        text: { es: `¿Cuántas horas-persona toma «${a.label}» (${a.quantity} ${a.unit})? Indica si es medición propia o estimación.`, en: `How many person-hours does "${labelEn}" (${a.quantity} ${a.unit}) take? State whether it is your own measurement or an estimate.` },
         why: { es: "No hay rendimiento utilizable para esta actividad; sin horas queda fuera del presupuesto.", en: "No usable yield exists for this activity; without hours it stays out of the budget." }, unblocks: "scopeStatus" });
     if (a.status === "pending_decision")
       add({ id: `decision:${a.activity}`, kind: "decision", required: true, unit: null,
-        text: { es: `Decide cómo tratar «${a.label}»: incluir, excluir o cotizar aparte.`, en: `Decide how to treat "${a.label}": include, exclude or quote separately.` },
+        text: { es: `Decide cómo tratar «${a.label}»: incluir, excluir o cotizar aparte.`, en: `Decide how to treat "${labelEn}": include, exclude or quote separately.` },
         why: { es: "Partida pendiente de decisión; mantiene el alcance incompleto.", en: "Line item awaiting a decision; keeps the scope incomplete." }, unblocks: "scopeStatus" });
     if (a.status === "administrative")
       add({ id: `admin:${a.activity}`, kind: "decision", required: true, unit: null,
-        text: { es: `«${a.label}» es administrativa/abierta. ¿Tiene costo en obra?`, en: `"${a.label}" is administrative/open. Does it carry an on-site cost?` },
+        text: { es: `«${a.label}» es administrativa/abierta. ¿Tiene costo en obra?`, en: `"${labelEn}" is administrative/open. Does it carry an on-site cost?` },
         why: { es: "No se puede clasificar sin tu confirmación.", en: "It cannot be classified without your confirmation." }, unblocks: "scopeStatus" });
   }
-  for (const w of schedule?.unknownWaits ?? [])
+  for (const w of schedule?.unknownWaits ?? []) {
+    const t = waitLabel(w.waitKey);
     add({ id: `wait:${w.waitKey}`, kind: "wait_time", required: true, unit: "minutes",
-      text: { es: `¿Cuánto debe esperar entre pasos para «${w.waitKey}» (${w.between})? Usa la ficha técnica del producto.`, en: `How long must work wait for "${w.waitKey}" (${w.between})? Use the product data sheet.` },
-      why: { es: "Sin este dato la duración es una cota inferior.", en: "Without this value the duration is only a lower bound." }, unblocks: "schedule" });
+      text: { es: `¿Cuántos minutos falta esperar: ${t.es}? Usa la ficha técnica del producto. Si ya está seco, escribe 0.`, en: `How many minutes are left to wait: ${t.en}? Use the product data sheet. If it is already dry, enter 0.` },
+      why: { es: "Sin este dato el plan diario se detiene aquí y los días son un mínimo.", en: "Without it the daily plan stops here and the days are a minimum." }, unblocks: "schedule" });
+  }
   if (modes.approval.blockers.some((b) => /sin validar/i.test(b)))
     add({ id: "validate:schedule", kind: "validation", required: true, unit: null,
       text: { es: "Una persona responsable debe validar la secuencia, el secado y la disponibilidad del equipo.", en: "A responsible person must validate the sequence, drying and crew availability." },
@@ -214,7 +163,7 @@ export function buildQuestionnaire(modes: ModesResult, schedule?: Pick<ScheduleR
   return { questions: pending, answered: qs.length - pending.length, complete: pending.every((q) => !q.required) };
 }
 
-/* ───────────────────────── 4. Learning from real yields ───────────────────────── */
+/* ───────────────────────── 3. Learning from real yields ───────────────────────── */
 
 export type YieldObservation = {
   tenantId: string; activity: string; units: number; personHours: number; unit: string;

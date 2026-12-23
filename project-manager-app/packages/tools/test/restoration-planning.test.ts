@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   estimateRestorationModes, simulateSchedule, RESTORATION_ACTIVITIES,
-  planByWorker, comparePricing, buildQuestionnaire, specFromObservations, validateObservation,
+  comparePricing, buildQuestionnaire, specFromObservations, validateObservation,
 } from "../dist/index.js";
 import type { ModesInput, ScopeLine, YieldSpec, YieldObservation, ActivityEstimate } from "../dist/index.js";
 
@@ -24,36 +24,36 @@ const act = (activity: string, ph: number): ActivityEstimate => ({
   personHours: { optimistic: ph, probable: ph, conservative: ph }, source: "s", version: "v", conditions: "c", dependencies: "d", waitMinutes: null, status: "calculated", lineItems: [],
 } as ActivityEstimate);
 
-/* ── planning per worker ── */
+/* ── daily plan per person (made by the simulation itself) ── */
 
-test("planByWorker: hours are conserved, nobody exceeds the day, and unassignable hours are reported", () => {
-  const s = simulateSchedule({ scenario: "probable", contingencyRate: 0, crewSize: 3, hoursPerDay: 8, dailyCost: 710, activities: [act("baseboard_install", 10), act("trim_mask", 14)] });
-  const roster = [{ id: "w1" }, { id: "w2" }, { id: "w3" }];
-  const p = planByWorker(s, roster, { hoursPerDay: 8 });
-  const assigned = p.days.reduce((n, d) => n + d.workers.reduce((m, w) => m + w.hours, 0), 0);
-  assert.equal(Math.round(assigned * 100) / 100 + p.totalUnassignedHours, s.personHoursWorked);
-  for (const d of p.days) for (const w of d.workers) assert.ok(w.hours <= 8 + 1e-9);
-  assert.equal(p.totalUnassignedHours, 0);
+const crew = { scenario: "probable" as const, contingencyRate: 0, crewSize: 3, hoursPerDay: 8, dailyCost: 710 };
+
+test("daily plan: hours are conserved and nobody exceeds the day", () => {
+  const s = simulateSchedule({ ...crew, activities: [act("baseboard_install", 10), act("trim_mask", 14)] });
+  const assigned = s.days.reduce((n, d) => n + d.workers.reduce((m, w) => m + w.hours, 0), 0);
+  assert.ok(Math.abs(assigned - s.personHoursWorked) < 0.05);
+  assert.equal(s.personHoursWorked, 24);
+  for (const d of s.days) for (const w of d.workers) assert.ok(w.hours <= 8 + 1e-9);
+  assert.equal(s.blocked.length, 0);
 });
 
-test("planByWorker: a trade nobody has stays unassigned instead of being silently dropped", () => {
-  const s = simulateSchedule({ scenario: "probable", contingencyRate: 0, crewSize: 3, hoursPerDay: 8, dailyCost: 710, activities: [act("baseboard_install", 6), act("trim_mask", 6)] });
-  const p = planByWorker(s, [{ id: "a", trades: ["painting"] }, { id: "b", trades: ["painting"] }], { hoursPerDay: 8 });
-  assert.equal(p.totalUnassignedHours, 6);
-  assert.ok(p.days.some((d) => d.unassigned.some((u) => u.reason === "no_worker_for_trade" && u.activity === "baseboard_install")));
+test("daily plan: a trade nobody has is reported instead of being silently dropped", () => {
+  const painters = ["a", "b", "c"].map((id) => ({ id, trades: ["painting"] }));
+  const s = simulateSchedule({ ...crew, mode: "plan", workers: painters, assumedWaitMinutes: { primer_recoat: 0 }, activities: [act("baseboard_install", 6), act("primer_pva", 6)] });
+  assert.deepEqual(s.blocked.map((b) => [b.activity, b.hours, b.reasons]), [["baseboard_install", 6, [{ kind: "trade", key: "carpentry" }]]]);
+  assert.equal(s.personHoursWorked, 6);
+  assert.equal(s.lowerBound, true);
 });
 
-test("planByWorker: zones appear in the per-worker tasks", () => {
-  const s = simulateSchedule({ scenario: "probable", contingencyRate: 0, crewSize: 3, hoursPerDay: 8, dailyCost: 710, zones: [{ name: "A", share: 0.5 }, { name: "B", share: 0.5 }], activities: [act("baseboard_install", 12)] });
-  const p = planByWorker(s, [{ id: "w1" }, { id: "w2" }, { id: "w3" }], { hoursPerDay: 8 });
-  const zones = new Set(p.days.flatMap((d) => d.workers.flatMap((w) => w.tasks.map((t) => t.zone))));
-  assert.deepEqual([...zones].sort(), ["A", "B"]);
+test("daily plan: zones appear in each person's tasks", () => {
+  const s = simulateSchedule({ ...crew, zones: [{ name: "A", share: 0.5 }, { name: "B", share: 0.5 }], activities: [act("baseboard_install", 12)] });
+  assert.deepEqual([...new Set(s.days.flatMap((d) => d.workers.flatMap((w) => w.tasks.map((t) => t.zone))))].sort(), ["A", "B"]);
 });
 
-test("planByWorker rejects an empty or duplicated roster", () => {
-  const s = simulateSchedule({ scenario: "probable", contingencyRate: 0, crewSize: 3, hoursPerDay: 8, dailyCost: 710, activities: [act("baseboard_install", 6)] });
-  assert.throws(() => planByWorker(s, [], { hoursPerDay: 8 }), RangeError);
-  assert.throws(() => planByWorker(s, [{ id: "a" }, { id: "a" }], { hoursPerDay: 8 }), RangeError);
+test("a crew list that does not match the crew size, or repeats a person, is refused", () => {
+  const activities = [act("baseboard_install", 6)];
+  assert.throws(() => simulateSchedule({ ...crew, workers: [{ id: "a" }], activities }), RangeError);
+  assert.throws(() => simulateSchedule({ ...crew, workers: [{ id: "a" }, { id: "a" }, { id: "b" }], activities }), RangeError);
 });
 
 /* ── pricing modes ── */

@@ -28,7 +28,7 @@ test("person-hours, paid days and elapsed days are different quantities", () => 
 });
 
 test("a drying wait delays successors, and the crew works elsewhere meanwhile", () => {
-  const acts = [act("primer_pva", 3, { recoat: 120 }), act("wall_paint_2coats", 6), act("baseboard_install", 6)];
+  const acts = [act("primer_pva", 3, { recoat: 120 }), act("wall_paint_2coats", 6), act("debris_protection", 6)];
   const r = simulateSchedule({ ...base, assumedWaitMinutes: { wall_paint_intercoat: 0 }, activities: acts });
   assert.equal(r.personHoursWorked, 15);
   assert.equal(r.paidDays, 1);
