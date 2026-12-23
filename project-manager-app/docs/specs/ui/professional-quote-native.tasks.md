@@ -25,6 +25,6 @@
 | T-016 | Pantalla: cifras rotuladas, parcial, trazabilidad, ES/EN | `restoration-estimate-screen.test.mjs` | pendiente |
 | T-017 | Móvil: botón de calcular libre de elementos flotantes | navegador | pendiente |
 | T-018 | Hidratación del armazón | `app-role.test.mjs` + navegador | pendiente |
-| T-019 | Base de datos real aislada: permisos, organizaciones, tenants, documentos, Evidencias | `pro-quote-isolated-db.local.mjs` | pendiente |
+| T-019 | Base de datos real aislada: permisos, organizaciones, tenants, documentos, Evidencias | `restoration-quote-integration.test.ts` | pendiente |
 | T-020 | Build de producción, reportes y capturas | reporte | pendiente |
 | T-021 | CI, PR, despliegue, activación | — | requiere autorización |

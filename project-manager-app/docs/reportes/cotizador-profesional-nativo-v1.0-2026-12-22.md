@@ -1,5 +1,7 @@
 # Cotizador profesional nativo — reporte del 22-dic-2026
 
+> Reporte de la versión 1.0 (rama `feat/restoration-estimator-local`). La versión vigente es `cotizador-profesional-nativo-v1.1-2026-12-22.md`.
+
 Spec: `docs/specs/ui/professional-quote-native.spec.md` (DRAFT). Rama local `feat/restoration-estimator-local`, sin push. Datos ficticios en todas las pruebas.
 
 ## Resumen no técnico

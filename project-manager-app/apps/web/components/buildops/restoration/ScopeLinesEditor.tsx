@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ClipboardPaste, Plus, Trash2 } from "lucide-react";
+import { Ban, ClipboardPaste, Plus, Trash2, Undo2 } from "lucide-react";
 import { Button, EmptyState, FeedbackBanner, Input, Select, Textarea } from "@/components/ui";
 import {
   emptyLine,
@@ -9,9 +9,15 @@ import {
   parseScopeCsv,
   DOUBT_LABEL,
   STATUS_LABEL,
+  WORK_LABEL,
+  canRemove,
+  readAs,
+  withGroup,
+  workOptions,
   type DraftLine,
   type Lang,
   type LineStatus,
+  type WorkState,
 } from "@/lib/restoration-estimate-screen";
 
 type Props = {
@@ -63,10 +69,10 @@ export function ScopeLinesEditor({ lang, lines, onChange, errorFor, onBlurField,
         id="scope-csv"
         label={es ? "Pega las partidas" : "Paste the lines"}
         hint={es
-          ? "Una partida por línea: número, página, descripción, cantidad, unidad, grupo, estado. Sirve el CSV que exporta la demo local o columnas copiadas de una hoja de cálculo."
-          : "One line per row: number, page, description, quantity, unit, group, status. The CSV exported by the local demo, or columns copied from a spreadsheet, both work."}
+          ? "Una por fila: número, página, descripción, cantidad, unidad, grupo y estado. Opcionales al final: zona y trabajo hecho. Puedes copiar columnas de una hoja de cálculo."
+          : "One per row: number, page, description, quantity, unit, group and status. Optional at the end: room and finished work. You can copy columns from a spreadsheet."}
         rows={6}
-        className="font-mono text-base md:text-sm"
+        className="font-mono text-[1rem] md:text-sm"
         value={pasteText}
         onChange={(e) => setPasteText(e.target.value)}
       />
@@ -153,12 +159,9 @@ export function ScopeLinesEditor({ lang, lines, onChange, errorFor, onBlurField,
                 <Select
                   id={`group-${l.id}`}
                   label={es ? "Grupo" : "Group"}
-                  className="min-h-11 text-base md:min-h-10 md:text-sm"
+                  className="min-h-11 text-[1rem] md:min-h-10 md:text-sm"
                   value={l.group}
-                  onChange={(e) => {
-                    const g = LINE_GROUPS.find((x) => x.group === e.target.value);
-                    update(l.id, { group: e.target.value, unit: l.unit || g?.unit || "" });
-                  }}
+                  onChange={(e) => update(l.id, withGroup(l, e.target.value))}
                 >
                   {LINE_GROUPS.map((g) => <option key={g.group} value={g.group}>{es ? g.es : g.en}</option>)}
                 </Select>
@@ -166,21 +169,46 @@ export function ScopeLinesEditor({ lang, lines, onChange, errorFor, onBlurField,
               <Select
                 id={`status-${l.id}`}
                 label={es ? "Estado" : "Status"}
-                className="min-h-11 text-base md:text-sm"
+                className="min-h-11 text-[1rem] md:text-sm"
                 value={l.status}
                 onChange={(e) => update(l.id, { status: e.target.value as LineStatus })}
               >
                 {(Object.keys(STATUS_LABEL) as LineStatus[]).map((s) => <option key={s} value={s}>{STATUS_LABEL[s][lang]}</option>)}
               </Select>
               <div className="flex items-end justify-end md:items-start">
+                {/* A line from the document is excluded, never deleted: its number stays accounted for. */}
                 <button
                   type="button"
-                  onClick={() => remove(l.id)}
-                  aria-label={es ? `Quitar partida ${l.item || index + 1}` : `Remove line ${l.item || index + 1}`}
-                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border)] text-muted hover:text-[var(--error)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                  onClick={() => (canRemove(l) ? remove(l.id) : update(l.id, { status: l.status === "excluded" ? "included" : "excluded" }))}
+                  aria-label={actionLabel(l, l.item || String(index + 1), es)}
+                  title={actionLabel(l, l.item || String(index + 1), es)}
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border)] text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                 >
-                  <Trash2 size={16} aria-hidden />
+                  {canRemove(l) ? <Trash2 size={16} aria-hidden /> : l.status === "excluded" ? <Undo2 size={16} aria-hidden /> : <Ban size={16} aria-hidden />}
                 </button>
+              </div>
+              <div className="col-span-2 grid grid-cols-2 gap-3 md:col-span-8 md:grid-cols-[minmax(0,14rem)_minmax(0,14rem)_minmax(0,1fr)] md:items-end md:pb-2">
+                <Input
+                  id={`zone-${l.id}`}
+                  label={es ? "Zona" : "Room"}
+                  placeholder={es ? "Toda la obra" : "Whole job"}
+                  maxLength={80}
+                  className="min-h-11 text-[1rem] md:min-h-10 md:text-sm"
+                  value={l.zone}
+                  onChange={(e) => update(l.id, { zone: e.target.value })}
+                />
+                {workOptions(l.group).length > 1 ? (
+                  <Select
+                    id={`work-${l.id}`}
+                    label={es ? "Trabajo hecho" : "Finished work"}
+                    className="min-h-11 text-[1rem] md:min-h-10 md:text-sm"
+                    value={l.work}
+                    onChange={(e) => update(l.id, { work: e.target.value as WorkState })}
+                  >
+                    {workOptions(l.group).map((w) => <option key={w} value={w}>{WORK_LABEL[w][lang]}</option>)}
+                  </Select>
+                ) : null}
+                {readAs(l, lang) ? <p className="col-span-2 self-center text-xs text-muted md:col-span-1">{readAs(l, lang)}</p> : null}
               </div>
               {l.doubts?.length ? (
                 <p className="col-span-2 flex flex-wrap items-center gap-2 text-xs text-[var(--warn)] md:col-span-8">
@@ -209,6 +237,12 @@ export function ScopeLinesEditor({ lang, lines, onChange, errorFor, onBlurField,
   );
 }
 
+function actionLabel(l: DraftLine, name: string, es: boolean): string {
+  if (canRemove(l)) return es ? `Quitar partida ${name}` : `Remove line ${name}`;
+  if (l.status === "excluded") return es ? `Volver a incluir la partida ${name}` : `Include line ${name} again`;
+  return es ? `Excluir partida ${name}` : `Exclude line ${name}`;
+}
+
 type FieldProps = {
   lang: Lang;
   line: DraftLine;
@@ -228,7 +262,7 @@ function LineField({ line, field, label, inputMode, errorFor, onBlurField, updat
         id={id}
         label={label}
         inputMode={inputMode}
-        className="min-h-11 text-base md:min-h-10 md:text-sm"
+        className="min-h-11 text-[1rem] md:min-h-10 md:text-sm"
         value={line[field]}
         error={errorFor(id)}
         onBlur={() => onBlurField(id)}

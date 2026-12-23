@@ -32,7 +32,7 @@ related_tests:
   - "packages/tools/test/restoration-plan-outcome.test.ts"
   - "packages/tools/test/restoration-sequence.test.ts"
   - "packages/tools/test/restoration-crew.test.ts"
-  - "apps/api/test/pro-quote-isolated-db.local.mjs"
+  - "apps/api/test/restoration-quote-integration.test.ts"
   - "apps/web/test/app-role.test.mjs"
   - "apps/api/test/restoration-estimate-request.test.mjs"
   - "apps/api/test/scope-scan.test.mjs"

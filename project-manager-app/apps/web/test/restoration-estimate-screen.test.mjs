@@ -154,11 +154,11 @@ test("the read summary says what to check, in both languages", () => {
   assert.match(en.join(" "), /Read 2 lines from 2 page.*Lines 2, 3 were not found/s);
 });
 const fictitiousLines = [
-  { id: "a", item: "1", page: "1", description: "Synthetic baseboard", quantity: "160", unit: "LF", group: "baseboard", status: "included" },
-  { id: "b", item: "2", page: "3", description: "Synthetic drywall", quantity: "35", unit: "LF", group: "drywall", status: "included", doubts: ["no_quantity"] },
-  { id: "c", item: "3", page: "8", description: "Excluded line", quantity: "1000", unit: "LF", group: "baseboard", status: "excluded" },
+  { id: "a", item: "1", page: "1", description: "Synthetic baseboard", quantity: "160", unit: "LF", group: "baseboard", status: "included", zone: "", work: "pending", source: "manual" },
+  { id: "b", item: "2", page: "3", description: "Synthetic drywall", quantity: "35", unit: "LF", group: "drywall", status: "included", doubts: ["no_quantity"], zone: "", work: "pending", source: "manual" },
+  { id: "c", item: "3", page: "8", description: "Excluded line", quantity: "1000", unit: "LF", group: "baseboard", status: "excluded", zone: "", work: "pending", source: "manual" },
 ];
-const fictitiousCrew = { crewRates: ["20", "20", "25"], hoursPerDay: "8", meal: "30", transport: "100", dailyRate: "910", dayLimit: "4", plannedDays: "6", fixedPrice: "4000" };
+const fictitiousCrew = { crewRates: ["20", "20", "25"], hoursPerDay: "8", meal: "30", transport: "100", dailyRate: "910", dayLimit: "4", plannedDays: "6", fixedPrice: "4000", crewMethod: "mixed" };
 
 test("chosen plan and fixed price: validated, sent to the estimate, and the fixed price never travels with the plan", () => {
   assert.deepEqual(validateEstimate(fictitiousLines, fictitiousCrew), {});

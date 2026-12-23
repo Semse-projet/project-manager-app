@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Calculator, ExternalLink, FileText, Plus, Save, ScanText, Trash2 } from "lucide-react";
-import { Badge, Button, Card, FeedbackBanner, Input, MetricCardSkeleton, RowSkeleton, Textarea } from "@/components/ui";
+import { Badge, Button, Card, FeedbackBanner, Input, MetricCardSkeleton, RowSkeleton, Select, Textarea } from "@/components/ui";
 import { useLanguage } from "@/lib/language-context";
 import {
   answersFrom,
@@ -16,6 +16,7 @@ import {
   MAX_CREW,
   MAX_DOCUMENTS,
   MAX_PDF_BYTES,
+  METHOD_LABEL,
   missingForPlan,
   money,
   planBody,
@@ -23,6 +24,7 @@ import {
   validateEstimate,
   validatePlan,
   type CrewDraft,
+  type CrewMethod,
   type DraftLine,
   type EstimateResult,
   type FieldErrors,
@@ -269,13 +271,13 @@ export function RestorationEstimateScreen({ access, writes }: { access: Access; 
     window.scrollTo({ top: 0 });
   }
 
-  const crewField = (key: keyof Omit<CrewDraft, "crewRates">, label: string, hint?: string) => (
+  const crewField = (key: keyof Omit<CrewDraft, "crewRates" | "crewMethod">, label: string, hint?: string) => (
     <Input
       id={key}
       label={label}
       hint={hint}
       inputMode="decimal"
-      className="min-h-11 text-base md:text-sm"
+      className="min-h-11 text-[1rem] md:text-sm"
       value={crew[key]}
       error={show(key)}
       onBlur={() => blur(key)}
@@ -405,7 +407,7 @@ export function RestorationEstimateScreen({ access, writes }: { access: Access; 
                       id={`rate-${i}`}
                       label={es ? `Persona ${i + 1}` : `Person ${i + 1}`}
                       inputMode="decimal"
-                      className="min-h-11 text-base md:text-sm"
+                      className="min-h-11 text-[1rem] md:text-sm"
                       value={r}
                       error={show(`rate-${i}`)}
                       onBlur={() => blur(`rate-${i}`)}
@@ -434,14 +436,27 @@ export function RestorationEstimateScreen({ access, writes }: { access: Access; 
           </div>
           <div className="grid gap-3 border-t border-[var(--border)] pt-4 sm:grid-cols-2">
             {crewField("dailyRate", es ? "Precio por día para el cliente" : "Daily price for the client", es ? "Lo que cobras por cada día de trabajo." : "What you bill per workday.")}
-            {crewField("dayLimit", es ? "Días aprobados por adelantado" : "Days approved in advance", es ? "Pasado este número, cada día necesita aprobación escrita." : "Past this number, each day needs written approval.")}
+            {crewField("dayLimit", es ? "Tope propuesto de jornadas cobrables" : "Proposed cap of billable days", es ? "Es tu propuesta, no una aprobación. Pasado el tope, cada jornada necesita autorización escrita." : "Your proposal, not an approval. Past the cap, each day needs written approval.")}
           </div>
           <fieldset className="grid gap-3 border-t border-[var(--border)] pt-4">
             <legend className="mb-2 text-[0.68rem] font-semibold uppercase tracking-widest text-muted">{es ? "Tu plan (opcional)" : "Your plan (optional)"}</legend>
             <div className="grid gap-3 sm:grid-cols-2">
               {crewField("plannedDays", es ? "Jornadas que planeas" : "Days you plan to work", es ? "Se compara con la estimación de SEMSE y el tope; no los cambia." : "Compared with SEMSE's estimate and the cap; it does not change them.")}
+              <Select
+                id="crewMethod"
+                label={es ? "Cómo se reparte la cuadrilla" : "How the crew is split"}
+                className="min-h-11 text-[1rem] md:text-sm"
+                value={crew.crewMethod}
+                aria-describedby="crewMethod-how"
+                onChange={(e) => setCrew({ ...crew, crewMethod: e.target.value as CrewMethod })}
+              >
+                {(Object.keys(METHOD_LABEL) as CrewMethod[]).map((m) => <option key={m} value={m}>{METHOD_LABEL[m].name[lang]}</option>)}
+              </Select>
               {crewField("fixedPrice", es ? "Simular precio fijo" : "Simulate a fixed price", es ? "Solo para ver el margen por escenario. No cambia la oferta." : "Only to see the margin per scenario. It does not change the offer.")}
             </div>
+            <p id="crewMethod-how" className={errors.crewMethod ? "text-xs text-[var(--error)]" : "text-xs text-muted"}>{errors.crewMethod
+              ? errors.crewMethod[lang]
+              : `${METHOD_LABEL[crew.crewMethod].how[lang]} ${es ? "Solo cambia el plan diario." : "It only changes the daily plan."}`}</p>
           </fieldset>
           {rateHint && crew.dailyRate.trim() === "" ? (
             <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
@@ -451,8 +466,14 @@ export function RestorationEstimateScreen({ access, writes }: { access: Access; 
           ) : null}
         </Card>
 
-        {/* Calculate: primary until there is a current result */}
-        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-[var(--border)] bg-[var(--bg)] p-3 md:static md:border-0 md:bg-transparent md:p-0">
+        {/* Calculate: primary until there is a current result. On a phone it sits above the app's bottom
+            navigation. While this screen is open the floating assistant is smaller, so it does not cover
+            the figures on the right, and on a phone it also stays above this bar. */}
+        <style>{`
+          @media (max-width: 1535px) { [data-testid="prometeo-fab"] { transform: scale(0.42); transform-origin: bottom right; } [data-testid="prometeo-fab"][data-fab-side="left"] { transform-origin: bottom left; } }
+          @media (max-width: 767px) { [data-testid="prometeo-fab"] { bottom: calc(var(--app-bottom-nav, 0px) + 5.5rem) !important; } }
+        `}</style>
+        <div data-testid="calc-bar" className="fixed inset-x-0 bottom-[var(--app-bottom-nav,0px)] z-20 border-t border-[var(--border)] bg-[var(--bg)] p-3 md:static md:border-0 md:bg-transparent md:p-0">
           <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-end gap-3">
             {stale && calc !== "loading" ? <p className="text-sm text-[var(--warn)]">{es ? "Cambiaste datos: recalcula para ver el resultado al día." : "You changed data: recalculate to see an up-to-date result."}</p> : null}
             <Button id="calc-button" type="button" size="lg" variant={result && !stale ? "ghost" : "primary"} loading={calc === "loading"} onClick={() => void calculate()} className="min-h-11 w-full md:w-auto">
@@ -533,11 +554,11 @@ export function RestorationEstimateScreen({ access, writes }: { access: Access; 
             ) : (
               <>
                 <div className="grid gap-3 md:grid-cols-2">
-                  <Input id="title" label={es ? "Nombre del plan" : "Plan name"} className="min-h-11 text-base md:text-sm" maxLength={200} value={plan.title} error={planTouched ? planErrors.title?.[lang] : undefined} onBlur={() => setPlanTouched(true)} onChange={(e) => setPlan({ ...plan, title: e.target.value })} />
-                  <Input id="clientName" label={es ? "Cliente" : "Client"} className="min-h-11 text-base md:text-sm" maxLength={200} value={plan.clientName} error={planErrors.clientName?.[lang]} onChange={(e) => setPlan({ ...plan, clientName: e.target.value })} />
-                  <Input id="location" label={es ? "Ubicación" : "Location"} className="min-h-11 text-base md:text-sm" maxLength={200} value={plan.location} error={planErrors.location?.[lang]} onChange={(e) => setPlan({ ...plan, location: e.target.value })} />
+                  <Input id="title" label={es ? "Nombre del plan" : "Plan name"} className="min-h-11 text-[1rem] md:text-sm" maxLength={200} value={plan.title} error={planTouched ? planErrors.title?.[lang] : undefined} onBlur={() => setPlanTouched(true)} onChange={(e) => setPlan({ ...plan, title: e.target.value })} />
+                  <Input id="clientName" label={es ? "Cliente" : "Client"} className="min-h-11 text-[1rem] md:text-sm" maxLength={200} value={plan.clientName} error={planErrors.clientName?.[lang]} onChange={(e) => setPlan({ ...plan, clientName: e.target.value })} />
+                  <Input id="location" label={es ? "Ubicación" : "Location"} className="min-h-11 text-[1rem] md:text-sm" maxLength={200} value={plan.location} error={planErrors.location?.[lang]} onChange={(e) => setPlan({ ...plan, location: e.target.value })} />
                   <div className="md:col-span-2">
-                    <Textarea id="description" label={es ? "Notas" : "Notes"} rows={3} className="text-base md:text-sm" maxLength={2000} value={plan.description} error={planErrors.description?.[lang]} onChange={(e) => setPlan({ ...plan, description: e.target.value })} />
+                    <Textarea id="description" label={es ? "Notas" : "Notes"} rows={3} className="text-[1rem] md:text-sm" maxLength={2000} value={plan.description} error={planErrors.description?.[lang]} onChange={(e) => setPlan({ ...plan, description: e.target.value })} />
                   </div>
                 </div>
 
