@@ -26,7 +26,7 @@ function setup() {
   const prisma = { buildOpsProject: {
     findFirst: async ({ where }: { where: Record<string, unknown> }) => (matches(where) ? { ...plan } : null),
     updateMany: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => (matches(where) ? (Object.assign(plan, data, { updatedAt: new Date(2) }), { count: 1 }) : { count: 0 }),
-  } };
+  }, evidence: { findMany: async () => [] } };
   const controller = new BuildOpsSourceDocumentsController(prisma as never, new StorageService());
   const attach = (role = "PRO", org = "org_pro_001", key = KEY) =>
     controller.attach({ headers: { "x-tenant-id": "tenant_default", "x-org-id": org, "x-user-id": "usr_1", "x-roles": role } } as never, "bop_1", { key, filename: "scope.pdf" });

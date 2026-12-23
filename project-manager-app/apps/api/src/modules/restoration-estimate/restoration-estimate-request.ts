@@ -355,6 +355,8 @@ export async function handleScopeScanRequest<T>(input: {
   roles: readonly string[];
   tenantId: string;
   body: unknown;
+  /** True when the file already belongs to another organization: it then looks missing. */
+  ownedElsewhere: (key: string) => Promise<boolean>;
   stat: (key: string) => Promise<{ exists: boolean; sizeBytes: number }>;
   read: (key: string) => Promise<Uint8Array>;
   scan: (pdf: Buffer) => Promise<T>;
@@ -362,6 +364,7 @@ export async function handleScopeScanRequest<T>(input: {
   if (!restorationWritesEnabled(input.env) || !input.roles.includes("PRO")) throw new RestorationEstimateUnavailableError();
   const key = (input.body as { key?: unknown } | null | undefined)?.key;
   if (!isTenantPdfKey(input.tenantId, key)) throw new RestorationEstimateInvalidError("key must be an uploaded PDF of this organization");
+  if (await input.ownedElsewhere(key)) throw new ScopeScanFileNotFoundError();
   const { exists, sizeBytes } = await input.stat(key);
   if (!exists) throw new ScopeScanFileNotFoundError();
   if (sizeBytes > MAX_SCAN_PDF_BYTES) throw new RestorationEstimateInvalidError("El PDF pesa más de 12 MB / The PDF is over 12 MB");

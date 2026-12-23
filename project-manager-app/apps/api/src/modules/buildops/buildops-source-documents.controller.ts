@@ -10,8 +10,9 @@ import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 import { StorageService } from "../../infrastructure/storage/storage.service.js";
 import { restorationWritesEnabled } from "../restoration-estimate/restoration-estimate-request.js";
 import { attachSourceDocument, SourceDocumentError } from "./buildops-source-documents.js";
+import { documentOfAnotherOrg } from "./document-owner.js";
 
-/** Local-development preview behind the same flag as the restoration estimate. */
+/** Off by default: needs the professional quote with writes on (spec ui.professional-quote-native, section 4). */
 @Controller("v1/buildops/projects/:projectId/source-documents")
 export class BuildOpsSourceDocumentsController {
   constructor(
@@ -38,6 +39,7 @@ export class BuildOpsSourceDocumentsController {
           where,
           select: { sourceToolInput: true, clientPlanApprovalStatus: true, legacyPromotionStatus: true, updatedAt: true },
         }),
+        ownedElsewhere: async (key) => !isAdmin && documentOfAnotherOrg(this.prisma, { tenantId: actor.tenantId, orgId: actor.orgId, key }),
         stat: (key) => this.storage.stat(key),
         read: (key) => this.storage.readBuffer(key),
         sha256: (bytes) => createHash("sha256").update(bytes).digest("hex"),

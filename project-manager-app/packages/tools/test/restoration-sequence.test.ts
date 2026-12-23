@@ -62,6 +62,11 @@ test("quantities stay in the room the document gives them, and are not spread ev
   assert.deepEqual(r.zones, ["Living room", "closet"], "same room written differently is one room");
 });
 
+test("rooms are listed in the order of the document, not of the work", () => {
+  const r = run([line("wall_paint", 900, "SF", { zone: "Kitchen" }), line("primer", 300, "SF", { zone: "Bedroom" }), line("baseboard", 20, "LF", { zone: "Attic", status: "excluded" })]);
+  assert.deepEqual(r.zones, ["Kitchen", "Bedroom"]);
+});
+
 test("a document with only totals stays a total: no room is made up", () => {
   const r = run(ROOM());
   assert.deepEqual(r.zones, []);

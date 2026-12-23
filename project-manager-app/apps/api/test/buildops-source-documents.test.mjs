@@ -12,6 +12,7 @@ function setup({ plan = {}, body = { key: key("a"), filename: " alcance.pdf " },
   const run = () => attachSourceDocument({
     tenantId: "t-1", userId: "u-1", body, now: new Date("2026-02-02T00:00:00Z"),
     findPlan: async () => { log.push("plan"); return stored; },
+    ownedElsewhere: async () => false,
     stat: async () => { log.push("stat"); return { exists: file !== null, sizeBytes: size ?? file?.length ?? 0 }; },
     read: async () => { log.push("read"); return file; }, sha256: sha,
     save: async (value, at) => { log.push(["save", value, at]); return true; }, ...over,
@@ -25,6 +26,12 @@ test("attaching stores what the server read, and keeps the rest of the plan inpu
   const expected = [{ key: key("a"), filename: "alcance.pdf", sizeBytes: 13, sha256: sha("%PDF-1.7 fake"), attachedByUserId: "u-1", attachedAt: "2026-02-02T00:00:00.000Z" }];
   assert.deepEqual(await run(), expected);
   assert.deepEqual(log, ["plan", "stat", "read", ["save", { trade: "x", sourceDocuments: expected }, updatedAt]]);
+});
+
+test("a file that belongs to another organization looks missing, and its content is never read", async () => {
+  const { run, log } = setup({ over: { ownedElsewhere: async (k) => k === key("a") } });
+  await assert.rejects(run(), fails("NOT_FOUND"));
+  assert.deepEqual(log, ["plan"]);
 });
 
 test("a key outside this tenant's evidence folder is refused before touching anything", async () => {

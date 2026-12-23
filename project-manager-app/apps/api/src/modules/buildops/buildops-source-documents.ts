@@ -73,6 +73,8 @@ export async function attachSourceDocument(input: {
   now: Date;
   /** The plan, already limited to what the caller may change; null when there is none. */
   findPlan: () => Promise<SourceDocumentPlan | null>;
+  /** True when the file already belongs to another organization: it then looks missing. */
+  ownedElsewhere: (key: string) => Promise<boolean>;
   stat: (key: string) => Promise<{ exists: boolean; sizeBytes: number }>;
   read: (key: string) => Promise<Uint8Array>;
   sha256: (bytes: Uint8Array) => string;
@@ -96,6 +98,7 @@ export async function attachSourceDocument(input: {
   if (current.some((d) => d.key === key)) return current;
   if (current.length >= MAX_SOURCE_DOCUMENTS) throw new SourceDocumentError("CONFLICT", `A plan can have up to ${MAX_SOURCE_DOCUMENTS} source documents`);
 
+  if (await input.ownedElsewhere(key)) throw new SourceDocumentError("NOT_FOUND", "Uploaded file not found");
   const { exists, sizeBytes } = await input.stat(key);
   if (!exists) throw new SourceDocumentError("NOT_FOUND", "Uploaded file not found");
   if (sizeBytes > MAX_SOURCE_DOCUMENT_BYTES) throw new SourceDocumentError("INVALID", "The PDF is larger than 50 MB");

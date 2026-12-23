@@ -194,7 +194,9 @@ export function runRestorationEstimate(input: RestorationEstimateInput) {
   const meal = input.meal, transport = input.transport;
   const { lines, modes, waits } = prepareRestorationAnswers({ given, answers, rates, hoursPerDay, meal, transport });
   const dayCost = modes.dailyCost.total;
-  const zones = documentZones(modes.activities);
+  // Rooms with work, in the order the document names them.
+  const position = (zone: string) => given.findIndex((l) => l.zone?.toLowerCase() === zone.toLowerCase());
+  const zones = documentZones(modes.activities).sort((a, b) => position(a) - position(b));
   const crewMethod = input.crewMethod ?? "mixed";
   if (!CREW_METHODS.includes(crewMethod)) fail("crewMethod: mixed, room, function");
   const refused = methodUnavailable(crewMethod, rates.length, zones.length);

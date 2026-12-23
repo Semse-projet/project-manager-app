@@ -141,7 +141,7 @@ const env = { NODE_ENV: "development", SEMSE_LOCAL_RESTORATION_ESTIMATE: "1" };
 const KEY = "tenants/t1/evidence/1700000000-abc_DEF.pdf";
 const request = (over = {}) => ({
   env, roles: ["PRO"], tenantId: "t1", body: { key: KEY },
-  stat: async () => ({ exists: true, sizeBytes: 1000 }),
+  ownedElsewhere: async () => false, stat: async () => ({ exists: true, sizeBytes: 1000 }),
   read: async () => Buffer.from("%PDF-1.4 fictitious"),
   scan: async (pdf) => ({ bytes: pdf.length }),
   ...over,
@@ -157,6 +157,12 @@ test("scan request: gate first, then the key, then the file", async () => {
   await assert.rejects(handleScopeScanRequest(request({ stat: async () => ({ exists: true, sizeBytes: 12_000_001 }) })), /12 MB/);
   await assert.rejects(handleScopeScanRequest(request({ read: async () => Buffer.from("<html>") })), /not a PDF/);
   assert.equal(isTenantPdfKey("t1", KEY), true);
+});
+
+test("scan request: a file of another organization looks missing and is never read", async () => {
+  let read = false;
+  await assert.rejects(handleScopeScanRequest(request({ ownedElsewhere: async (key) => key === KEY, read: async () => { read = true; return Buffer.from("%PDF-"); } })), ScopeScanFileNotFoundError);
+  assert.equal(read, false);
 });
 
 test("scan request: nothing is read before the gate and key checks pass", async () => {

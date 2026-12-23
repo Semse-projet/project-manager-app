@@ -5,8 +5,10 @@ import { ok } from "../../common/api-response.js";
 import { RequirePermissions } from "../../common/permissions.decorator.js";
 import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
+import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 import { StorageService } from "../../infrastructure/storage/storage.service.js";
 import { BuildOpsService } from "../buildops/buildops.service.js";
+import { documentOfAnotherOrg } from "../buildops/document-owner.js";
 import { EvidenceService } from "../evidence/evidence.service.js";
 import {
   handleRestorationEstimateRequest,
@@ -30,6 +32,7 @@ export class RestorationEstimateController {
     private readonly evidenceService: EvidenceService,
     private readonly buildOpsService: BuildOpsService,
     private readonly storage: StorageService,
+    private readonly prisma: PrismaService,
   ) {}
 
   /** Reads an uploaded scope PDF into lines for the professional to review. Saves nothing. */
@@ -44,6 +47,7 @@ export class RestorationEstimateController {
         roles: actor.roles,
         tenantId: actor.tenantId,
         body,
+        ownedElsewhere: (key) => documentOfAnotherOrg(this.prisma, { tenantId: actor.tenantId, orgId: actor.orgId, key }),
         stat: (key) => this.storage.stat(key),
         read: (key) => this.storage.readBuffer(key),
         scan: async (pdf) => {

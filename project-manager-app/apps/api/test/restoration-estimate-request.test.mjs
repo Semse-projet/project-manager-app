@@ -131,7 +131,7 @@ test("in consultation mode, saving a plan and reading a PDF look absent and touc
   let touched = 0;
   const touch = async () => { touched++; return {}; };
   await assert.rejects(prepareRestorationPlanRequest({ env, roles: ["PRO"], body: { title: "x" }, estimate: touch }), RestorationEstimateUnavailableError);
-  await assert.rejects(handleScopeScanRequest({ env, roles: ["PRO"], tenantId: "t1", body: { key: "tenants/t1/evidence/a.pdf" }, stat: touch, read: touch, scan: touch }), RestorationEstimateUnavailableError);
+  await assert.rejects(handleScopeScanRequest({ env, roles: ["PRO"], tenantId: "t1", body: { key: "tenants/t1/evidence/a.pdf" }, ownedElsewhere: touch, stat: touch, read: touch, scan: touch }), RestorationEstimateUnavailableError);
   assert.equal(touched, 0);
   assert.deepEqual(handleRestorationEstimate({ env, roles: ["PRO"], body: { lines: [] }, run: () => ({ ok: true }) }), { ok: true }, "the calculation still answers");
 });
