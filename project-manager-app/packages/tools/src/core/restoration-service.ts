@@ -75,17 +75,11 @@ function cleanAnswers(answers: unknown): Record<string, unknown> {
   return Object.fromEntries(entries.filter(([k]) => k.length < 200));
 }
 
-export function runRestorationEstimate(input: RestorationEstimateInput) {
-  const given = cleanLines(input?.lines);
-  const answers = cleanAnswers(input.answers);
-  const rates = input.crewRates;
-  if (!Array.isArray(rates) || rates.length === 0 || rates.length > MAX_RESTORATION_CREW || rates.some((r) => !(finite(r) && r > 0))) return fail("Tarifas por hora inválidas");
-  const hoursPerDay = input.hoursPerDay;
-  if (!(finite(hoursPerDay) && hoursPerDay > 0 && hoursPerDay <= 24)) return fail("Horas por día inválidas");
-  if (!(finite(input.meal) && input.meal >= 0)) return fail("Comida por persona inválida");
-  if (!(finite(input.transport) && input.transport >= 0)) return fail("Transporte inválido");
-  const dailyRate = cleanOptional(input.dailyRate, "dailyRate"), dayLimit = cleanOptional(input.dayLimit, "dayLimit");
-
+/** Reuse exactly the same scope decisions, provisional work rates and waits in both entry points. */
+export function prepareRestorationAnswers({ given, answers, rates, hoursPerDay, meal, transport }: {
+  given: ScopeLine[]; answers: Record<string, unknown>; rates: number[];
+  hoursPerDay: number; meal: number; transport: number;
+}) {
   // Decisions change the scope; anything unrecognised leaves the item pending.
   let lines = given;
   let activities = RESTORATION_ACTIVITIES;
@@ -97,7 +91,7 @@ export function runRestorationEstimate(input: RestorationEstimateInput) {
   for (const def of RESTORATION_ACTIVITIES.filter((a) => a.administrative))
     if (answers[`admin:${def.key}`] === false) lines = lines.map((l) => (def.groups.includes(l.group) ? { ...l, status: "excluded" as const } : l));
 
-  const base = { lines, activities, crewRates: rates, paidHoursPerDay: hoursPerDay, mealPerPersonDay: input.meal, transportOutPerDay: input.transport / 2, transportBackPerDay: input.transport / 2, scenarioDays: [] };
+  const base = { lines, activities, crewRates: rates, paidHoursPerDay: hoursPerDay, mealPerPersonDay: meal, transportOutPerDay: transport / 2, transportBackPerDay: transport / 2, scenarioDays: [] };
   const first = estimateRestorationModes({ base, specs: REFERENCE_YIELDS_V1 });
 
   // Hours given by a person become a referential spec (never a measurement).
@@ -111,6 +105,21 @@ export function runRestorationEstimate(input: RestorationEstimateInput) {
   const modes = estimateRestorationModes({ base, specs });
 
   const waits = Object.fromEntries(Object.entries(answers).filter(([k, v]) => k.startsWith("wait:") && typeof v === "number" && Number.isFinite(v) && v >= 0).map(([k, v]) => [k.slice(5), v as number]));
+  return { lines, modes, waits };
+}
+
+export function runRestorationEstimate(input: RestorationEstimateInput) {
+  const given = cleanLines(input?.lines);
+  const answers = cleanAnswers(input.answers);
+  const rates = input.crewRates;
+  if (!Array.isArray(rates) || rates.length === 0 || rates.length > MAX_RESTORATION_CREW || rates.some((r) => !(finite(r) && r > 0))) return fail("Tarifas por hora inválidas");
+  const hoursPerDay = input.hoursPerDay;
+  if (!(finite(hoursPerDay) && hoursPerDay > 0 && hoursPerDay <= 24)) return fail("Horas por día inválidas");
+  if (!(finite(input.meal) && input.meal >= 0)) return fail("Comida por persona inválida");
+  if (!(finite(input.transport) && input.transport >= 0)) return fail("Transporte inválido");
+  const dailyRate = cleanOptional(input.dailyRate, "dailyRate"), dayLimit = cleanOptional(input.dayLimit, "dayLimit");
+
+  const { lines, modes, waits } = prepareRestorationAnswers({ given, answers, rates, hoursPerDay, meal: input.meal, transport: input.transport });
   const dayCost = modes.dailyCost.total;
   const schedules: Partial<Record<ScenarioName, ReturnType<typeof simulateSchedule>>> = {};
   const scheduleDays: Partial<Record<ScenarioName, number>> = {};
