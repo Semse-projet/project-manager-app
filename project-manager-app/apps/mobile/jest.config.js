@@ -22,5 +22,6 @@ module.exports = {
     "^@semse/shared/prometeo-chat-history$": "<rootDir>/../../packages/shared/dist/prometeo-chat-history.js",
     "^@semse/shared/prometeo-thread-edit$": "<rootDir>/../../packages/shared/dist/prometeo-thread-edit.js",
     "^@semse/shared/prometeo-attachments$": "<rootDir>/../../packages/shared/dist/prometeo-attachments.js",
+    "^@semse/shared/prometeo-job-cards$": "<rootDir>/../../packages/shared/dist/prometeo-job-cards.js",
   },
 };

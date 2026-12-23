@@ -31,6 +31,7 @@ export * from "./prometeo-alerts.js";
 export * from "./prometeo-chat-history.js";
 export * from "./prometeo-thread-edit.js";
 export * from "./prometeo-attachments.js";
+export * from "./prometeo-job-cards.js";
 export * from "./technical-drawing-reader.js";
 export * from "./deploy-provenance.js";
 export * from "./universal-connector/contracts.js";

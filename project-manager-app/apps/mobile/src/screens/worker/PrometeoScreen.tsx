@@ -36,6 +36,7 @@ import { preferenceChangeFromMessage, preferenceSummary, type AssistantPreferenc
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { fillFollowUpTemplate, followUpSuggestionsFromReply, suggestionsFromContext, type FollowUpSuggestion } from "@semse/shared/prometeo-suggestions";
+import { detectPrometeoJobCards, jobCardHidesInlineAction, type PrometeoJobCardAction } from "@semse/shared/prometeo-job-cards";
 import type { PrometeoAttachment } from "@semse/schemas";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
@@ -52,6 +53,8 @@ import {
   submitPrometeoFeedback,
   uploadPrometeoAttachment,
   type PrometeoChatAction,
+  type PrometeoChatBlock,
+  type PrometeoChatExecution,
   type PrometeoConversationSummary,
   type PrometeoMemory,
 } from "../../api/prometeo";
@@ -59,6 +62,7 @@ import { fetchProfile, updateAssistantPreferences } from "../../api/profile";
 import { prometeoDeviceLang, prometeoT } from "../../i18n/prometeo-catalog";
 import { PrometeoCopyAsMenu } from "../../prometeo/PrometeoCopyAsMenu";
 import { PrometeoReplyView } from "../../prometeo/PrometeoReplyView";
+import { PrometeoJobCards } from "../../prometeo/PrometeoJobCards";
 import {
   FIELD_CAMERA_MIN,
   FIELD_TOUCH_MIN,
@@ -78,6 +82,8 @@ type ChatTurn = {
   truncated?: boolean;
   prompt?: string;
   proposedActions?: PrometeoChatAction[];
+  blocks?: PrometeoChatBlock[];
+  executionResults?: PrometeoChatExecution[];
   feedback?: "up" | "down";
   stopped?: boolean;
   retryText?: string;
@@ -417,7 +423,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
       const truncated = data.truncated === true || prometeoReplyWasCutOff(data.response);
       setTurns((current) => [
         ...current,
-        { id: `a-${sentAt}`, role: "assistant", text: data.response, at: sentAt, truncated, prompt: trimmed, proposedActions: data.proposedActions, previousText: opts.previousText },
+        { id: `a-${sentAt}`, role: "assistant", text: data.response, at: sentAt, truncated, prompt: trimmed, proposedActions: data.proposedActions, blocks: data.blocks, executionResults: data.executionResults, previousText: opts.previousText },
       ]);
       setMessage("");
       setAttachments([]);
@@ -823,7 +829,32 @@ export default function PrometeoScreen({ navigation, route }: Props) {
         ) : (
           <View key={turn.id} style={styles.assistantRow}>
             <View style={styles.assistantBubble} testID="prometeo-assistant-bubble">
-              <PrometeoReplyView response={turn.showingPrevious && turn.previousText ? turn.previousText : turn.text} theme={theme} lang={lang} onCopy={shareCopy} onOpen={openHref} fieldMode={fieldMode} />
+              {(() => {
+                const visible = turn.showingPrevious && turn.previousText ? turn.previousText : turn.text;
+                const jobCards = detectPrometeoJobCards({
+                  reply: visible,
+                  locale: lang,
+                  knownJobs: jobOptions.map((job) => ({ id: job.id, title: job.title, status: job.status })),
+                  blocks: turn.blocks,
+                  executionResults: turn.executionResults,
+                  proposedActions: turn.proposedActions,
+                });
+                return (
+                  <>
+                    <PrometeoJobCards
+                      cards={jobCards}
+                      lang={lang}
+                      theme={theme}
+                      fieldMode={fieldMode}
+                      onOpen={openHref}
+                      onPdf={(title) => void sharePdf({ title, body: visible })}
+                      onShare={shareCopy}
+                      onMutate={(action) => confirmRegistryAction(action, lang)}
+                    />
+                    <PrometeoReplyView response={visible} theme={theme} lang={lang} onCopy={shareCopy} onOpen={openHref} fieldMode={fieldMode} />
+                  </>
+                );
+              })()}
               <Text style={styles.marks}>
                 {groundingMarks(turn.text, jobOptions.map((job) => job.title)).map((mark) => t(mark === "verified" ? "prometeo.grounding.verified" : "prometeo.grounding.general")).join("  ")}
               </Text>
@@ -872,7 +903,17 @@ export default function PrometeoScreen({ navigation, route }: Props) {
                   </Pressable>
                 ) : null}
               </View>
-              {turn.proposedActions?.length ? <InlineActions actions={turn.proposedActions} navigation={navigation} styles={styles} lang={lang} /> : null}
+              {(() => {
+                const inline = (turn.proposedActions ?? []).filter((action) => !jobCardHidesInlineAction(detectPrometeoJobCards({
+                  reply: turn.showingPrevious && turn.previousText ? turn.previousText : turn.text,
+                  locale: lang,
+                  knownJobs: jobOptions.map((job) => ({ id: job.id, title: job.title, status: job.status })),
+                  blocks: turn.blocks,
+                  executionResults: turn.executionResults,
+                  proposedActions: turn.proposedActions,
+                }), action));
+                return inline.length ? <InlineActions actions={inline} navigation={navigation} styles={styles} lang={lang} /> : null;
+              })()}
               {followUps.length > 0 && lastAssistantTurn?.id === turn.id ? (
                 <View testID="prometeo-follow-up-chips" accessibilityLabel={t("prometeo.followUp.aria")} style={[styles.chips, { marginTop: 8 }]}>
                   {followUps.map((chip) => (
@@ -962,6 +1003,40 @@ export default function PrometeoScreen({ navigation, route }: Props) {
   );
 }
 
+function confirmRegistryAction(action: Extract<PrometeoJobCardAction, { requiresConfirmation: true }>, lang: "es" | "en") {
+  const milestoneId = action.input.milestoneId ?? "";
+  if ((action.kind === "approve_milestone" || action.kind === "propose_release") && !milestoneId) {
+    Alert.alert(action.label, prometeoT(lang, "prometeo.action.missing"));
+    return;
+  }
+  Alert.alert(action.label, action.confirmText, [
+    { text: prometeoT(lang, "prometeo.action.cancel"), style: "cancel" },
+    { text: prometeoT(lang, "prometeo.action.confirm"), onPress: () => {
+      void invokePrometeoTool({
+        namespace: action.registryNamespace,
+        name: action.registryTool,
+        input: {
+          ...(milestoneId ? { milestoneId } : {}),
+          ...(action.input.body ? { body: action.input.body } : {}),
+          ...(action.input.projectId ? { projectId: action.input.projectId } : {}),
+          ...(action.input.jobId ? { jobId: action.input.jobId } : {}),
+          ...(action.input.materials !== undefined ? { materials: action.input.materials } : {}),
+          ...(action.input.labor !== undefined ? { labor: action.input.labor } : {}),
+          ...(action.input.total !== undefined ? { total: action.input.total } : {}),
+          ...(action.input.source ? { source: action.input.source } : {}),
+        },
+      }).then((result) => {
+        if (action.kind === "save_drawing_budget" && result.actionId && result.status === "queued") {
+          return approvePrometeoToolInvocation(result.actionId);
+        }
+        return undefined;
+      }).catch((cause) => {
+        Alert.alert(action.label, cause instanceof Error ? cause.message : prometeoT(lang, "prometeo.error"));
+      });
+    } },
+  ]);
+}
+
 function InlineActions({ actions, navigation, styles, lang }: { actions: PrometeoChatAction[]; navigation: Props["navigation"]; styles: ReturnType<typeof buildStyles>; lang: "es" | "en" }) {
   return (
     <View style={{ marginTop: 8, gap: 8 }}>
@@ -1002,6 +1077,8 @@ function InlineActions({ actions, navigation, styles, lang }: { actions: Promete
                   return approvePrometeoToolInvocation(result.actionId);
                 }
                 return undefined;
+              }).catch((cause) => {
+                Alert.alert(action.label, cause instanceof Error ? cause.message : prometeoT(lang, "prometeo.error"));
               });
             } },
           ]);
