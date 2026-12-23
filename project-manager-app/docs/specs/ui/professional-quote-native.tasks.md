@@ -12,3 +12,19 @@
 | T-008 | Navegador: cliente/profesional, ES/EN, 375 px/escritorio, permisos | `restoration-screen-browser.local.mjs` | hecho: 16/16 pasos; 3 fallos reales corregidos |
 | T-009 | Reportes técnico y no técnico | `docs/reportes/` | hecho |
 | T-010 | Build completo, CI de la versión integrada, despliegue verificado | CI / Railway | pendiente (requiere aprobación) |
+
+## Versión 1.1
+
+| ID | Tarea | Prueba | Estado |
+| --- | --- | --- | --- |
+| T-011 | Separar la rama sobre `main` actual y repetir las pruebas existentes | reporte | en curso |
+| T-012 | Secuencia por zona, secados, bloqueos y paralelismo | `restoration-sequence.test.ts` | pendiente |
+| T-013 | Zonas del documento y trabajo ya ejecutado | `restoration-sequence.test.ts` | pendiente |
+| T-014 | Partidas pendientes fuera del cálculo | `restoration-sequence.test.ts` | pendiente |
+| T-015 | Cuadrillas por habitación, función y mixto; fuera de plazo | `restoration-crew.test.ts` | pendiente |
+| T-016 | Pantalla: cifras rotuladas, parcial, trazabilidad, ES/EN | `restoration-estimate-screen.test.mjs` | pendiente |
+| T-017 | Móvil: botón de calcular libre de elementos flotantes | navegador | pendiente |
+| T-018 | Hidratación del armazón | `app-role.test.mjs` + navegador | pendiente |
+| T-019 | Base de datos real aislada: permisos, organizaciones, tenants, documentos, Evidencias | `pro-quote-isolated-db.local.mjs` | pendiente |
+| T-020 | Build de producción, reportes y capturas | reporte | pendiente |
+| T-021 | CI, PR, despliegue, activación | — | requiere autorización |

@@ -1,6 +1,6 @@
 # Plan — Cotizador profesional nativo
 
-Spec: `professional-quote-native.spec.md`. Base: commits 492bdccb, a7debaf7, e6a8410b, c85beae3, 78644631, bdf45709.
+Spec: `professional-quote-native.spec.md` v1.1. Rama `feat/pro-quote-native`, creada desde `main` (`30c2af00`) con solo los commits del cotizador. Las secciones «Auditoría» y «Diseño» describen la v1.0; la v1.1 está al final.
 
 ## Auditoría (22-dic-2026)
 
@@ -23,5 +23,18 @@ Spec: `professional-quote-native.spec.md`. Base: commits 492bdccb, a7debaf7, e6a
 
 ## Riesgos
 
-- Dependencias del worktree enlazadas a otra copia: typecheck, build y navegador completos requieren `pnpm install` propio (autorización de descarga pendiente).
+- Prometeo cambia en paralelo (#1326, #1327, #1329): no se edita `agent-chat-panel.tsx`.
+- Los días suben respecto de la v1.0 al respetar la secuencia. Es la corrección buscada.
 - Tesseract en la imagen de API aumenta su tamaño (commit separado).
+
+## Versión 1.1
+
+1. **Rama separada.** Los commits del cotizador se repiten sobre `main` actual con `cherry-pick -x`. Quedan fuera #1314 y #1315, el contrato de horas-persona, el laboratorio (demo, iframe, puente público, borrador de prueba) y el panel de lectura de campo. La rama original no cambia.
+2. **Secuencia** (`restoration-schedule.ts`). Un solo grafo por zona. Si falta una actividad se recorre hacia atrás hasta la última presente. Dos lecturas de la misma simulación: *mínimo* (esperas desconocidas = 0, para días y costo, rotulado) y *plan* (una espera u horas desconocidas detienen a las siguientes).
+3. **Zonas.** Reparto real por partida, no porcentajes supuestos. `zone` es opcional en la partida.
+4. **Trabajo ejecutado.** `work` por partida: `pending`, `done`, `finish_left`, `one_pass_left`. Se resuelve antes del cálculo: no hay rendimientos nuevos.
+5. **Cuadrillas** (`restoration-crew.ts`). El simulador asigna personas concretas; el método solo decide quién puede tomar cada tarea.
+6. **Pantalla.** Cifras rotuladas según 2.2, bloqueos, fuera de plazo, zona y trabajo ejecutado por partida, textos ES/EN de actividades y bloqueos, barra de calcular por encima de la navegación móvil.
+7. **Armazón.** `useAppRole` lee la cookie después de hidratar (`useSyncExternalStore`).
+
+Reversión: apagar las variables. No hay migraciones.
