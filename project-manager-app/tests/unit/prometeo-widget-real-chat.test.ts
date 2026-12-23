@@ -46,7 +46,7 @@ test("0.43: la petición del widget lleva el historial solo si hay turnos previo
   assert.deepEqual(withHistory.history, [{ role: "user", content: "hola" }]);
   assert.equal("history" in buildWidgetChatRequest({ message: "hola", context: null, history: [] }), false);
   assert.equal("history" in buildWidgetChatRequest({ message: "hola", context: null }), false);
-  assert.match(widget, /history: buildChatHistory\(messages\)/, "el widget debe enviar el historial");
+  assert.match(widget, /history: buildChatHistory\(/, "el widget debe enviar el historial");
 });
 
 test("el threadId se reutiliza solo si existe", () => {

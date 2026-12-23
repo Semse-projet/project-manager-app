@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Alert } from "react-native";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { chatWithPrometeo, fetchPrometeoOperationalContext, getPrometeoConversation,
   listPrometeoConversations, listPrometeoMemories } from "../../api/prometeo";
@@ -69,7 +70,7 @@ it("pinta burbujas, deja el compositor abajo y reenvía historial con threadId",
   expect(chatWithPrometeo).toHaveBeenNthCalledWith(1, expect.objectContaining({
     message: "hola",
     agentId: "prometeo",
-  }));
+  }), expect.anything());
   expect((chatWithPrometeo as jest.Mock).mock.calls[0][0].threadId).toBeUndefined();
 
   await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "y ahora?");
@@ -83,7 +84,7 @@ it("pinta burbujas, deja el compositor abajo y reenvía historial con threadId",
       { role: "user", content: "hola" },
       { role: "assistant", content: "Primera respuesta" },
     ],
-  }));
+  }), expect.anything());
   expect(screen.getByText("Segunda respuesta")).toBeTruthy();
   expect(screen.getAllByLabelText("Helpful")).toHaveLength(2);
 });
@@ -149,6 +150,53 @@ it("no muestra chips de seguimiento si la respuesta falla", async () => {
   expect(screen.queryByTestId("prometeo-follow-up-chips")).toBeNull();
 });
 
+it("detiene la respuesta, conserva el mensaje y ofrece reintentar", async () => {
+  (chatWithPrometeo as jest.Mock).mockReset();
+  (chatWithPrometeo as jest.Mock).mockImplementation((_input: unknown, signal?: AbortSignal) => new Promise((_resolve, reject) => {
+    signal?.addEventListener("abort", () => reject(Object.assign(new Error("Aborted"), { name: "AbortError" })));
+  }));
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "hola");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByLabelText("Stop the reply")).toBeTruthy());
+  expect(screen.getByText("hola")).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText("Stop the reply"));
+  await waitFor(() => expect(screen.getByText("Reply stopped.")).toBeTruthy());
+  expect(screen.getByText("hola")).toBeTruthy();
+  expect(screen.getByText("Retry")).toBeTruthy();
+});
+
+it("edita un mensaje propio y regenera una respuesta completada", async () => {
+  (chatWithPrometeo as jest.Mock).mockReset();
+  (chatWithPrometeo as jest.Mock)
+    .mockResolvedValueOnce({ threadId: "thr-1", agentId: "prometeo", response: "Primera respuesta", mode: "runtime", timestamp: "2026-12-21T00:00:00.000Z" })
+    .mockResolvedValueOnce({ threadId: "thr-1", agentId: "prometeo", response: "Respuesta editada", mode: "runtime", timestamp: "2026-12-21T00:01:00.000Z" })
+    .mockResolvedValueOnce({ threadId: "thr-1", agentId: "prometeo", response: "Respuesta regenerada", mode: "runtime", timestamp: "2026-12-21T00:02:00.000Z" });
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "hola");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByText("Primera respuesta")).toBeTruthy());
+  expect(screen.getByText("Regenerate")).toBeTruthy();
+
+  jest.spyOn(Alert, "alert").mockImplementation((_title, _message, buttons) => {
+    const confirm = buttons?.find((button) => button.text === "Resend" || button.text === "Regenerate");
+    confirm?.onPress?.();
+  });
+  await fireEvent.press(screen.getByText("Edit"));
+  await fireEvent.changeText(screen.getByTestId("prometeo-edit-input"), "hola de nuevo");
+  await fireEvent.press(screen.getByText("Resend"));
+  await waitFor(() => expect(screen.getByText("Respuesta editada")).toBeTruthy());
+  expect(screen.queryByText("Primera respuesta")).toBeNull();
+  expect(chatWithPrometeo).toHaveBeenLastCalledWith(expect.objectContaining({
+    message: "hola de nuevo",
+    replaceStoredHistory: true,
+  }), expect.anything());
+
+  await fireEvent.press(screen.getByText("Regenerate"));
+  await waitFor(() => expect(screen.getByText("Respuesta regenerada")).toBeTruthy());
+  expect(screen.getByText("View previous reply")).toBeTruthy();
+});
+
 it("agranda los chips de seguimiento en modo obra", async () => {
   (chatWithPrometeo as jest.Mock).mockReset();
   (chatWithPrometeo as jest.Mock).mockResolvedValue({
@@ -212,4 +260,29 @@ it("no pisa una conversación nueva si el usuario envía antes de terminar la au
   await fireEvent.press(screen.getByText("View history"));
   await waitFor(() => expect(screen.getByText("Vieja")).toBeTruthy());
   expect(screen.queryByText(/proj_demo_001/)).toBeNull();
+});
+
+it("aborta y descarta la respuesta en vuelo si el usuario inicia una conversación nueva", async () => {
+  let resolveSlow!: (value: { threadId: string; agentId: string; response: string; mode: string; timestamp: string }) => void;
+  (chatWithPrometeo as jest.Mock).mockReset();
+  (chatWithPrometeo as jest.Mock).mockImplementationOnce((_req: unknown, signal?: AbortSignal) => new Promise((resolve) => {
+    resolveSlow = resolve;
+    signal?.addEventListener("abort", () => {
+      // Simula un servidor que aún así resuelve tarde o aborta
+    });
+  }));
+
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "pregunta lenta");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByLabelText("Stop the reply")).toBeTruthy());
+
+  // El usuario inicia una nueva conversación mientras sigue pensando
+  await fireEvent.press(screen.getByText("New conversation"));
+  await waitFor(() => expect(screen.queryByText("pregunta lenta")).toBeNull());
+
+  // La respuesta tardía de la conversación anterior no debe contaminar la nueva
+  resolveSlow({ threadId: "thr-stale", agentId: "prometeo", response: "Respuesta tardía contaminada", mode: "runtime", timestamp: "2026-12-21T00:00:00.000Z" });
+  await waitFor(() => expect(screen.getByLabelText("Send message")).toBeTruthy());
+  expect(screen.queryByText("Respuesta tardía contaminada")).toBeNull();
 });

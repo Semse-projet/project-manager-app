@@ -70,6 +70,11 @@
       "types": "./dist/prometeo-chat-history.d.ts",
       "import": "./dist/prometeo-chat-history.js",
       "default": "./dist/prometeo-chat-history.js"
+    },
+    "./prometeo-thread-edit": {
+      "types": "./dist/prometeo-thread-edit.d.ts",
+      "import": "./dist/prometeo-thread-edit.js",
+      "default": "./dist/prometeo-thread-edit.js"
     }
   },
   "scripts": {

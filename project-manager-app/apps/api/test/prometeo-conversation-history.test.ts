@@ -97,10 +97,76 @@ test("el historial lista, abre, renombra y borra solo las conversaciones del usu
   const renamed = await api.renamePrometeoConversation(request(own.userId) as never, own.id, { title: "Pasillo" });
   assert.equal(renamed.data.conversation.title, "Pasillo");
 
+  const rewritten = await service.replaceMessages({
+    tenantId,
+    userId: own.userId,
+    threadId: own.id,
+    messages: [{ role: "user", content: "hola editado" }],
+  });
+  assert.equal(rewritten, true);
+  const afterRewrite = await api.getPrometeoConversation(request(own.userId) as never, own.id);
+  assert.equal(afterRewrite.data.conversation.messages.length, 1);
+  assert.equal(afterRewrite.data.conversation.messages[0]?.content, "hola editado");
+  const peerRewrite = await service.replaceMessages({
+    tenantId,
+    userId: own.userId,
+    threadId: peer.id,
+    messages: [{ role: "user", content: "no" }],
+  });
+  assert.equal(peerRewrite, false);
+
   const deleted = await api.deletePrometeoConversation(request(own.userId) as never, own.id);
   assert.equal(deleted.data.deleted, true);
   const after = await api.listPrometeoConversations(request(own.userId) as never);
   assert.equal(after.data.conversations.length, 0);
   assert.equal(rows.some((row) => row.id === peer.id), true);
   assert.equal(rows.some((row) => row.id === otherTenant.id), true);
+});
+
+test("si falla una respuesta al editar o regenerar no se borra el historial guardado previo", async () => {
+  let stored = [
+    { id: "u-1", role: "user", content: "pregunta original", at: 1 },
+    { id: "a-1", role: "assistant", content: "respuesta original", at: 2 },
+  ];
+  let replaceCalls = 0;
+  const prisma = {
+    prometeoConversation: {
+      async findFirst() {
+        return {
+          id: "thr-keep",
+          tenantId,
+          userId: "fictional-worker",
+          projectId: null,
+          title: "Original",
+          messages: stored,
+          searchText: "Original pregunta original respuesta original",
+          createdAt: new Date("2026-12-20T00:00:00.000Z"),
+          updatedAt: new Date("2026-12-21T00:00:00.000Z"),
+        };
+      },
+      async updateMany({ data }: { data: { messages?: typeof stored } }) {
+        replaceCalls += 1;
+        if (data.messages) stored = data.messages;
+        return { count: 1 };
+      },
+    },
+  };
+  const service = new PrometeoConversationService(prisma as never);
+  const failingGateway = {
+    async generatePilotLocalChat() {
+      throw new Error("llm down");
+    },
+  };
+  const unused = undefined as never;
+  const api = new AiModelsController(
+    failingGateway as never, unused, unused, unused, unused, unused, unused, unused,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, service,
+  );
+  // Simula fallo del modelo en tenant piloto restringido: el historial guardado debe quedar intacto
+  await assert.rejects(() => api.prometeoChat(
+    { headers: {}, authContext: { tenantId: "tenant_pilot_local", orgId: "test-crew", userId: "fictional-worker", roles: ["WORKER"], capabilities: ["pilot_local_chat"] } } as never,
+    { message: "editada", threadId: "thr-keep", replaceStoredHistory: true, replaceStoredMessages: [] },
+  ));
+  assert.equal(replaceCalls, 0);
+  assert.equal(stored.length, 2);
 });

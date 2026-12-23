@@ -49,9 +49,20 @@ export const prometeoChatTurnSchema = z.object({
   content: z.string().max(PROMETEO_HISTORY_MAX_TURN_CHARS * 4),
 });
 
+export const PROMETEO_STORED_REWRITE_MAX_TURNS = 80;
+export const PROMETEO_STORED_REWRITE_MAX_TURN_CHARS = 20_000;
+
+export const prometeoStoredTurnSchema = z.object({
+  role: z.enum(["user", "assistant"]),
+  content: z.string().max(PROMETEO_STORED_REWRITE_MAX_TURN_CHARS),
+});
+
 export const prometeoRequestSchema = z.object({
   message: z.string().trim().optional(),
   history: z.array(prometeoChatTurnSchema).max(PROMETEO_HISTORY_MAX_TURNS * 4).optional(),
+  /** Si es verdadero, el historial guardado se reemplaza por `replaceStoredMessages` antes de agregar el turno nuevo. */
+  replaceStoredHistory: z.boolean().optional(),
+  replaceStoredMessages: z.array(prometeoStoredTurnSchema).max(PROMETEO_STORED_REWRITE_MAX_TURNS).optional(),
   attachments: z.array(prometeoAttachmentSchema).default([]),
   selectedEntities: z.array(prometeoEntityReferenceSchema).default([]),
   requestedAction: z.string().trim().min(1).optional(),

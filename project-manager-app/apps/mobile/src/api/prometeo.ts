@@ -12,6 +12,8 @@ export type PrometeoChatRequest = {
   requestedAction?: string;
   history?: PrometeoChatHistoryTurn[];
   attachments?: PrometeoAttachment[];
+  replaceStoredHistory?: boolean;
+  replaceStoredMessages?: Array<{ role: "user" | "assistant"; content: string }>;
 };
 export type PrometeoChatAction = { id: string; label: string; tool?: string; requiresApproval?: boolean; input?: Record<string, unknown> };
 export type PrometeoChatResponse = { threadId: string; agentId: string; response: string; mode: string; timestamp: string; proposedActions?: PrometeoChatAction[]; truncated?: boolean };
@@ -28,9 +30,10 @@ export function submitPrometeoFeedback(input: { rating: "up" | "down"; prompt: s
   return apiFetch<{ feedback: { id: string } }>("/v1/ai-models/prometeo/feedback", { method: "POST", body: JSON.stringify(input) });
 }
 
-export function chatWithPrometeo(input: PrometeoChatRequest): Promise<PrometeoChatResponse> {
+export function chatWithPrometeo(input: PrometeoChatRequest, signal?: AbortSignal): Promise<PrometeoChatResponse> {
   return apiFetch<PrometeoChatResponse>("/v1/ai-models/prometeo/chat", {
     method: "POST",
+    signal,
     body: JSON.stringify({
       ...input,
       deviceType: "mobile",
