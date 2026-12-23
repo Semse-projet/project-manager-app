@@ -72,7 +72,7 @@ export function tesseractOcr(options: { command?: string; run?: Run } = {}): Ocr
   return (image) => withTempImage(image, async (path) => boxesFromTesseractTsv(await exec(command, [path, "stdout", "-l", "eng", "--psm", "4", "tsv"], 90_000)));
 }
 
-/** Prints: x <tab> y <tab> right <tab> bottom <tab> text, one OCR line per row. Same as packages/tools/demo/ocr.ps1. */
+/** Prints: x <tab> y <tab> right <tab> bottom <tab> text, one OCR line per row. */
 const WINDOWS_SCRIPT = String.raw`param([Parameter(Mandatory)][string]$Path)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8

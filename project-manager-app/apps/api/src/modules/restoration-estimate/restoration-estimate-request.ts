@@ -21,7 +21,7 @@ export class RestorationEstimateUnavailableError extends Error {}
 export class RestorationEstimateInvalidError extends Error {}
 
 /** Only the fields the calculation understands are forwarded; anything else in the body is dropped. */
-const ALLOWED_FIELDS = ["lines", "answers", "crewRates", "hoursPerDay", "meal", "transport", "dailyRate", "dayLimit", "plannedDays", "fixedPrice"] as const;
+const ALLOWED_FIELDS = ["lines", "answers", "crewRates", "hoursPerDay", "meal", "transport", "dailyRate", "dayLimit", "plannedDays", "fixedPrice", "crewMethod"] as const;
 
 export const PRO_QUOTE_FLAG = "SEMSE_PRO_QUOTE_ENABLED";
 export const PRO_QUOTE_WRITES_FLAG = "SEMSE_PRO_QUOTE_WRITES";
@@ -141,10 +141,10 @@ export const RESTORATION_PLAN_TOOL = "restoration_estimate";
 
 /** Work order on site. An activity not listed here goes to the last phase. */
 const PHASES = [
-  { title: "Preparation, insulation and drywall", keys: ["protection_plastic", "insulation_r13", "drywall_lf"], evidence: ["Photos of every repaired wall before it is closed", "Photo of the protection in place"] },
+  { title: "Preparation, insulation and drywall", keys: ["protection_plastic", "insulation_r13", "drywall_lf", "drywall_finish", "wall_texture"], evidence: ["Photos of every repaired wall before it is closed", "Photo of the protection in place"] },
   { title: "Primer and wall paint", keys: ["primer_pva", "wall_paint_2coats"], evidence: ["Photos of each painted room"] },
   { title: "Baseboard and trim", keys: ["baseboard_install", "trim_mask", "trim_finish"], evidence: ["Photos of the finished baseboard in each room"] },
-  { title: "Doors, cabinets, appliances and final walkthrough", keys: ["bifold_reset", "cabinet_lower", "appliance_move"], evidence: ["Photos of doors, cabinets and appliances back in place", "Final walkthrough with the client"] },
+  { title: "Doors, cabinets, appliances and final walkthrough", keys: ["bifold_reset", "cabinet_lower", "appliance_move", "touchup_cleanup"], evidence: ["Photos of doors, cabinets and appliances back in place", "Final walkthrough with the client"] },
 ] as const;
 
 /** Statuses that need no hours: work by others, open decisions and fees. */
@@ -155,6 +155,9 @@ type Billing = { days: number; billed: number; withinLimitDays: number; exceedsL
 type Scenario = { name: string; days: number; billing: Billing | null };
 type Question = { id: string; required?: boolean; text?: { en?: string; es?: string } };
 type EstimateResult = {
+  lines?: Record<string, unknown>[];
+  /** Something is missing (hours, drying, decisions): the figures are a subtotal, not a price. */
+  partial?: boolean;
   counts: { total: number; included: number; excluded: number; open: number };
   scopeStatus: string;
   scenarios: Scenario[];
@@ -236,7 +239,7 @@ export function buildRestorationPlan(input: { result: EstimateResult; source: Re
   const sourceToolResult = {
     estimate: {
       status: r.blockers.length ? "needs_review" : "ready_for_review",
-      scopeSummary: `${r.counts.included} active lines, ${r.counts.excluded} crossed out, ${r.counts.open} open. Crew of ${r.crew} at ${r.dailyRate} per day.`,
+      scopeSummary: `${r.partial ? "PARTIAL, not a price for the client. " : ""}${r.counts.included} active lines, ${r.counts.excluded} crossed out, ${r.counts.open} open. Crew of ${r.crew} at ${r.dailyRate} per day.`,
       missingInputs: r.blockers,
       tool: RESTORATION_PLAN_TOOL,
       quoteSummary: { total, currency: "USD" },
@@ -254,6 +257,7 @@ export function buildRestorationPlan(input: { result: EstimateResult; source: Re
       crew: r.crew,
       hoursPerDay: r.hoursPerDay,
       scopeStatus: r.scopeStatus,
+      partial: r.partial === true,
       counts: r.counts,
       priceRange: { low: total, high: conservative ? cents(conservative.billed) : total },
       scenarios: r.scenarios.map((s) => ({ name: s.name, days: s.days, billed: s.billing?.billed ?? null, daysWithinLimit: s.billing?.withinLimitDays ?? null, daysNeedingApproval: s.billing?.pendingApprovalDays ?? 0 })),
@@ -263,6 +267,35 @@ export function buildRestorationPlan(input: { result: EstimateResult; source: Re
     },
   };
   return { budgetEstimate: total, riskLevel, riskScore: Math.min(100, r.blockers.length * 10), sourceToolResult };
+}
+
+const ORIGIN_SOURCES = new Set(["pdf", "csv", "manual"]);
+/** What the document said before a person edited the line. Known fields only: this is stored with the plan. */
+function lineOrigin(raw: unknown): Record<string, unknown> | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.source !== "string" || !ORIGIN_SOURCES.has(o.source)) return null;
+  const words = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : null);
+  if (o.source === "manual") return { source: "manual" };
+  return {
+    source: o.source, quantity: typeof o.quantity === "number" && Number.isFinite(o.quantity) ? o.quantity : null, unit: words(o.unit, 12),
+    description: words(o.description, 400), status: words(o.status, 12), group: words(o.group, 80), zone: words(o.zone, 80),
+  };
+}
+
+/** The lines the calculation actually used, each with its origin. Unknown fields in the body never reach the plan. */
+function planLines(computed: Record<string, unknown>[] | undefined, sent: unknown): Record<string, unknown>[] {
+  const raw = Array.isArray(sent) ? sent : [];
+  return (computed ?? []).map((line, i) => {
+    const origin = lineOrigin((raw[i] as { origin?: unknown } | null | undefined)?.origin);
+    return origin ? { ...line, origin } : line;
+  });
+}
+
+const ANSWER_ID = /^(hours|wait|decision|admin):[a-zA-Z0-9_]{1,60}$/;
+function planAnswers(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== "object" || raw === null) return {};
+  return Object.fromEntries(Object.entries(raw).filter(([id, v]) => ANSWER_ID.test(id) && (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.length <= 40))));
 }
 
 /** The whole request: gate, body, server-side recalculation, then the plan fields. Writing is left to the caller. */
@@ -282,7 +315,7 @@ export async function prepareRestorationPlanRequest(input: {
   const computed = await input.estimate(body);
   const source = (computed.source ?? null) as RestorationEstimateSource | null;
   const built = buildRestorationPlan({ result: computed as unknown as EstimateResult, source });
-  const lines = Array.isArray(b.lines) ? b.lines : [];
+  const lines = planLines((computed as { lines?: Record<string, unknown>[] }).lines, b.lines);
   return {
     title: fields.title ?? "Restoration estimate",
     description: fields.description,
@@ -297,7 +330,7 @@ export async function prepareRestorationPlanRequest(input: {
     sourceTool: RESTORATION_PLAN_TOOL,
     // Wages, meals and transport are left out on purpose: re-enter them to recalculate.
     // The chosen plan days are kept; the fixed-price simulation and the plan's cost and margin are not.
-    sourceToolInput: { lines, answers: b.answers ?? {}, hoursPerDay: b.hoursPerDay ?? null, dailyRate: b.dailyRate ?? null, dayLimit: b.dayLimit ?? null, plannedDays: b.plannedDays ?? null, crew: Array.isArray(b.crewRates) ? b.crewRates.length : null, documentSource: source },
+    sourceToolInput: { lines, answers: planAnswers(b.answers), hoursPerDay: b.hoursPerDay ?? null, dailyRate: b.dailyRate ?? null, dayLimit: b.dayLimit ?? null, plannedDays: b.plannedDays ?? null, crewMethod: typeof b.crewMethod === "string" ? b.crewMethod : "mixed", crew: Array.isArray(b.crewRates) ? b.crewRates.length : null, documentSource: source },
     sourceToolResult: built.sourceToolResult,
   };
 }

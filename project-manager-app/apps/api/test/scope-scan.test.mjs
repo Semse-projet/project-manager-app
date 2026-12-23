@@ -3,10 +3,9 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { deflateSync } from "node:zlib";
-import { extractPages, isStruck, MAX_SCAN_PAGES, parsePage, reviewNotes, scanScopePdf, ScopeScanError } from "../src/modules/restoration-estimate/scope-scan.ts";
+import { extractPages, groupFor, isStruck, MAX_SCAN_PAGES, parsePage, reviewNotes, scanScopePdf, ScopeScanError } from "../src/modules/restoration-estimate/scope-scan.ts";
 import { boxesFromTesseractTsv, boxesFromWindowsOcr, ocrFromEnv, OcrUnavailableError, tesseractOcr } from "../src/modules/restoration-estimate/scan-ocr.ts";
 import { handleScopeScanRequest, isTenantPdfKey, RestorationEstimateInvalidError, RestorationEstimateUnavailableError, ScopeScanFileNotFoundError } from "../src/modules/restoration-estimate/restoration-estimate-request.ts";
-import { parsePage as demoParsePage } from "../../../packages/tools/demo/scan.mjs";
 
 const W = 800, H = 600;
 /** Fictitious one-image "scan": white page with an optional horizontal stroke across row `strokeY`. */
@@ -41,10 +40,23 @@ test("rows are rebuilt from fragments; measurements and indented notes are not i
   assert.deepEqual(reviewNotes(items, []), [{ code: "missing", values: [3, 6, 7, 8, 9, 10, 11] }]);
 });
 
-test("same boxes, same lines as the demo reader it was ported from", () => {
-  const page = { width: W, height: H };
-  const strip = (i) => ({ item: i.item, page: i.page, description: i.description, quantity: i.quantity, unit: i.unit, group: i.group === "other" ? "" : i.group, status: i.status, doubts: i.doubts });
-  assert.deepEqual(parsePage(SHEET, 1, { ext: "jpg", data: Buffer.alloc(0), ...page }).map(strip), demoParsePage(SHEET, 1, page).map(strip));
+test("room headings in the document name the zone of the lines below them, also on the next page", async () => {
+  const pages = [
+    [box("1. Baseboard (fictitious)", 20, 60), box("10.00 LF", 700, 60, 780), box("Kitchen", 20, 100, 90), box("2. Paint the walls - two coats", 20, 150), box("300.00 SF", 700, 150, 780), box("Master Bedroom 2:", 20, 200, 160), box("3. Baseboard (fictitious)", 20, 250), box("40.00 LF", 700, 250, 780)],
+    [box("4. Baseboard (fictitious)", 20, 60), box("12.00 LF", 700, 60, 780), box("Baño", 20, 100, 60), box("5. Baseboard (fictitious)", 20, 150), box("8.00 LF", 700, 150, 780)],
+  ];
+  const r = await scanScopePdf(fakePdf(undefined, 2), async () => pages.shift());
+  assert.deepEqual(r.lines.map((l) => [l.item, l.zone]), [[1, null], [2, "Kitchen"], [3, "Master Bedroom 2"], [4, "Master Bedroom 2"], [5, "Baño"]]);
+});
+
+test("a label inside a drawing, a note or a total is not a room", () => {
+  const items = parsePage([box("Kitchen", 400, 60, 470), box("Kitchen cabinets by owner", 20, 100), box("Total area 300 SF", 20, 130), box("1. Baseboard (fictitious)", 20, 160), box("10.00 LF", 700, 160, 780)], 1, { ext: "jpg", data: Buffer.alloc(0), width: W, height: H });
+  assert.deepEqual(items.map((i) => i.zone), [null]);
+});
+
+test("sanding, texture and final cleaning are classified only when wording and unit agree", () => {
+  for (const [text, unit, group] of [["Texture drywall - light hand texture", "SF", "texture"], ["Texture drywall", "EA", ""], ["Sand and finish drywall joints", "LF", "drywall_finish"], ["Final cleaning and touch-up", "EA", "touchup"], ["1/2\" drywall per LF - ready for texture", "LF", "drywall"]])
+    assert.equal(groupFor(text, unit), group, `${text} ${unit}`);
 });
 
 test("a stroke through the text marks it struck; a rule under it does not", () => {

@@ -1,6 +1,6 @@
 // Reads a scanned scope PDF into scope lines: page images -> OCR -> "N. description QTY UNIT" rows.
-// Ported from packages/tools/demo/scan.mjs, with the OCR injected so the same rules run with the
-// Windows OCR on a developer machine and with Tesseract on the Linux server.
+// The OCR is injected so the same rules run with the Windows OCR on a developer machine and with
+// Tesseract on the Linux server.
 // Only node:zlib is imported, so this file is tested alone with `node --experimental-strip-types`.
 import { deflateSync, inflateSync } from "node:zlib";
 
@@ -21,6 +21,8 @@ export type ScannedLine = {
   unit: string | null;
   /** Engine group, or "" when wording and unit do not both match one. */
   group: string;
+  /** Room heading the line sits under, exactly as the document writes it. Null when there is none. */
+  zone: string | null;
   status: "included" | "excluded" | "open";
   /** What a person should check: item_number, no_quantity, quantity_recovered. */
   doubts: string[];
@@ -153,12 +155,15 @@ const GROUPS: [string, RegExp, string | null][] = [
   ["trim_finish", /(seal|paint)[^.]*baseboard/i, "LF"],
   ["baseboard", /^baseboard/i, "LF"],
   ["drywall", /drywall per LF/i, "LF"],
+  ["drywall_finish", /\bsand(ing)?\b.*drywall|drywall.*\bsand(ing)?\b/i, "LF"],
+  ["texture", /textur/i, "SF"],
   ["primer", /\bPVA\b/i, "SF"],
   ["wall_paint", /paint.{0,16}alls?\b.*(two|2) coats/i, "SF"],
   ["insulation_R13", /R ?-?13\b/i, "SF"],
   ["bifold", /bi-?fold/i, "EA"],
   ["cabinet", /lower cabinet|cabinetry - lower/i, "LF"],
   ["appliance", /refrigerator|dishwasher|appliance|\brange\b/i, "EA"],
+  ["touchup", /touch-? ?up|final clean/i, "EA"],
   ["fees", /taxes|permits|fees/i, null],
 ];
 export const groupFor = (description: string, unit: string | null) => GROUPS.find(([, re, u]) => re.test(description) && (u === null || u === unit))?.[0] ?? "";
@@ -167,6 +172,11 @@ const QTY = /(?:^|\s)([\d,]*\d[.,]\d{2})\s*(LF|SF|EA|DA|SY|HR|CY|MO|WK)\s*$/i;
 // A decimal such as "19.50 LF" is a measurement, not item 19.
 const toNumber = (s: string) => Number(s.replace(/,(?=\d{2}$)/, ".").replace(/,/g, ""));
 const NUMBER = /^([0-9IlO|]{1,3})\s?[.,](?!\d)\s*(?=\S)/;
+
+const ROOM = "(?:kitchen|(?:living|family|dining|laundry|utility|mud|bed|bath|powder|sun|play|storage) ?room|bath|hall(?: ?way)?|(?:walk-in )?closet|garage|laundry|basement|attic|office|den|foyer|entry(?: ?way)?|stair(?:s|way|well)?|pantry|cocina|sala|comedor|dormitorio|rec[aá]mara|habitaci[oó]n|cuarto|ba[nñ]o|pasillo|cl[oó]set|garaje|lavander[ií]a|s[oó]tano|[aá]tico|oficina|entrada|escaleras?)";
+const HEADING = new RegExp(`^(?:(?:room|area|zone|zona|[aá]rea)\\s*[:#-]?\\s*)?((?:(?:master|main|primary|principal|guest|half|front|rear|back|left|right|upper|lower|upstairs|downstairs|north|south|east|west)\\s+)*${ROOM}(?:\\s+(?:principal|de visitas))?(?:\\s*#?\\s*\\d{1,2})?)\\s*:?$`, "i");
+/** Room name when the row is nothing but a room heading; null for notes, totals and drawing labels. */
+export const roomHeading = (text: string): string | null => HEADING.exec(text)?.[1].trim() ?? null;
 
 type Found = ScannedLine & { struck: boolean; mid: number; right: number };
 
@@ -180,15 +190,19 @@ function rowsOf(boxes: OcrBox[], tolerance: number) {
   return rows;
 }
 
-/** Join OCR fragments into visual rows and keep those that look like "N. description QTY UNIT". */
-export function parsePage(boxes: OcrBox[], pageNumber: number, page: Page = { ext: "jpg", data: Buffer.alloc(0) }): Found[] {
+/**
+ * Join OCR fragments into visual rows and keep those that look like "N. description QTY UNIT".
+ * `under` carries the current room heading from one page to the next.
+ */
+export function parsePage(boxes: OcrBox[], pageNumber: number, page: Page = { ext: "jpg", data: Buffer.alloc(0) }, under: { zone: string | null } = { zone: null }): Found[] {
   const items: Found[] = [];
   for (const row of rowsOf(boxes, 16)) {
     const parts = row.parts.sort((a, b) => a.x - b.x);
     let text = parts.map((p) => p.text).join(" ").replace(/\s+/g, " ").trim();
+    // Item numbers and room headings sit in the left margin; anything indented further is a note or a drawing label.
+    if (page.width && parts[0].x > page.width * 0.2) continue;
     const n = text.match(NUMBER);
-    // Item numbers sit in the left margin; anything indented further is a note or a drawing label.
-    if (!n || (page.width && parts[0].x > page.width * 0.2)) continue;
+    if (!n) { under.zone = roomHeading(text) ?? under.zone; continue; }
     const item = Number(n[1].replace(/[Il|]/g, "1").replace(/O/g, "0"));
     if (!item) continue;
     const doubts = /[IlO|]/.test(n[1]) ? ["item_number"] : [];
@@ -206,7 +220,7 @@ export function parsePage(boxes: OcrBox[], pageNumber: number, page: Page = { ex
     const incurred = /as incurred/i.test(text);
     const status = struck ? "excluded" : quantity === null || incurred || /taxes.*(permits|fees)/i.test(description) ? "open" : "included";
     if (quantity === null && status === "open" && !struck && !incurred) doubts.push("no_quantity");
-    items.push({ item, page: pageNumber, description, quantity, unit, group: groupFor(description, unit), status, struck, doubts, y: Math.round(row.mid), mid: row.mid, right: box?.right ?? 0 });
+    items.push({ item, page: pageNumber, description, quantity, unit, group: groupFor(description, unit), zone: under.zone, status, struck, doubts, y: Math.round(row.mid), mid: row.mid, right: box?.right ?? 0 });
   }
   return items;
 }
@@ -253,11 +267,12 @@ export function findDailyRates(boxes: OcrBox[], pageNumber: number, page: Page =
 /** The whole read. Page images stay in memory; nothing is written by this function. */
 export async function scanScopePdf(pdf: Buffer, ocr: Ocr): Promise<ScanResult> {
   const pages = extractPages(pdf);
+  const under = { zone: null as string | null };
   const lines: ScannedLine[] = [], dailyRates: ScanResult["dailyRates"] = [];
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i];
     const boxes = await ocr({ ext: page.ext, data: page.data });
-    const found = parsePage(boxes, i + 1, page);
+    const found = parsePage(boxes, i + 1, page, under);
     dailyRates.push(...findDailyRates(boxes, i + 1, page));
     const unread = found.filter((f) => f.quantity === null && !f.struck);
     if (page.isDark && page.width && page.height && unread.length) {

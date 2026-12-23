@@ -87,3 +87,43 @@ test("a linked source document is kept and listed in the checklist", async () =>
   assert.equal(plan.sourceToolInput.documentSource.evidenceId, "ev1");
   assert.ok(plan.sourceToolResult.evidenceChecklist.items.some((i) => i.type === "document" && /Source scope document/.test(i.description)));
 });
+
+test("the saved lines keep the room, the finished work and what the document said, and nothing the caller slips in", async () => {
+  const body = full();
+  body.lines = body.lines.map((l, i) => ({ ...l, zone: i === 0 ? " Kitchen " : null, crewRates: [99], secretNote: "margin 40%", origin: { source: "pdf", quantity: 7, unit: "LF", description: "as read", status: "included", group: "baseboard", zone: null, extra: { cost: 1 } } }));
+  body.lines.push({ item: 99, page: 2, description: "Painted already", quantity: 100, unit: "SF", group: "wall_paint", status: "included", work: "done", origin: { source: "manual" } });
+  body.answers = { ...body.answers, "hours:drywall_lf": 10, rates: [20, 30], "note": "wage 20" };
+  const { sourceToolInput: kept } = await prepare(body);
+  assert.equal(kept.lines.length, body.lines.length, "an excluded or finished line is not a deleted line");
+  assert.equal(kept.lines[0].zone, "Kitchen");
+  assert.deepEqual(kept.lines[0].origin, { source: "pdf", quantity: 7, unit: "LF", description: "as read", status: "included", group: "baseboard", zone: null });
+  assert.deepEqual([kept.lines.at(-1).work, kept.lines.at(-1).origin], ["done", { source: "manual" }]);
+  const stored = JSON.stringify(kept);
+  for (const leaked of ["crewRates", "secretNote", "margin", "extra", "wage", "rates"]) assert.ok(!stored.includes(leaked), leaked);
+  assert.equal(kept.answers["hours:drywall_lf"], 10);
+});
+
+test("a plan built on an incomplete estimate is marked partial; a complete one is not", async () => {
+  // Fees with a cost but no amount keep it partial; confirmed as not applicable, everything is answered.
+  assert.equal((await prepare(full())).sourceToolResult.restoration.partial, true);
+  const done = await prepare(full({ answers: { ...full().answers, "admin:fees_open": false } }));
+  assert.equal(done.sourceToolResult.restoration.partial, false);
+  const answers = { ...full().answers };
+  delete answers["wait:wall_paint_cure"];
+  const plan = await prepare(full({ answers }));
+  assert.equal(plan.sourceToolResult.restoration.partial, true);
+  assert.match(plan.sourceToolResult.estimate.scopeSummary, /^PARTIAL/);
+  assert.ok(plan.sourceToolResult.restoration.openQuestions.includes("wait:wall_paint_cure"));
+});
+
+test("the way the crew is split reaches the calculation and is kept with the plan", async () => {
+  const lines = ["Kitchen", "Bedroom"].map((zone, i) => ({ item: i + 1, page: 1, description: "Synthetic baseboard", quantity: 160, unit: "LF", group: "baseboard", status: "included", zone }));
+  const plan = await prepare({ title: "x", lines, answers: {}, crewRates: [20, 20], hoursPerDay: 8, meal: 0, transport: 0, dailyRate: 500, dayLimit: 5, crewMethod: "room" });
+  assert.equal(plan.sourceToolInput.crewMethod, "room");
+  await assert.rejects(prepare({ title: "x", lines: lines.map((l) => ({ ...l, zone: null })), answers: {}, crewRates: [20, 20], hoursPerDay: 8, meal: 0, transport: 0, dailyRate: 500, dayLimit: 5, crewMethod: "room" }), RestorationEstimateInvalidError);
+});
+
+test("wall paint comes before baseboard in the milestones too", async () => {
+  const titles = (await prepare(full())).sourceToolResult.milestonePlan.milestones.map((m) => m.title);
+  assert.ok(titles.findIndex((t) => /wall paint/i.test(t)) < titles.findIndex((t) => /baseboard/i.test(t)), titles.join(" > "));
+});
