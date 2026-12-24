@@ -86,6 +86,8 @@ export class WeatherService {
           update: {
             severity,
             endTime,
+            maxIntensity: entry.precipitation,
+            source,
             status,
           },
         });
@@ -108,7 +110,7 @@ export class WeatherService {
   /** Alertas no completadas de un proyecto, más recientes primero. */
   async listActiveAlerts(projectId: string): Promise<unknown[]> {
     return this.prisma.weatherAlert.findMany({
-      where: { projectId, status: { not: 'COMPLETED' } },
+      where: { projectId, status: { not: 'COMPLETED' }, endTime: { gt: new Date() } },
       orderBy: { startTime: 'asc' },
     });
   }

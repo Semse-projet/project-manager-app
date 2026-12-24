@@ -44,6 +44,9 @@ export class WeatherProviderChain {
       const startedAt = Date.now();
       try {
         const forecast = await provider.getHourlyForecast(lat, lon);
+        if (!Array.isArray(forecast?.hourly) || forecast.hourly.length === 0) {
+          throw new WeatherProviderError(provider.name, 'bad_response');
+        }
         this.logger.log('weather_provider_used', { provider: provider.name, durationMs: Date.now() - startedAt });
         return { ...forecast, provider: provider.name };
       } catch (error) {

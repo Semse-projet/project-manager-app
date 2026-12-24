@@ -142,3 +142,26 @@ test("AC-W-11: describe la configuración efectiva sin secretos", () => {
   const text = JSON.stringify({ providers: providers.map((p) => p.name), skipped });
   assert.doesNotMatch(text, /SECRET/);
 });
+
+test("weather integrity: empty hourly forecast falls back to the next provider", async () => {
+  const calls: string[] = [];
+  const logged: Logged[] = [];
+  const empty = {
+    name: "nws",
+    async getHourlyForecast() {
+      calls.push("nws");
+      return { hourly: [], daily: [], fetchedAt: new Date() };
+    },
+  };
+  const chain = new WeatherProviderChain([empty, provider("google", "ok", calls, 9)] as never, fakeLogger(logged));
+  const out = await chain.getWeatherForecast(40, -74);
+  assert.equal(out.provider, "google");
+  assert.deepEqual(calls, ["nws", "google"]);
+  assert.ok(logged.some((l) => l.event === "weather_provider_failed" && l.data.reason === "bad_response"));
+});
+
+test("weather integrity: empty forecast from every provider fails closed", async () => {
+  const empty = { name: "nws", async getHourlyForecast() { return { hourly: [], daily: [], fetchedAt: new Date() }; } };
+  const chain = new WeatherProviderChain([empty] as never, fakeLogger([]));
+  await assert.rejects(() => chain.getWeatherForecast(40, -74), WeatherProvidersUnavailableError);
+});
