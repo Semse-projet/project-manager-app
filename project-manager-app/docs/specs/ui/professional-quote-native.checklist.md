@@ -13,3 +13,15 @@
 - [ ] Navegador: roles, ES/EN, 375 px y escritorio
 - [ ] Despliegue verificado y caso permitido en producción antes de enlazar desde landing/Site
 - [ ] Sin datos de clientes reales en el repositorio
+
+## Verificación del 23-dic-2026 (SHA `0a2d72b8ee00596a5db3a8ce100bce7029895354`)
+
+No se marca ninguna casilla sin repetir la prueba completa. Estado por puerta:
+
+| Puerta | Estado el 23-dic |
+| --- | --- |
+| Regresiones existentes | herramientas previas 97/97; API previa 7/7; raíz con 27 fallos en 6 archivos que esta rama no toca (por confirmar en CI) |
+| Pruebas nuevas | herramientas 199/199, web 33/33, API sin base 56/56 |
+| Typecheck y lint | web y API sin errores; compilación de producción pendiente |
+| Base real, navegador, ES/EN, 375 px | bloqueado por RAM; pasó el 22-dic, sin repetir |
+| Revisión humana, CI, despliegue | pendientes |
