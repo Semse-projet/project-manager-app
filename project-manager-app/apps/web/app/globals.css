@@ -2525,3 +2525,14 @@ input[type="range"]::-moz-range-thumb {
   }
 }
 }
+
+/*
+ * Set by <SmoothAnchorScroll /> once the page has loaded, so a cold load of
+ * /#cotizador jumps straight there instead of animating past the whole landing.
+ * Must stay at the top level: inside a width query it would not apply on desktop.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-smooth-scroll] {
+    scroll-behavior: smooth;
+  }
+}

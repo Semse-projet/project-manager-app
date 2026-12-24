@@ -681,6 +681,9 @@ export default function ModulePage() {
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed mt-1">
                     El marketplace clasifica a los candidatos en base a coincidencia geográfica y reputación. Filtra por Trust Score.
+                    <span className="block mt-1 font-bold text-amber-600 dark:text-amber-400">
+                      Demostración con datos de ejemplo: no son profesionales reales.
+                    </span>
                   </p>
                 </div>
                 {/* Filters */}
@@ -707,9 +710,9 @@ export default function ModulePage() {
               {/* Grid matching */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-3xl mx-auto">
                 {[
-                  { name: "Adrián Reyes", score: 96, trust: 96, jobs: 48, specialty: "Electricidad", status: "Disponible" },
-                  { name: "Ing. Carlos Mendieta", score: 92, trust: 94, jobs: 120, specialty: "Remodelaciones", status: "Disponible" },
-                  { name: "Marcos Torres", score: 85, trust: 88, jobs: 12, specialty: "Pintura", status: "Disponible" }
+                  { name: "Profesional de ejemplo A", score: 96, trust: 96, jobs: 48, specialty: "Electricidad", status: "Disponible" },
+                  { name: "Profesional de ejemplo B", score: 92, trust: 94, jobs: 120, specialty: "Remodelaciones", status: "Disponible" },
+                  { name: "Profesional de ejemplo C", score: 85, trust: 88, jobs: 12, specialty: "Pintura", status: "Disponible" }
                 ]
                   .filter((c) => matchFilter === "all" || c.trust >= 90)
                   .map((candidate, idx) => (
