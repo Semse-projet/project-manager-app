@@ -9,66 +9,8 @@ interface ProfessionalsCarouselProps {
   professionals: PublicLandingProfessional[];
 }
 
-const FALLBACK_PROFESSIONALS: PublicLandingProfessional[] = [
-  {
-    id: "pro-1",
-    displayName: "Ing. Carlos Mendoza",
-    completedProjects: 48,
-    avgClientRating: 4.9,
-    trustScore: 98,
-    specialties: ["Drywall", "Pintura comercial", "Remodelación residencial"],
-    badges: ["Verificado", "Top Pro"],
-    publicSlug: "carlos-mendoza",
-    verifiedAt: new Date().toISOString(),
-  },
-  {
-    id: "pro-2",
-    displayName: "Adrián Reyes",
-    completedProjects: 34,
-    avgClientRating: 5.0,
-    trustScore: 96,
-    specialties: ["Electricidad", "Cableado estructurado", "Iluminación LED"],
-    badges: ["Verificado"],
-    publicSlug: "adrian-reyes",
-    verifiedAt: new Date().toISOString(),
-  },
-  {
-    id: "pro-3",
-    displayName: "Francisco 'Paco' Ortiz",
-    completedProjects: 57,
-    avgClientRating: 4.8,
-    trustScore: 97,
-    specialties: ["Plomería técnica", "Calentadores", "Inspección de fugas"],
-    badges: ["Verificado", "Experto"],
-    publicSlug: "paco-ortiz",
-    verifiedAt: new Date().toISOString(),
-  },
-  {
-    id: "pro-4",
-    displayName: "Martín R. Villanueva",
-    completedProjects: 29,
-    avgClientRating: 4.9,
-    trustScore: 94,
-    specialties: ["HVAC", "Aire Acondicionado", "Mantenimiento Preventivo"],
-    badges: ["Verificado"],
-    publicSlug: "martin-villanueva",
-    verifiedAt: new Date().toISOString(),
-  },
-  {
-    id: "pro-5",
-    displayName: "Héctor Gómez S.",
-    completedProjects: 41,
-    avgClientRating: 4.7,
-    trustScore: 92,
-    specialties: ["Carpintería fina", "Cocinas a medida", "Instalación de pisos"],
-    badges: ["Verificado"],
-    publicSlug: "hector-gomez",
-    verifiedAt: new Date().toISOString(),
-  },
-];
-
 export function ProfessionalsCarousel({ professionals }: ProfessionalsCarouselProps) {
-  const items = professionals.length > 0 ? professionals : FALLBACK_PROFESSIONALS;
+  const items = professionals;
   const containerRef = useRef<HTMLDivElement>(null);
   const [showLeftArrow, setShowLeftArrow] = useState(false);
   const [showRightArrow, setShowRightArrow] = useState(true);
