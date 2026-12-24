@@ -25,3 +25,13 @@ No se marca ninguna casilla sin repetir la prueba completa. Estado por puerta:
 | Typecheck y lint | web y API sin errores; compilación de producción pendiente |
 | Base real, navegador, ES/EN, 375 px | bloqueado por RAM; pasó el 22-dic, sin repetir |
 | Revisión humana, CI, despliegue | pendientes |
+
+## Verificación del 24-dic-2026 (código `0a2d72b8`)
+
+| Puerta | Estado el 24-dic |
+| --- | --- |
+| Base de datos real aislada | 3 de 3, en el segundo intento |
+| Suite general de la raíz | sin fallos en el CI de Linux sobre `main`; el CI de esta rama está pendiente |
+| Compilación de producción, navegador, ES/EN, 375 px | siguen bloqueados por RAM |
+| OCR con Tesseract y PDF real | nunca ejecutado |
+| Revisión humana, CI de la rama, despliegue | pendientes |

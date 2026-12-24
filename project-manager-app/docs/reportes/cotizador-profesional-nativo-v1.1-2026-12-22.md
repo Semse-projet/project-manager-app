@@ -80,7 +80,7 @@ Quedan solo en la rama original: contrato de horas-persona, demo HTML, iframe y 
 
 ## 3. Pruebas
 
-Entorno de la sesión del 22-dic (no repetido hoy): Postgres 16 desechable en Docker con las 145 migraciones aplicadas por el script de producción, API compilada como proceso real, sesiones reales, almacenamiento en carpeta temporal y web compilada para producción, sobre `main` `30c2af00`. Los resultados de hoy están justo debajo.
+Entorno de la sesión del 22-dic (no repetido hoy): Postgres 16 desechable en Docker con las 145 migraciones aplicadas por el script de producción, API compilada como proceso real, sesiones reales, almacenamiento en carpeta temporal y web compilada para producción, sobre `main` `30c2af00`. Los resultados del 23 y 24-dic están justo debajo.
 
 **Verificado el 23-dic-2026 sobre `0a2d72b8ee00596a5db3a8ce100bce7029895354`, sin Docker ni compilación de producción (ver bloqueos).**
 
@@ -98,18 +98,22 @@ Entorno de la sesión del 22-dic (no repetido hoy): Postgres 16 desechable en Do
 | Lint de la API en `restoration-estimate` y `buildops` | 0 errores |
 | Pruebas generales de la raíz (`tests/unit`) | 2.140 pasan, 27 fallan, 10 omitidas |
 
-**Los 27 fallos de la raíz no vienen de esta rama.** Están en 6 archivos (verificación de despliegue C-02, cuarentena del almacén de campo, inventario de la biblioteca, contrato OEWS, kit de diseño y PDF de Prometeo). Ninguno importa un archivo que esta rama cambió, y la rama no toca `scripts/` ni `tests/unit/`. No se ejecutaron contra `main` limpio, así que queda como **pendiente de confirmar** en CI. Los fallos de enlaces simbólicos y de la ruta `/tmp` son esperables en Windows.
+**Los 27 fallos de la raíz no vienen de esta rama.** Están en 6 archivos (verificación de despliegue C-02, cuarentena del almacén de campo, inventario de la biblioteca, contrato OEWS, kit de diseño y PDF de Prometeo). Ninguno importa un archivo que esta rama cambió, y la rama no toca `scripts/` ni `tests/unit/`. **Actualización del 24-dic:** la misma suite pasa sin fallos en el CI de Linux sobre el `main` actual (PR #1333, `c4024599`, dos commits por delante de `0307513f`: 2.197 pruebas, 0 fallos). Eso apunta al entorno Windows. El CI de esta rama sigue pendiente porque no se ha subido. Los fallos de enlaces simbólicos y de la ruta `/tmp` son esperables en Windows.
 
-**Bloqueado en este equipo (6 GB de RAM, 1 GB libre, Docker apagado). No se da por aprobado:**
+**Verificado el 24-dic-2026: integración con base de datos real aislada, 3 de 3.** `restoration-quote-integration.test.ts` sobre el código `0a2d72b8` (el commit `f3dfd36e` solo cambia documentos), con Postgres 16 desechable, las 145 migraciones aplicadas por `scripts/pre-migrate.mjs` y la API compilada como proceso real. Cubre permisos por rol, separación entre organizaciones y tenants, interruptores apagados y documentos en Evidencias, con datos ficticios.
+
+- Primer intento: 1 de 3. La API agotó los 90 s de arranque en un caso y en otro respondió 503 en vez de 404. El único 503 que encaja en esa ruta es el límite de 1 s de la consulta de sesión (`auth.service.ts`), con el equipo cargado; es una deducción, no quedó registro del servidor.
+- Segundo intento: 3 de 3, sin cambiar código, pruebas ni límites. Solo se usó la caché de compilación de Node (`NODE_COMPILE_CACHE`) para acelerar el arranque.
+
+**Bloqueado en este equipo (6 GB de RAM, menos de 0,5 GB libres con Docker abierto). No se da por aprobado:**
 
 | Prueba | Por qué no se corrió | Cómo correrla |
 | --- | --- | --- |
-| Integración con base de datos real aislada (`restoration-quote-integration.test.ts`: permisos, organizaciones, tenants, PDF a Evidencias) | Necesita Postgres 16 en Docker | Pasos de «Repetir las pruebas» |
 | Compilación de producción de la web | Se cayó por memoria en la fase de revisión de Next | Un equipo con 8 GB o más, o CI |
 | Navegador: roles, ES/EN, 375 px y escritorio, capturas | Depende de la compilación y de la API | `restoration-screen-browser.local.mjs` |
 | OCR con PDF real y Tesseract | Solo existe en la imagen de la API | Imagen de la API |
 
-Los resultados de estas cuatro pruebas del 22-dic (16 de 16 pasos de navegador, integración con base aislada, compilación de producción) vienen de la sesión anterior y **no se han repetido hoy**. Hay que repetirlos antes de pedir revisión de producción.
+Los 16 de 16 pasos de navegador y la compilación de producción del 22-dic vienen de la sesión anterior y **no se han repetido**. El OCR con Tesseract y un PDF real no se ha ejecutado nunca. Hay que repetirlos antes de pedir revisión de producción.
 
 **Integración con `main`:** `main` ahora está en `0307513f` (dos commits de Prometeo, #1326 y #1327). Ningún archivo coincide con los de esta rama y una fusión de prueba (`git merge-tree`) sale limpia, sin conflictos. La rama sigue basada en `30c2af00` y no se fusionó nada.
 

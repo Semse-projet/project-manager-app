@@ -25,6 +25,6 @@
 | T-016 | Pantalla: cifras rotuladas, parcial, trazabilidad, ES/EN | `restoration-estimate-screen.test.mjs` | hecho: verificado el 23-dic sobre `0a2d72b8` |
 | T-017 | Móvil: botón de calcular libre de elementos flotantes | navegador | bloqueado el 23-dic: necesita compilación y navegador (RAM); pasó el 22-dic |
 | T-018 | Hidratación del armazón | `app-role.test.mjs` + navegador | prueba unitaria verificada el 23-dic sobre `0a2d72b8`; navegador pendiente de repetir |
-| T-019 | Base de datos real aislada: permisos, organizaciones, tenants, documentos, Evidencias | `restoration-quote-integration.test.ts` | bloqueado el 23-dic: necesita Postgres en Docker (RAM); pasó el 22-dic |
+| T-019 | Base de datos real aislada: permisos, organizaciones, tenants, documentos, Evidencias | `restoration-quote-integration.test.ts` | hecho: 3 de 3 el 24-dic sobre `0a2d72b8` (segundo intento; el primero falló por lentitud del equipo) |
 | T-020 | Build de producción, reportes y capturas | reporte | parcial: typecheck y lint verificados el 23-dic; build de producción y capturas pendientes de repetir |
 | T-021 | CI, PR, despliegue, activación | — | requiere autorización |
