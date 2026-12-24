@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Storyboard Obra viva</title>
+<meta name="claude:search" content="Storyboard en español de Una obra cobra vida, el recorrido híbrido de imágenes y 3D de SEMSE. Muestra ocho escenas ilustradas en escritorio y móvil, con cámara, textos en dos idiomas y técnica, más las ocho imágenes de la construcción. Dibujos esquemáticos en azul noche y naranja de obra.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#050810);--ink:light-dark(#0f172a,#f1f5f9);--mut:light-dark(#475569,#a3b1c6);--line:light-dark(#cfd9e6,#26354a);--or:light-dark(#c2410c,#ff8a3d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+header{background:#ff6a00;color:#160800}
+.in{max-width:1240px;margin:auto;padding:clamp(24px,4vw,52px) max(4vw,16px)}
+h1{font-size:clamp(34px,5.4vw,52px);line-height:1.05;margin:0 0 12px;font-weight:850;font-stretch:115%}
+header p{max-width:62ch;margin:0;font-size:17px}
+svg{display:block;width:100%;height:auto}
+nav{display:flex;gap:3px;margin-top:26px}
+nav a{background:#160800;color:#fff;text-decoration:none;font-weight:700;padding:12px 4px;text-align:center;min-height:44px}
+nav a:hover{background:#3d1a00}a:focus-visible{outline:3px solid #3b82f6;outline-offset:2px}
+section{border-top:1px solid var(--line)}
+h2{font-size:clamp(25px,3.2vw,36px);line-height:1.1;margin:0 0 4px;font-weight:800;font-stretch:110%}
+.pct{color:var(--mut);margin:0 0 18px}
+.art{display:grid;grid-template-columns:minmax(0,3.16fr) minmax(0,1fr);gap:14px;align-items:start}
+.art svg{border-radius:6px}
+.txt{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-top:18px}
+.txt h3,.k h3{font-size:16px;margin:0 0 3px;color:var(--or)}
+.txt p{margin:0}
+.say{font-size:20px;line-height:1.35;font-weight:650;margin:18px 0 0;max-width:46ch}
+.say span{display:block;color:var(--mut);font-weight:400;font-size:16px}
+.k{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.k p{margin:0;color:var(--mut)}.k svg{border-radius:5px;margin-bottom:8px}
+li{margin:6px 0}
+@media(max-width:700px){.art{grid-template-columns:minmax(0,1fr)}.art svg+svg{max-width:170px}.txt{grid-template-columns:minmax(0,1fr);gap:12px}.k{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<header><div class="in">
+<h1>Una obra cobra vida</h1>
+<p>Ocho escenas en un solo recorrido. Imágenes para el edificio, 3D para la grúa, el camión y la habitación. Son bocetos de composición, no el acabado final. Jornadas y avance son datos de demostración.</p>
+<nav id="nav" aria-label="Escenas, con ancho según su duración"></nav>
+</div></header>
+<main id="main"></main>
+<section><div class="in">
+<h2>Las ocho imágenes de la escena 4</h2>
+<p class="pct">Misma calle, misma cámara, mismo edificio. El terreno, la jornada 046 y el terminado se prueban primero.</p>
+<div class="k" id="k"></div>
+</div></section>
+<section><div class="in">
+<h2>Qué necesito que apruebes</h2>
+<ul>
+<li>El orden de las ocho escenas y la idea de la E que se convierte en tres pisos.</li>
+<li>Un edificio nuevo de tres pisos, contemporáneo, con entrada naranja.</li>
+<li>La habitación de 12×12×8 ft como momento principal, sin mostrar precios.</li>
+<li>La prueba de tres imágenes antes de producir las ocho.</li>
+</ul>
+</div></section>
+<script>
+{
+const R=(x,y,w,h,f,o='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${f}" ${o}/>`;
+const L=(x,y,a,b,c,w=2,o='')=>`<path d="M${x} ${y}L${a} ${b}" stroke="${c}" stroke-width="${w}" ${o}/>`;
+const P=(d,f,o='')=>`<path d="${d}" fill="${f}" ${o}/>`;
+const T=(x,y,s,z=16,f='#fff',o='')=>`<text x="${x}" y="${y}" font-size="${z}" fill="${f}" font-family="Archivo,sans-serif" font-weight="800" ${o}>${s}</text>`;
+const M='text-anchor="middle"';
+let gid=0;
+const sky=(a,b)=>{const i='g'+gid++;return `<defs><linearGradient id="${i}" x2="0" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs>`+R(0,0,640,360,`url(#${i})`)};
+const E=(x,y,s,c='#ff6a00')=>P(`M${x} ${y}h${s}v${s*.24}h${-s*.7}v${s*.14}h${s*.6}v${s*.24}h${-s*.6}v${s*.14}h${s*.7}v${s*.24}h${-s}z`,c);
+const crane=(x,top,to,c='#ff6a00')=>{let s=L(x,330,x,top,c,3)+L(x+14,330,x+14,top,c,3)+L(x+52,top,to-22,top,c,4)+L(x+7,top-30,to-22,top,c,2)+L(x+7,top-30,x+52,top,c,2)+L(x+7,top-30,x+7,top,c,3)+R(x+30,top,24,18,'#334155');for(let y=top;y<320;y+=20)s+=L(x,y,x+14,y+20,c,1.5);return s};
+const skies=[['#3a4a78','#f7b58a'],['#6fa8dc','#dcecf8'],['#5b9bd8','#d6e8f6'],['#3f8ad2','#cfe6f7'],['#4a8fc9','#f3dfc0'],['#4d7fb5','#f5cf9f'],['#3b4c86','#f29a63'],['#0d1b42','#4a4f8c']];
+function build(n){ // n: 0..7
+  let s=sky(...skies[n]);
+  s+=R(0,190,120,72,n>6?'#3b2733':'#9a5a48')+R(530,178,110,84,n>6?'#33283b':'#a8654f');
+  for(let i=0;i<4;i++)s+=R(14+i*26,206,12,18,n>5?'#ffd58a':'#5d3a35')+R(544+i*24,196,11,18,n>5?'#ffd58a':'#5d3a35');
+  s+=R(0,260,640,100,n>6?'#2a3048':'#8d929b')+R(0,300,640,60,n>6?'#1c2136':'#5f6570');
+  if(n<2)s+=P('M170 262q40-12 80-4t90-3 70 0 70 7l14 22H156z','#94704f');
+  if(n==0){for(let i=0;i<9;i++)s+=L(160+i*40,250,160+i*40,284,'#ff6a00',3);s+=L(160,258,480,258,'#ff6a00',2)+L(160,272,480,272,'#ff6a00',2)}
+  if(n==1){s+=R(196,254,248,14,'#c3c7cc');for(let i=0;i<13;i++)s+=L(204+i*19,254,204+i*19,232,'#6b3d28',2)}
+  const fl=n<2?0:n==2?1:3;
+  for(let f=0;f<fl;f++){const y=262-(f+1)*50;
+    if(n<4){s+=R(190,y,260,7,'#c3c7cc');for(let i=0;i<6;i++)s+=R(194+i*49,y+7,7,43,'#a9aeb5')}
+    else{const wall=n==4?'#c9c4ba':n<7?'#e4e0d8':'#cfc9d6';s+=R(194,y+4,252,46,wall);
+      for(let i=0;i<6;i++)s+=R(204+i*40,y+(f?12:10),28,f?28:40,n==4?'#3d434d':n<6?'#7fb2d6':(i+f)%3?'#ffd58a':'#5479a8');
+      s+=R(184,y,272,7,'#f4f2ee');if(f&&n>4)s+=L(184,y+36,456,y+36,'#334155',2)}}
+  if(n>4)s+=R(190,106,260,7,'#475569');
+  if(n==6)s+=R(230,92,40,14,'#94a3b8')+R(360,90,50,16,'#94a3b8');
+  if(n>3)s+=R(296,212,48,50,'#ff6a00')+R(306,222,28,40,n>5?'#ffe3b0':'#4b5563');
+  if(n>1&&n<6){for(let i=0;i<4;i++)s+=L(456+i*13,262,456+i*13,fl==1?200:104,'#d9a441',2);for(let y=fl==1?212:112;y<262;y+=25)s+=L(456,y,495,y,'#d9a441',2)}
+  if(n>0&&n<5)s+=crane(504,44,330)+L(330,44,330,n==1?180:86,'#1f2937',2)+R(312,n==1?180:86,36,9,'#64748b');
+  if(n==7)for(const x of[150,482,560])s+=R(x-2,226,4,38,'#4b3527')+`<circle cx="${x}" cy="218" r="19" fill="#3f7a55"/>`;
+  return s}
+function room(done){
+  const wall=done?'#e9e4da':'#b89468';
+  let s=P('M0 0H640L450 80H190z',done?'#f3efe7':'#8b7355')+P('M0 360H640L450 270H190z',done?'#b98a5b':'#8d8f92')+P('M0 0L190 80V270L0 360z',done?'#d8d2c6':'#5c4a37')+P('M640 0L450 80V270L640 360z',done?'#cdc6b9':'#50402f')+R(190,80,260,190,done?wall:'#6d5842');
+  if(!done){for(let i=0;i<=8;i++)s+=R(190+i*31.6,80,5,190,'#d7ae7a');
+    for(let i=1;i<6;i++){const x=i*32;s+=L(x,x*.42,x,360-x*.474,'#c79c68',6)}
+    for(let i=0;i<3;i++)s+=R(192+i*86.6,82,83,186,'#dfe3e8','stroke="#94a3b8"');
+    s+=P('M0 0L63 26.5V330L0 360zM66 28L127 53V300L66 329z','#cfd5dd','stroke="#94a3b8"')}
+  else s+=R(272,120,96,84,'#27407a')+R(278,126,40,72,'#5d78b8')+R(322,126,40,72,'#5d78b8');
+  return s}
+const ln='stroke="#fff" fill="none"';
+const sc=[
+{t:'La letra que se levanta',a:0,b:10,art:()=>sky('#0c1a3c','#24509e')+crane(540,52,262)+T(320,268,'S&#160;&#160;&#160;MSE',108,'#fff',M+' font-stretch="115%"')+L(268,52,268,96,'#fff',2)+P('M260 96h16l-8 14z','#fff')+E(236,112,66),es:'Una obra cobra vida',en:'A project comes to life',see:'La grúa engancha la E. Sus tres barras anticipan los tres pisos del edificio.',cam:'Frontal; sube siguiendo el cable.',how:'3D. El largo del cable depende del avance.'},
+{t:'De la necesidad al alcance',a:10,b:26,art:m=>sky('#dfe9f5','#f8fafc')+R(0,206,640,154,'#0c1017')+R(120,96,200,92,'#1d4ed8')+E(196,116,50)+P('M326 120h52l26 34v34h-78z','#ff6a00')+P('M340 128h34l16 24h-50z','#bfe0f7')+R(110,186,298,8,'#1f2937')+[150,190,280,370].map(x=>`<circle cx="${x}" cy="196" r="17" fill="#111827"/><circle cx="${x}" cy="196" r="7" fill="#94a3b8"/>`).join('')+(m?R(125,240,260,100,'#1a2333')+T(255,300,'Alcance',34,'#fff',M):['Necesidad','Alcance','Medida','Partida'].map((w,i)=>R(16+i*156,240,140,78,i==3?'#ff6a00':'#1a2333')+T(86+i*156,286,w,20,i==3?'#160800':'#fff',M)).join('')),es:'«Quiero cerrar este cuarto» se vuelve alcance, medida y partida.',en:'“I want to finish this room” becomes scope, measurements and line items.',see:'El camión lleva la E. Debajo, el contenido pasa como si fuera la carretera.',cam:'Lateral, a la velocidad del camión.',how:'Camión 3D arriba y texto normal abajo.'},
+{t:'El portal',a:26,b:34,art:()=>{let s=R(0,0,640,360,'#08142f');for(let i=0;i<10;i++){const k=i/10;s+=P(`M${i*22} ${i*11}L${i*22+11} ${i*11+5.5}V${354.5-i*11}L${i*22} ${360-i*11}zM${640-i*22} ${i*11}L${629-i*22} ${i*11+5.5}V${354.5-i*11}L${640-i*22} ${360-i*11}z`,'#1d4ed8',`opacity="${.35+k*.6}"`)}
+ return s+`<svg x="220" y="110" width="200" height="140" viewBox="150 60 340 238" preserveAspectRatio="xMidYMid slice">${build(0)}</svg>`+P('M220 110L176 84V276L220 250zM420 110L464 84V276L420 250z','#ff6a00')},es:'Sin texto: solo la luz del terreno al fondo',en:'No copy',see:'Se abren las puertas y la cámara atraviesa el contenedor hasta el terreno.',cam:'Avance recto, de oscuro a claro.',how:'3D que pasa a imagen mientras está oscuro.'},
+{t:'La obra crece',a:34,b:54,art:m=>build(3)+(m?T(200,-62,'Jornada 046',34)+T(200,-34,'Estructura',22)+T(200,-8,'Datos de demostración',17):T(24,46,'Jornada 046',26)+T(24,70,'Estructura',17)+T(616,316,'Datos de demostración',14,'#fff','text-anchor="end"'))+(m?R(200,430,305,7,'#ffffff66')+R(200,430,115,7,'#ff6a00')+`<circle cx="315" cy="433" r="13" fill="#ff6a00"/>`:R(24,336,592,5,'#ffffff66')+R(24,336,222,5,'#ff6a00')+`<circle cx="246" cy="338" r="9" fill="#ff6a00"/>`),es:'Del terreno a la entrega',en:'From empty lot to handover',see:'Ocho imágenes de la misma calle se funden una en otra, de la jornada 001 a la 120.',cam:'Fija durante toda la escena.',how:'Imágenes. La línea de tiempo salta a cualquier fase.'},
+{t:'Elegir y entrar',a:54,b:62,art:()=>build(7)+R(184,162,272,50,'#ff6a00','opacity=".45"')+R(184,162,272,50,'none','stroke="#fff" stroke-width="3"')+[3,2,1].map((n,i)=>`<circle cx="410" cy="${137+i*50}" r="18" fill="${n==2?'#ff6a00':'#0c1017'}"/>`+T(410,143+i*50,n,17,n==2?'#160800':'#fff',M)).join(''),es:'Elige un piso',en:'Choose a floor',see:'Cada piso se ilumina. Al elegir el 2, la cámara se acerca y cruza la puerta.',cam:'Acercamiento y paso por el umbral.',how:'Tres botones sobre la imagen; al cruzar, 3D.'},
+{t:'El muro se mide',a:62,b:80,art:()=>room(0)+L(190,64,450,64,'#fff',2)+L(190,58,190,70,'#fff',2)+L(450,58,450,70,'#fff',2)+T(320,56,'12 ft',18,'#fff',M)+L(464,80,464,270,'#fff',2)+T(472,180,'8 ft',18)+T(320,164,'96 ft² × 4 muros',24,'#0f172a',M)+T(320,204,'384 ft²',38,'#0f172a',M)+P('M394 326l12-104h52l-8 104z','#f1f5f9','stroke="#ff6a00" stroke-width="3"')+T(424,284,'13',22,'#c2410c',M)+R(196,284,170,50,'#ff6a00')+T(281,316,'13 paneles',22,'#160800',M),es:'384 ft² de muro. 12 paneles colocados, 13 por comprar.',en:'384 sq ft of wall. 12 sheets installed, 13 to buy.',see:'Suben tres paneles por muro. El 13 queda apoyado: es el desperdicio. Medida bruta, sin descontar puerta ni ventana.',cam:'Altura de ojos, giro lento. «Explorar» permite rotar y cortar.',how:'3D. Muro y partida se iluminan mutuamente.'},
+{t:'Se organiza y se verifica',a:80,b:92,art:()=>room(1)+T(320,346,'Datos de demostración',14,'#160800',M)+[['Foto recibida','#3b82f6','M-9-5h5l2-3h5l2 3h5v12h-19z'],['Trabajo aprobado','#8b5cf6','M-8 0l5 6 11-12-3-2-8 9-3-3z'],['Pago por liberar','#64748b','M-8-8h16v16h-16zM-4-4v8h8v-8z']].map((a,i)=>R(226,96+i*58,188,46,'#0c1017')+`<circle cx="250" cy="${119+i*58}" r="15" fill="${a[1]}"/><g transform="translate(250 ${119+i*58})">${P(a[2],'#fff','fill-rule="evenodd"')}</g>`+T(274,125+i*58,a[0],15.5)).join(''),es:'Aprobar no es pagar. Cada paso queda registrado.',en:'Approval is not payment. Every step is recorded.',see:'Primero la cuadrilla y sus dependencias; luego 10.9 h estimadas contra 11.5 h reales de demostración; al final, evidencia, aprobación y pago.',cam:'Retrocede y muestra el cuarto terminado.',how:'3D con fichas de texto. El pago cambia en un paso posterior.'},
+{t:'Ahora, tu proyecto',a:92,b:100,art:()=>build(7)+E(307,186,26)+R(222,296,196,44,'#ff6a00','rx="5"')+T(320,324,'Cotiza tu proyecto',19,'#160800',M),es:'Cotiza tu proyecto',en:'Get a project estimate',see:'Al anochecer se encienden las luces y la E queda como letrero de la entrada.',cam:'Sale por la ventana y vuelve a la vista inicial.',how:'Imagen final. Enlace solo al cotizador del cliente por ahora.'}];
+const mob=[['110 -190 460 820','#0c1a3c','#24509e'],['95 -110 320 570','#dfe9f5','#0c1017'],['130 -160 380 677','#08142f','#08142f'],['180 -120 345 615','#3f8ad2','#5f6570'],['165 -130 310 552','#0d1b42','#1c2136'],['170 -130 345 615','#8b7355','#8d8f92'],['219 0 202 360','#f3efe7','#b98a5b'],['165 -110 310 552','#0d1b42','#1c2136']];
+const svg=(b,vb,l)=>`<svg viewBox="${vb}" role="img" aria-label="${l}">${b}</svg>`;
+nav.innerHTML=sc.map((s,i)=>`<a href="#e${i+1}" style="flex:${s.b-s.a} 1 0" aria-label="Escena ${i+1}: ${s.t}">${i+1}</a>`).join('');
+main.innerHTML=sc.map((s,i)=>`<section id="e${i+1}"><div class="in"><h2>${i+1}. ${s.t}</h2><p class="pct">Del ${s.a} al ${s.b} % del recorrido. Encuadre de escritorio y de móvil.</p><div class="art">${svg(s.art(),'0 0 640 360','Boceto de escritorio: '+s.t)}${svg(R(0,-300,640,301,mob[i][1])+R(0,359,640,400,mob[i][2])+s.art(1),mob[i][0],'Boceto móvil: '+s.t)}</div><p class="say">${s.es}<span lang="en">${s.en}</span></p><div class="txt"><div><h3>Se ve</h3><p>${s.see}</p></div><div><h3>Cámara</h3><p>${s.cam}</p></div><div><h3>Técnica</h3><p>${s.how}</p></div></div></div></section>`).join('');
+k.innerHTML=[['001','Terreno'],['012','Cimentación'],['028','Estructura, piso 1'],['046','Estructura completa'],['064','Paredes'],['082','Cubierta y vidrios'],['102','Instalaciones'],['120','Acabados']].map((a,i)=>`<div>${svg(build(i),'100 30 440 270',a[1])}<h3>Jornada ${a[0]}</h3><p>${a[1]}</p></div>`).join('');
+}
+</script>
+</body>
+</html>
