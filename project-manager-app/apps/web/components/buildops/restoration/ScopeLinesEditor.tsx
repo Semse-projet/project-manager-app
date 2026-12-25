@@ -159,7 +159,7 @@ export function ScopeLinesEditor({ lang, lines, onChange, errorFor, onBlurField,
                 <Select
                   id={`group-${l.id}`}
                   label={es ? "Grupo" : "Group"}
-                  className="min-h-11 text-[1rem] md:min-h-10 md:text-sm"
+                  className="min-h-11 text-[16px] md:min-h-10 md:text-sm"
                   value={l.group}
                   onChange={(e) => update(l.id, withGroup(l, e.target.value))}
                 >
@@ -193,7 +193,7 @@ export function ScopeLinesEditor({ lang, lines, onChange, errorFor, onBlurField,
                   label={es ? "Zona" : "Room"}
                   placeholder={es ? "Toda la obra" : "Whole job"}
                   maxLength={80}
-                  className="min-h-11 text-[1rem] md:min-h-10 md:text-sm"
+                  className="min-h-11 text-[16px] md:min-h-10 md:text-sm"
                   value={l.zone}
                   onChange={(e) => update(l.id, { zone: e.target.value })}
                 />
@@ -201,7 +201,7 @@ export function ScopeLinesEditor({ lang, lines, onChange, errorFor, onBlurField,
                   <Select
                     id={`work-${l.id}`}
                     label={es ? "Trabajo hecho" : "Finished work"}
-                    className="min-h-11 text-[1rem] md:min-h-10 md:text-sm"
+                    className="min-h-11 text-[16px] md:min-h-10 md:text-sm"
                     value={l.work}
                     onChange={(e) => update(l.id, { work: e.target.value as WorkState })}
                   >
@@ -262,7 +262,7 @@ function LineField({ line, field, label, inputMode, errorFor, onBlurField, updat
         id={id}
         label={label}
         inputMode={inputMode}
-        className="min-h-11 text-[1rem] md:min-h-10 md:text-sm"
+        className="min-h-11 text-[16px] md:min-h-10 md:text-sm"
         value={line[field]}
         error={errorFor(id)}
         onBlur={() => onBlurField(id)}
