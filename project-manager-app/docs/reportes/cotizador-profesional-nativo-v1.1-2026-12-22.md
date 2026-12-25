@@ -1,6 +1,6 @@
 # Cotizador profesional nativo v1.1 — reporte del 22-dic-2026
 
-Spec: `docs/specs/ui/professional-quote-native.spec.md` v1.1 (REVIEW). Rama local `feat/pro-quote-native`, creada desde `main` `30c2af00`. Sin subir, sin PR, sin desplegar. Datos ficticios en todas las pruebas.
+Spec: `docs/specs/ui/professional-quote-native.spec.md` v1.1 (REVIEW). Rama local `feat/pro-quote-native`, creada desde `main` `30c2af00`. Subida el 24-dic como PR en borrador; sin fusionar ni desplegar. Datos ficticios en todas las pruebas.
 
 ## 1. Resumen no técnico
 
@@ -181,10 +181,11 @@ Fuera de esta entrega: `apps/api/email.html` y `email.txt`, ya publicados en `ma
 | Puerta | Estado |
 | --- | --- |
 | Código | completo en local |
-| CI | no ejecutado: requiere subir la rama |
-| Integración con base real, compilación de producción y navegador | pasaron el 22-dic; **sin repetir el 23-dic** por memoria (ver sección 3) |
+| CI | se ejecuta en el PR en borrador; ver sus comprobaciones |
+| Integración con base real | 3 de 3 el 24-dic (ver sección 3) |
+| Compilación de producción y navegador | pasaron el 22-dic; **sin repetir** por memoria (ver sección 3) |
 | Documentación v1.1 | marcadores completados el 23-dic; falta la aprobación formal de una persona |
-| Permisos | probados con sesiones reales el 22-dic; sin repetir el 23-dic (necesita la base aislada) |
+| Permisos | probados en la API con sesiones reales el 24-dic; en navegador, solo el 22-dic |
 | Despliegue | no |
 | Activación | apagada (`SEMSE_PRO_QUOTE_ENABLED` y `SEMSE_PRO_QUOTE_WRITES` sin definir) |
 

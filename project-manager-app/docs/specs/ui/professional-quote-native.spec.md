@@ -26,7 +26,6 @@ related_files:
   - "packages/tools/src/core/restoration-service.ts"
   - "packages/tools/src/core/restoration-schedule.ts"
   - "packages/tools/src/core/restoration-crew.ts"
-  - "docs/specs/ui/two-quote-entrypoints.spec.md"
 related_tests:
   - "packages/tools/test/restoration-service.test.ts"
   - "packages/tools/test/restoration-plan-outcome.test.ts"
