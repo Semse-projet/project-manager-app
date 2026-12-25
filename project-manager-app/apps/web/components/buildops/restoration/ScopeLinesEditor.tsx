@@ -72,7 +72,7 @@ export function ScopeLinesEditor({ lang, lines, onChange, errorFor, onBlurField,
           ? "Una por fila: número, página, descripción, cantidad, unidad, grupo y estado. Opcionales al final: zona y trabajo hecho. Puedes copiar columnas de una hoja de cálculo."
           : "One per row: number, page, description, quantity, unit, group and status. Optional at the end: room and finished work. You can copy columns from a spreadsheet."}
         rows={6}
-        className="font-mono text-[1rem] md:text-sm"
+        className="font-mono text-[16px] md:text-sm"
         value={pasteText}
         onChange={(e) => setPasteText(e.target.value)}
       />
@@ -169,7 +169,7 @@ export function ScopeLinesEditor({ lang, lines, onChange, errorFor, onBlurField,
               <Select
                 id={`status-${l.id}`}
                 label={es ? "Estado" : "Status"}
-                className="min-h-11 text-[1rem] md:text-sm"
+                className="min-h-11 text-[16px] md:text-sm"
                 value={l.status}
                 onChange={(e) => update(l.id, { status: e.target.value as LineStatus })}
               >

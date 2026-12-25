@@ -277,7 +277,7 @@ export function RestorationEstimateScreen({ access, writes }: { access: Access; 
       label={label}
       hint={hint}
       inputMode="decimal"
-      className="min-h-11 text-[1rem] md:text-sm"
+      className="min-h-11 text-[16px] md:text-sm"
       value={crew[key]}
       error={show(key)}
       onBlur={() => blur(key)}
@@ -407,7 +407,7 @@ export function RestorationEstimateScreen({ access, writes }: { access: Access; 
                       id={`rate-${i}`}
                       label={es ? `Persona ${i + 1}` : `Person ${i + 1}`}
                       inputMode="decimal"
-                      className="min-h-11 text-[1rem] md:text-sm"
+                      className="min-h-11 text-[16px] md:text-sm"
                       value={r}
                       error={show(`rate-${i}`)}
                       onBlur={() => blur(`rate-${i}`)}
@@ -445,7 +445,7 @@ export function RestorationEstimateScreen({ access, writes }: { access: Access; 
               <Select
                 id="crewMethod"
                 label={es ? "Cómo se reparte la cuadrilla" : "How the crew is split"}
-                className="min-h-11 text-[1rem] md:text-sm"
+                className="min-h-11 text-[16px] md:text-sm"
                 value={crew.crewMethod}
                 aria-describedby="crewMethod-how"
                 onChange={(e) => setCrew({ ...crew, crewMethod: e.target.value as CrewMethod })}
@@ -554,11 +554,11 @@ export function RestorationEstimateScreen({ access, writes }: { access: Access; 
             ) : (
               <>
                 <div className="grid gap-3 md:grid-cols-2">
-                  <Input id="title" label={es ? "Nombre del plan" : "Plan name"} className="min-h-11 text-[1rem] md:text-sm" maxLength={200} value={plan.title} error={planTouched ? planErrors.title?.[lang] : undefined} onBlur={() => setPlanTouched(true)} onChange={(e) => setPlan({ ...plan, title: e.target.value })} />
-                  <Input id="clientName" label={es ? "Cliente" : "Client"} className="min-h-11 text-[1rem] md:text-sm" maxLength={200} value={plan.clientName} error={planErrors.clientName?.[lang]} onChange={(e) => setPlan({ ...plan, clientName: e.target.value })} />
-                  <Input id="location" label={es ? "Ubicación" : "Location"} className="min-h-11 text-[1rem] md:text-sm" maxLength={200} value={plan.location} error={planErrors.location?.[lang]} onChange={(e) => setPlan({ ...plan, location: e.target.value })} />
+                  <Input id="title" label={es ? "Nombre del plan" : "Plan name"} className="min-h-11 text-[16px] md:text-sm" maxLength={200} value={plan.title} error={planTouched ? planErrors.title?.[lang] : undefined} onBlur={() => setPlanTouched(true)} onChange={(e) => setPlan({ ...plan, title: e.target.value })} />
+                  <Input id="clientName" label={es ? "Cliente" : "Client"} className="min-h-11 text-[16px] md:text-sm" maxLength={200} value={plan.clientName} error={planErrors.clientName?.[lang]} onChange={(e) => setPlan({ ...plan, clientName: e.target.value })} />
+                  <Input id="location" label={es ? "Ubicación" : "Location"} className="min-h-11 text-[16px] md:text-sm" maxLength={200} value={plan.location} error={planErrors.location?.[lang]} onChange={(e) => setPlan({ ...plan, location: e.target.value })} />
                   <div className="md:col-span-2">
-                    <Textarea id="description" label={es ? "Notas" : "Notes"} rows={3} className="text-[1rem] md:text-sm" maxLength={2000} value={plan.description} error={planErrors.description?.[lang]} onChange={(e) => setPlan({ ...plan, description: e.target.value })} />
+                    <Textarea id="description" label={es ? "Notas" : "Notes"} rows={3} className="text-[16px] md:text-sm" maxLength={2000} value={plan.description} error={planErrors.description?.[lang]} onChange={(e) => setPlan({ ...plan, description: e.target.value })} />
                   </div>
                 </div>
 

@@ -310,7 +310,7 @@ function QuestionField({ lang, q, value, onAnswer }: { lang: Lang; q: Question; 
       : [["include", es ? "Incluir" : "Include"], ["exclude", es ? "Excluir" : "Exclude"], ["quote_separately", es ? "Cotizar aparte" : "Quote separately"]];
     return (
       <div className="grid gap-1">
-        <Select id={id} label={label} className="min-h-11 text-[1rem] md:text-sm" value={value} onChange={(e) => onAnswer(q.id, e.target.value)} aria-describedby={`${id}-why`}>
+        <Select id={id} label={label} className="min-h-11 text-[16px] md:text-sm" value={value} onChange={(e) => onAnswer(q.id, e.target.value)} aria-describedby={`${id}-why`}>
           <option value="">{es ? "Sin responder" : "Not answered"}</option>
           {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </Select>
@@ -330,7 +330,7 @@ function QuestionField({ lang, q, value, onAnswer }: { lang: Lang; q: Question; 
           : (es ? "Escribe las horas-persona con un número mayor que 0." : "Enter the person-hours as a number above 0."))
         : undefined}
       inputMode="decimal"
-      className="min-h-11 text-[1rem] md:text-sm"
+      className="min-h-11 text-[16px] md:text-sm"
       value={value}
       onChange={(e) => onAnswer(q.id, e.target.value)}
     />
