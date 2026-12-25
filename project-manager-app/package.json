@@ -129,6 +129,9 @@
     "typescript": "^5.8.2"
   },
   "pnpm": {
+    "patchedDependencies": {
+      "next@15.5.29": "patches/next@15.5.29.patch"
+    },
     "overrides": {
       "@babel/core": "7.29.6",
       "@types/express": "4.17.21",

@@ -26,6 +26,12 @@ export async function PUT(
 
     const contentType = request.headers.get("content-type") ?? "application/octet-stream";
     const body = await request.arrayBuffer();
+    // Next hands over at most 10 MB of a body after the middleware and drops the rest without an error.
+    // Storing that would keep a damaged file and call it a success.
+    const declared = Number(request.headers.get("content-length") ?? Number.NaN);
+    if (Number.isFinite(declared) && declared !== body.byteLength) {
+      return NextResponse.json({ error: { status: 413, message: "The file did not arrive complete; nothing was stored" } }, { status: 413 });
+    }
     const authorizedHeaders = await buildAuthorizedHeaders(config);
 
     const apiRes = await fetch(`${config.apiBaseUrl}/v1/uploads/files/${encodeURIComponent(keyStr)}`, {
