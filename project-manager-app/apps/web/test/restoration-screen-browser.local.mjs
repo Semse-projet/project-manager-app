@@ -117,6 +117,12 @@ function checkOrder(plan, before, after, room) {
 }
 const watch = (page, label, errors) => page.on("pageerror", (e) => { errors.push(`${label}: ${e.message}`); console.log(`  PAGE ERROR (${label}) after: ${lastStep} | ${e.message.slice(0, 400).replace(/\s+/g, " ")}`); });
 
+/** Opens a page and waits until Next has moved the streamed content into place: until then a hidden copy (id "S:…") is also in the document. */
+async function open(page, path, options = {}) {
+  await page.goto(APP + path, { timeout: 60000, ...options });
+  await page.waitForFunction(() => !document.querySelector('[hidden][id^="S:"]'), undefined, { timeout: 30000 });
+}
+
 let browser, api, web;
 const errors = [];
 try {
@@ -150,8 +156,9 @@ try {
   await login(consult, "pro");
   const c = await consult.newPage();
   watch(c, "consultation", errors);
-  await c.goto(APP + "/buildops/restoration", { timeout: 60000 });
+  await open(c, "/buildops/restoration");
   await c.getByText("Modo consulta", { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await c.getByText("Modo consulta", { exact: true }).count(), 1, "the screen is drawn once");
   assert.equal(await c.locator('input[type="file"]').count(), 0);
   for (const route of ["plans", "scan"]) assert.equal((await consult.request.post(`${APP}/api/semse/tools/restoration/${route}`, { data: {} })).status(), 404, route);
   await consult.close();
@@ -195,7 +202,7 @@ try {
   assert.match(await entryClient.text(), /client estimate/);
   const cp = await client.newPage();
   watch(cp, "client", errors);
-  await cp.goto(APP + "/buildops/restoration", { timeout: 60000 });
+  await open(cp, "/buildops/restoration");
   await cp.getByText(/Esta herramienta es para profesionales|This tool is for professionals/).waitFor({ timeout: 30000 });
   const refused = await client.request.post(APP + "/api/semse/tools/restoration/estimate", { data: {} });
   assert.ok([403, 404].includes(refused.status()), `${refused.status()} ${(await refused.text()).slice(0, 300)}`);
@@ -207,7 +214,7 @@ try {
   await login(ctx, "pro");
   const p = await ctx.newPage();
   watch(p, "desktop", errors);
-  await p.goto(APP + "/cotizador/profesional?lang=es", { timeout: 60000 });
+  await open(p, "/cotizador/profesional?lang=es");
   assert.equal(new URL(p.url()).pathname, "/buildops/restoration");
   await p.getByText("Todavía no hay partidas").waitFor({ timeout: 30000 });
   await p.screenshot({ path: join(shots, "1-empty.png"), fullPage: true });
@@ -311,7 +318,7 @@ try {
   await p.getByText("Fictitious restoration plan").first().waitFor({ timeout: 60000 });
   step("saved in the real database as a draft without internal costs, with its PDF, and it opens in BuildOps");
 
-  await p.goto(APP + "/cotizador/profesional?lang=en", { timeout: 60000, waitUntil: "domcontentloaded" });
+  await open(p, "/cotizador/profesional?lang=en", { waitUntil: "domcontentloaded" });
   await p.getByRole("heading", { level: 1, name: "Restoration estimate" }).waitFor({ timeout: 30000 });
   const unfocused = [];
   for (let i = 0; i < 40; i++) {
@@ -340,7 +347,7 @@ try {
   await login(phone, "pro");
   const m = await phone.newPage();
   watch(m, "phone", errors);
-  await m.goto(APP + "/cotizador/profesional?lang=es", { timeout: 60000 });
+  await open(m, "/cotizador/profesional?lang=es");
   await m.getByRole("button", { name: "Pegar partidas" }).tap();
   await m.locator("#scope-csv").fill("1,1,Pintura ficticia,1500,SF,wall_paint,included,Cocina\n2,1,Zócalo ficticio,120,LF,baseboard,included,Cocina\n3,1,Sellado ficticio,120,LF,trim_finish,included,Cocina");
   await m.getByRole("button", { name: "Agregar partidas" }).tap();
