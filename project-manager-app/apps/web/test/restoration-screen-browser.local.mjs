@@ -118,7 +118,7 @@ function checkOrder(plan, before, after, room) {
 }
 /** Server errors are printed with their answer, so an intermittent one leaves its reason in the log. */
 const watchApi = (page) => page.on("response", async (r) => { if (r.status() >= 500) console.log(`  SERVER ${r.status()} ${r.request().method()} ${new URL(r.url()).pathname} ${(await r.text().catch(() => "")).slice(0, 300)}`); });
-const watch = (page, label, errors) => watchApi(page) && page.on("pageerror", (e) => { errors.push(`${label}: ${e.message}`); console.log(`  PAGE ERROR (${label}) after: ${lastStep} | ${e.message.slice(0, 400).replace(/\s+/g, " ")}`); });
+const watch = (page, label, errors) => watchApi(page) && page.on("pageerror", (e) => { errors.push(`${label}: ${e.message}`); console.log(`  PAGE ERROR (${label}) at ${page.url()} after: ${lastStep} | ${e.message.slice(0, 400).replace(/\s+/g, " ")}`); });
 
 /** Opens a page and waits until Next has moved the streamed content into place: until then a hidden copy (id "S:…") is also in the document. */
 async function open(page, path, options = {}) {
