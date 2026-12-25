@@ -42,3 +42,10 @@ regexes = [
   # fixture de T-01 en un commit anterior de la rama (ya sustituido por randomUUID)
   '''^ephemeral-t01-test-signing-secret-$''',
 ]
+
+# Triage 2026-12-25 (secret-scan de #1334): clave del catálogo de rendimientos
+# (aislante R13), no una credencial. Valor exacto y sin `paths`, como arriba.
+[[allowlists]]
+description = "clave de catálogo insulation_r13"
+regexTarget = "secret"
+regexes = ['''^insulation_r13$''']
