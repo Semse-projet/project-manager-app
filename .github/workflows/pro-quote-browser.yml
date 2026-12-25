@@ -101,9 +101,15 @@ jobs:
           SHOTS: ${{ runner.temp }}/pro-quote-shots
         run: |
           set -euo pipefail
-          node apps/web/test/restoration-screen-browser.local.mjs "$SHOTS" 2>&1 | tee "$RUNNER_TEMP/pro-quote.log"
-          # El script admite releer el PDF si el equipo va lento; aquí debe salir a la primera.
-          grep -q 'STEPS PASSED (server reads repeated: 0)' "$RUNNER_TEMP/pro-quote.log"
+          # Varias pasadas: un fallo intermitente no se ve en una sola. El script
+          # admite releer el PDF si el equipo va lento; aquí debe salir a la primera.
+          failed=0
+          for n in 1 2 3 4; do
+            echo "== pasada $n"
+            node apps/web/test/restoration-screen-browser.local.mjs "$SHOTS" 2>&1 | tee "$RUNNER_TEMP/pro-quote-$n.log" || failed=1
+            grep -q 'STEPS PASSED (server reads repeated: 0)' "$RUNNER_TEMP/pro-quote-$n.log" || failed=1
+          done
+          exit "$failed"
 
       - name: Upload screenshots (fictitious data only)
         if: always()

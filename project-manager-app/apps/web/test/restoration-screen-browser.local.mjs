@@ -104,6 +104,7 @@ async function readPdf(page, done) {
   await ok.or(failed).first().waitFor({ timeout: 240000 });
   if (await ok.count()) return;
   ocrRetries++;
+  for (const l of api.log().split("\n").filter((x) => /"statusCode":5|"level":(50|"error")|\bERROR\b/.test(x)).slice(-6)) console.log("  api:", l.slice(0, 500));
   console.log("  the server read failed once on this machine; reading again");
   await page.getByRole("button", { name: /Leer partidas|Volver a leer/ }).first().click();
   await ok.waitFor({ timeout: 240000 });
@@ -115,7 +116,9 @@ function checkOrder(plan, before, after, room) {
   assert.ok(days(before).length && days(after).length, `${before} and ${after} are planned in ${room}`);
   assert.ok(Math.min(...days(after)) >= Math.max(...days(before)), `${room}: ${after} on day ${Math.min(...days(after))}, ${before} until day ${Math.max(...days(before))}`);
 }
-const watch = (page, label, errors) => page.on("pageerror", (e) => { errors.push(`${label}: ${e.message}`); console.log(`  PAGE ERROR (${label}) after: ${lastStep} | ${e.message.slice(0, 400).replace(/\s+/g, " ")}`); });
+/** Server errors are printed with their answer, so an intermittent one leaves its reason in the log. */
+const watchApi = (page) => page.on("response", async (r) => { if (r.status() >= 500) console.log(`  SERVER ${r.status()} ${r.request().method()} ${new URL(r.url()).pathname} ${(await r.text().catch(() => "")).slice(0, 300)}`); });
+const watch = (page, label, errors) => watchApi(page) && page.on("pageerror", (e) => { errors.push(`${label}: ${e.message}`); console.log(`  PAGE ERROR (${label}) after: ${lastStep} | ${e.message.slice(0, 400).replace(/\s+/g, " ")}`); });
 
 /** Opens a page and waits until Next has moved the streamed content into place: until then a hidden copy (id "S:…") is also in the document. */
 async function open(page, path, options = {}) {
