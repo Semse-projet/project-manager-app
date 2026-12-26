@@ -1,0 +1,73 @@
+name: Container Images
+
+# Construye las cuatro imágenes de producción y no publica ninguna. En las web
+# comprueba que Next lleva el parche; en la de la API lee un PDF ficticio con
+# el código compilado y el Tesseract de Alpine, sin red y como usuario `node`.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "project-manager-app/Dockerfile*"
+      - "project-manager-app/.dockerignore"
+      - "project-manager-app/.npmrc"
+      - "project-manager-app/package.json"
+      - "project-manager-app/pnpm-lock.yaml"
+      - "project-manager-app/pnpm-workspace.yaml"
+      - "project-manager-app/patches/**"
+      - "project-manager-app/scripts/docker/**"
+      - "project-manager-app/apps/api/src/modules/restoration-estimate/**"
+      - "project-manager-app/apps/api/test/scan-in-image.mjs"
+      - "project-manager-app/apps/api/test/fixtures/fictitious-scope.pdf"
+      - ".github/workflows/container-images.yml"
+
+concurrency:
+  group: container-images-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: project-manager-app
+
+jobs:
+  image:
+    name: image (${{ matrix.file }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { file: Dockerfile, check: next }
+          - { file: Dockerfile.web, check: next }
+          - { file: Dockerfile.api, check: scan }
+          - { file: Dockerfile.worker, check: none }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: |
+          docker build --progress=plain -f "${{ matrix.file }}" -t semse-check .
+          docker image ls semse-check
+
+      - name: Next in the image waits for the request body
+        if: matrix.check == 'next'
+        run: |
+          docker run --rm --network none semse-check node -e '
+            const file = require.resolve("next/dist/server/next-server.js", { paths: ["/app/apps/web", "/app"] });
+            const calls = require("node:fs").readFileSync(file, "utf8").match(/(await )?requestData\.body\.finalize\(\)/g) ?? [];
+            console.log(file, calls);
+            process.exit(calls.length > 0 && calls.every((c) => c.startsWith("await ")) ? 0 : 1);
+          '
+
+      - name: The API image reads a fictitious PDF
+        if: matrix.check == 'scan'
+        run: |
+          docker run --rm --network none semse-check sh -c 'id -un; tesseract --version 2>&1 | head -1; tesseract --list-langs'
+          docker run --rm --network none -v "$PWD/apps/api/test:/check:ro" semse-check node /check/scan-in-image.mjs
