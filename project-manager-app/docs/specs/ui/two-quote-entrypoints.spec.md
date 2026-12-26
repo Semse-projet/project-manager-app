@@ -20,7 +20,7 @@ related_tests: []
 related_endpoints: []
 related_events: []
 related_agents: []
-last_verified: ""
+last_verified: "2026-12-26"
 ---
 
 # Dos cotizadores y una entrada pública
