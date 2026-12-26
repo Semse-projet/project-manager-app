@@ -57,13 +57,17 @@ function createController() {
       calls.push({ method: "detailRun", input });
       return { id: String(input.runId ?? "run_1"), tenantId: String(input.tenantId ?? "tenant_1") };
     },
+    workerDetail(input: Record<string, unknown>) {
+      calls.push({ method: "workerDetail", input });
+      return { id: String(input.runId ?? "run_1"), tenantId: String(input.tenantId ?? "tenant_1") };
+    },
     create(input: Record<string, unknown>) {
       calls.push({ method: "createRun", input });
       return { id: "run_2", tenantId: String(input.tenantId ?? "tenant_1"), agentType: String(input.agentType ?? "project-copilot") };
     },
     claim(input: Record<string, unknown>) {
       calls.push({ method: "claim", input });
-      return { id: "run_3", claimed: true };
+      return { id: "run_3", tenantId: String(input.tenantId), workerId: String(input.workerId), attempts: 1, claimed: true };
     },
     reclaimStale(input: Record<string, unknown>) {
       calls.push({ method: "reclaimStale", input });
@@ -213,15 +217,15 @@ test("agents controller declares permissions and wraps representative payloads",
     ["getThread", "agents:run:create"],
     ["listRuns", "agents:run:create"],
     ["detail", "agents:run:create"],
-    ["workerDetail", "agents:run:worker"],
+    ["workerDetail", "agents:run:claim"],
     ["createRun", "agents:run:create"],
-    ["claim", "agents:run:worker"],
-    ["reclaimStale", "agents:run:worker"],
+    ["claim", "agents:run:claim"],
+    ["reclaimStale", "agents:run:claim"],
     ["retry", "agents:run:retry"],
-    ["start", "agents:run:manage"],
-    ["heartbeat", "agents:run:worker"],
-    ["complete", "agents:run:manage"],
-    ["fail", "agents:run:manage"],
+    ["start", "agents:run:execute"],
+    ["heartbeat", "agents:run:execute"],
+    ["complete", "agents:run:execute"],
+    ["fail", "agents:run:execute"],
     ["listPlans", "agents:run:create"],
     ["getPlan", "agents:run:create"],
     ["approvePlan", "agents:run:create"],
@@ -263,8 +267,16 @@ test("agents controller declares permissions and wraps representative payloads",
     triggerType: "manual",
     inputSummary: "summary",
   });
-  const worker = await controller.workerDetail(actor as never, "run_1");
-  const claimed = await controller.claim(actor as never, { workerId: "worker_1" });
+  await assert.rejects(() => controller.workerDetail(actor as never, "run_1"),
+    (error: any) => error?.getStatus?.() === 403);
+  const runnerActor = {
+    ...actor, authContext: {
+      ...actor.authContext,
+      roles: ["OPS_ADMIN", "AGENT_RUNNER"],
+    },
+  };
+  const worker = await controller.workerDetail(runnerActor as never, "run_1");
+  const claimed = await controller.claim(runnerActor as never, { workerId: "worker_1" });
   const retried = await controller.retry(actor as never, "run_1");
   const planTemplates = await controller.listPlanTemplates(actor as never, "field");
 

@@ -57,6 +57,8 @@ export default function LoginScreen({ navigation }: Props) {
         onChangeText={setPassword}
         placeholder="Contraseña"
         placeholderTextColor={theme.colors.faint}
+        autoCapitalize="none"
+        autoCorrect={false}
         secureTextEntry
         autoComplete="password"
       />

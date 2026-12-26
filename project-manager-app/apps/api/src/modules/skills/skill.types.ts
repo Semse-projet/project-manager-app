@@ -3,7 +3,7 @@ export type SkillState = "active" | "stale" | "archived";
 export type SkillFrontmatter = {
   name: string;
   description: string;
-  version: string;
+  version?: string;
   author?: string;
   metadata?: {
     semse?: {
@@ -11,6 +11,7 @@ export type SkillFrontmatter = {
       intents?: string[];
       related_skills?: string[];
       platforms?: string[];
+      agents?: string[];
     };
   };
 };
@@ -22,6 +23,7 @@ export type LoadedSkill = {
   tags: string[];
   intents: string[];
   relatedSkills: string[];
+  agents: string[];
   body: string;
   filePath: string;
   state: SkillState;
@@ -30,5 +32,5 @@ export type LoadedSkill = {
 export type SkillMatchResult = {
   skill: LoadedSkill;
   score: number;
-  matchedBy: "intent" | "tag" | "keyword";
+  matchedBy: "intent" | "agent" | "tag" | "keyword";
 };

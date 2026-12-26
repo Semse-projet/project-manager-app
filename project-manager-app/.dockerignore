@@ -13,6 +13,7 @@ dist
 **/.next
 coverage
 **/coverage
+!apps/web/app/api/**/coverage
 
 # Dev/test artifacts
 test-results

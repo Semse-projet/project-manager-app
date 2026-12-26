@@ -1,3 +1,4 @@
+import { isRestrictedTenant } from "../../common/tenant-capability.js";
 import { Injectable } from "@nestjs/common";
 import { agentCatalog } from "@semse/agents";
 import { type AgentRunRecord } from "../../common/domain-store.js";
@@ -33,6 +34,12 @@ export class AgentTriggerRouter {
     const runtimeTriggers = event.triggers.filter((trigger): trigger is AgentRunRecord["agentType"] =>
       runtimeAgentTypes.has(trigger as AgentRunRecord["agentType"])
     );
+
+    // T-02 (S7): los eventos de un tenant restringido no disparan agentes. Se omite sin
+    // lanzar para no reintentar el evento; el repositorio también lo bloquea.
+    if (runtimeTriggers.length > 0 && isRestrictedTenant(context.tenantId)) {
+      return [];
+    }
 
     const runs = [];
     for (const agentType of runtimeTriggers) {

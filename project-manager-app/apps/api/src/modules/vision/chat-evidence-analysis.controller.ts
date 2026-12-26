@@ -5,6 +5,7 @@ import { RequirePermissions } from "../../common/permissions.decorator.js";
 import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { ChatEvidenceAnalysisService } from "./chat-evidence-analysis.service.js";
+import { RateLimitTier } from "../../common/rate-limit-tiers.js";
 
 const SAFE_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 
@@ -13,6 +14,7 @@ const SAFE_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
  * «Analizar con visión» del chat; el actor sale SOLO del contexto autenticado.
  */
 @Controller("v1/prometeo/chat-evidence")
+@RateLimitTier("ai")
 export class ChatEvidenceAnalysisController {
   constructor(private readonly analysis: ChatEvidenceAnalysisService) {}
 

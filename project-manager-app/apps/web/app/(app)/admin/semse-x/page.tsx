@@ -334,7 +334,7 @@ export default function SemseXPage() {
               <p style={{ fontSize: 8, fontWeight: 900, color: "#334155", textTransform: "uppercase", marginBottom: 4 }}>Tasa de Éxito</p>
               <p style={{ fontSize: 20, fontWeight: 900, color: successRate === 100 ? "var(--ok)" : "#fbbf24", margin: 0 }}>{successRate}%</p>
             </div>
-            {ctx && (
+            {ctx?.payments && (
               <div>
                 <p style={{ fontSize: 8, fontWeight: 900, color: "#334155", textTransform: "uppercase", marginBottom: 4 }}>Escrow Global</p>
                 <p style={{ fontSize: 20, fontWeight: 900, color: "#a78bfa", margin: 0 }}>${ctx.payments.escrowFunded.toLocaleString()}</p>
@@ -763,24 +763,24 @@ export default function SemseXPage() {
                   </div>
 
                   {ctx && [
-                    {
+                    ...(ctx.disputes ? [{
                       label: "Disputas Abiertas",
                       val: ctx.disputes.open,
                       level: ctx.disputes.open > 2 ? "CRÍTICO" : ctx.disputes.open > 0 ? "ELEVADO" : "NOMINAL",
                       color: ctx.disputes.open > 2 ? "#f87171" : ctx.disputes.open > 0 ? "#fbbf24" : "var(--ok)",
-                    },
-                    {
+                    }] : []),
+                    ...(ctx.milestones ? [{
                       label: "Hitos por Aprobar",
                       val: ctx.milestones.pendingApproval,
                       level: ctx.milestones.pendingApproval > 3 ? "ELEVADO" : "NOMINAL",
                       color: ctx.milestones.pendingApproval > 3 ? "#fbbf24" : "var(--ok)",
-                    },
-                    {
+                    }] : []),
+                    ...(ctx.evidences ? [{
                       label: "Evidencias Pendientes",
                       val: ctx.evidences.pendingReview,
                       level: ctx.evidences.pendingReview > 5 ? "ELEVADO" : "NOMINAL",
                       color: ctx.evidences.pendingReview > 5 ? "#fbbf24" : "var(--ok)",
-                    },
+                    }] : []),
                     {
                       label: "Worker Status",
                       val: ctx.systemHealth.worker === "ok" ? "ONLINE" : "DEGRADADO",

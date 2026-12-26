@@ -3,9 +3,19 @@ import * as fs from "fs";
 import * as path from "path";
 import type { LoadedSkill, SkillFrontmatter } from "./skill.types.js";
 
-const SKILLS_DIR = path.resolve(process.cwd(), "skills");
 const EXCLUDED_DIRS = new Set([".git", ".archive", ".hub"]);
 const MAX_BODY_CHARS = 4_000;
+
+function resolveSkillsDir(): string {
+  const configured = process.env.SEMSE_SKILLS_DIR?.trim();
+  const candidates = [
+    configured ? path.resolve(configured) : null,
+    path.resolve(process.cwd(), "skills"),
+    path.resolve(process.cwd(), "apps/api/skills"),
+  ].filter((candidate): candidate is string => Boolean(candidate));
+
+  return candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates[0]!;
+}
 
 @Injectable()
 export class SkillLoaderService implements OnModuleInit {
@@ -29,19 +39,20 @@ export class SkillLoaderService implements OnModuleInit {
   }
 
   reload(): void {
-    if (!fs.existsSync(SKILLS_DIR)) {
-      this.logger.warn(`[skills] directory not found: ${SKILLS_DIR}`);
+    const skillsDir = resolveSkillsDir();
+    if (!fs.existsSync(skillsDir)) {
+      this.logger.warn(`[skills] directory not found: ${skillsDir}`);
       return;
     }
 
     const loaded: LoadedSkill[] = [];
-    const entries = fs.readdirSync(SKILLS_DIR, { withFileTypes: true });
+    const entries = fs.readdirSync(skillsDir, { withFileTypes: true });
 
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       if (EXCLUDED_DIRS.has(entry.name)) continue;
 
-      const skillFile = path.join(SKILLS_DIR, entry.name, "SKILL.md");
+      const skillFile = path.join(skillsDir, entry.name, "SKILL.md");
       if (!fs.existsSync(skillFile)) continue;
 
       try {
@@ -56,7 +67,7 @@ export class SkillLoaderService implements OnModuleInit {
     this.skills.clear();
     for (const s of loaded) this.skills.set(s.name, s);
     this.lastLoadAt = Date.now();
-    this.logger.log(`[skills] loaded ${this.skills.size} skills from ${SKILLS_DIR}`);
+    this.logger.log(`[skills] loaded ${this.skills.size} skills from ${skillsDir}`);
   }
 
   private maybeReload(): void {
@@ -75,6 +86,7 @@ export class SkillLoaderService implements OnModuleInit {
       tags: semse.tags ?? [],
       intents: semse.intents ?? [],
       relatedSkills: semse.related_skills ?? [],
+      agents: semse.agents ?? [],
       body: body.trim().slice(0, MAX_BODY_CHARS),
       filePath,
       state: "active",
@@ -100,48 +112,46 @@ export class SkillLoaderService implements OnModuleInit {
     }
   }
 
-  // Minimal YAML parser for skill frontmatter (avoids yaml package dep)
+  // Minimal indentation-aware YAML parser for the subset used by SKILL.md.
   private simpleYamlParse(yaml: string): Record<string, unknown> {
     const result: Record<string, unknown> = {};
-    const lines = yaml.split("\n");
-    let i = 0;
+    const stack: Array<{ indent: number; value: Record<string, unknown> }> = [
+      { indent: -1, value: result },
+    ];
 
-    while (i < lines.length) {
-      const line = lines[i]!;
-      if (!line.trim() || line.trim().startsWith("#")) { i++; continue; }
+    for (const line of yaml.split("\n")) {
+      if (!line.trim() || line.trim().startsWith("#")) continue;
 
-      const colonIdx = line.indexOf(":");
-      if (colonIdx === -1) { i++; continue; }
+      const indent = line.match(/^\s*/)?.[0].replace(/\t/g, "  ").length ?? 0;
+      const content = line.trim();
+      const colonIdx = content.indexOf(":");
+      if (colonIdx === -1) continue;
 
-      const key = line.slice(0, colonIdx).trim();
-      const rawVal = line.slice(colonIdx + 1).trim();
-
-      if (rawVal === "" || rawVal === "|" || rawVal === ">") {
-        // Block scalar or nested object — parse nested
-        const nested: Record<string, unknown> = {};
-        i++;
-        while (i < lines.length && (lines[i]!.startsWith("  ") || lines[i]!.startsWith("\t"))) {
-          const innerLine = lines[i]!;
-          const innerColon = innerLine.indexOf(":");
-          if (innerColon !== -1) {
-            const innerKey = innerLine.slice(0, innerColon).trim();
-            const innerVal = innerLine.slice(innerColon + 1).trim();
-            if (innerVal.startsWith("[")) {
-              nested[innerKey] = innerVal.slice(1, -1).split(",").map((v) => v.trim().replace(/^['"]|['"]$/g, "")).filter(Boolean);
-            } else {
-              nested[innerKey] = innerVal.replace(/^['"]|['"]$/g, "");
-            }
-          }
-          i++;
-        }
-        result[key] = nested;
-      } else if (rawVal.startsWith("[")) {
-        result[key] = rawVal.slice(1, -1).split(",").map((v) => v.trim().replace(/^['"]|['"]$/g, "")).filter(Boolean);
-        i++;
-      } else {
-        result[key] = rawVal.replace(/^['"]|['"]$/g, "");
-        i++;
+      while (stack.length > 1 && stack[stack.length - 1]!.indent >= indent) {
+        stack.pop();
       }
+
+      const parent = stack[stack.length - 1]!.value;
+      const key = content.slice(0, colonIdx).trim();
+      const rawValue = content.slice(colonIdx + 1).trim();
+
+      if (!rawValue) {
+        const nested: Record<string, unknown> = {};
+        parent[key] = nested;
+        stack.push({ indent, value: nested });
+        continue;
+      }
+
+      if (rawValue.startsWith("[") && rawValue.endsWith("]")) {
+        parent[key] = rawValue
+          .slice(1, -1)
+          .split(",")
+          .map((value) => value.trim().replace(/^['"]|['"]$/g, ""))
+          .filter(Boolean);
+        continue;
+      }
+
+      parent[key] = rawValue.replace(/^['"]|['"]$/g, "");
     }
 
     return result;

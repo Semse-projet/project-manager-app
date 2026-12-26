@@ -49,7 +49,7 @@ export const agentActionSchema = z.object({
   toolCall: z
     .object({
       toolName: z.string(),
-      payload: z.record(z.unknown()),
+      payload: z.record(z.string(), z.unknown()),
     })
     .optional(),
   expectedOutcome: z.string(),

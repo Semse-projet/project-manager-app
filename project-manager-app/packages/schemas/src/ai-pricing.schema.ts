@@ -27,7 +27,7 @@ export const createAiModelPriceSchema = z
       message: "pricingSchemaVersion no soportada",
     }).default(1),
     /** Validado contra el esquema de su `pricingSchemaVersion` (v1: vacío). */
-    metadataJson: z.record(z.unknown()).default({}),
+    metadataJson: z.record(z.string(), z.unknown()).default({}),
     /** Fuente oficial del proveedor (página/documentación de precios). */
     sourceUrl: z.string().url().refine((u) => u.startsWith("https://"), { message: "sourceUrl debe ser https" }),
     sourcePublishedAt: isoDate.nullable().optional(),

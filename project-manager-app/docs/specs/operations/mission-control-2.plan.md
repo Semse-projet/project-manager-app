@@ -125,6 +125,12 @@ date: "2026-07-31"
 
 ### Fase F — Producción
 
+- Preflight de solo lectura reproducible con `scripts/mission-control-preflight.mjs`:
+  GET health, auth/me, runbooks y exceptions; sesión OPS_ADMIN de
+  `tenant_default`, sin crear sesiones ni targets, sin POST ni cambios de flags.
+  HTTPS obligatorio salvo loopback local; no seguir redirects con credenciales;
+  salida limitada a estados y conteos, sin tokens ni payloads operativos.
+  Un preflight satisfactorio no cierra canary, aislamiento ni idempotencia.
 - Deploy terminal API/Web/Worker/Vision.
 - Confirmar migration, health y logs.
 - Configurar flags default-off y allowlist `tenant_default`.

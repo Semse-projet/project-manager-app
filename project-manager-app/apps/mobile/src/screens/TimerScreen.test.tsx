@@ -157,3 +157,14 @@ it('dismissing the primer with "Ahora no" never requests permissions', async () 
   expect(requestProximityPermissions).not.toHaveBeenCalled();
   expect(markProximityPrimerSeen).not.toHaveBeenCalled();
 });
+
+it("shows a session the server rejected as «No sincronizada» instead of hiding it", async () => {
+  const { loadLocalHistory } = jest.requireMock("../timer/localTimer") as { loadLocalHistory: jest.Mock };
+  loadLocalHistory.mockResolvedValue([
+    { id: "local-timer-9", status: "completed", purpose: "personal", startedAt: "2026-12-09T10:00:00.000Z", endedAt: "2026-12-09T10:00:30.000Z", durationMinutes: 0, localSyncRejectedAt: "2026-12-09T10:01:00.000Z", localSyncRejectReason: "too short" },
+  ]);
+  await render(<TimerScreen />);
+  await waitFor(() => expect(screen.getByText("No sincronizada")).toBeTruthy());
+  expect(screen.getByText(/quedaron solo en este teléfono/)).toBeTruthy();
+  loadLocalHistory.mockResolvedValue([]);
+});

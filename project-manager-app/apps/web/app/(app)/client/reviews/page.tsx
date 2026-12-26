@@ -1,10 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import Link from "next/link";
 import { Star, ChevronDown, MessageSquare, Inbox } from "lucide-react";
 import { EmptyState, ErrorState, HtmlInCanvasPanel } from "@semse/ui";
 import { ClientPageHeader } from "../../../components/client/ClientPageHeader";
-import { fetchRatings, type RatingListItem } from "../../../semse-api";
+import { fetchJobs, fetchRatings, type JobRecordView, type RatingListItem } from "../../../semse-api";
+import { RetryButton } from "../../../components/feedback/ActionErrorBanner";
+import { StarRatingDisplay } from "../../../components/feedback/StarRating";
 import { NotificationBanner } from "../../../components/notifications/NotificationBanner";
 
 type ReviewRow = {
@@ -17,16 +20,6 @@ type ReviewRow = {
   dateRaw: string;
   direction: "given" | "received";
 };
-
-function StarRating({ rating, size = 14 }: { rating: number; size?: number }) {
-  return (
-    <div style={{ display: "flex", gap: "2px" }}>
-      {[1, 2, 3, 4, 5].map((i) => (
-        <Star key={i} size={size} fill={i <= rating ? "#fbbf24" : "none"} color={i <= rating ? "#fbbf24" : "var(--border)"} />
-      ))}
-    </div>
-  );
-}
 
 function displayNameFromEmail(email?: string) {
   if (!email) return "Usuario";
@@ -74,19 +67,36 @@ export default function ClientReviewsPage() {
   const [reviews, setReviews] = useState<ReviewRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [pendingJobs, setPendingJobs] = useState<Array<{ id: string; title: string }>>([]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      // Los trabajos solo sirven para saber qué falta calificar; si fallan, las reseñas se muestran igual.
+      const [payload, jobs] = await Promise.all([fetchRatings(), fetchJobs().catch(() => [] as JobRecordView[])]);
+      const rows = toReviewRows(payload);
+      const ratedJobIds = new Set(
+        payload.items
+          .filter((item) => payload.actorUserId !== null && item.fromUser.id === payload.actorUserId)
+          .map((item) => item.jobId),
+      );
+      setReviews(rows);
+      setPendingJobs(
+        (Array.isArray(jobs) ? jobs : [])
+          .filter((job) => job.status === "completed" && !ratedJobIds.has(job.id))
+          .map((job) => ({ id: job.id, title: job.title?.trim() || "Trabajo sin título" })),
+      );
+    } catch {
+      setError("No se pudieron cargar tus reseñas. Revisa tu conexión e inténtalo de nuevo.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    (async () => {
-      try {
-        const payload = await fetchRatings();
-        setReviews(toReviewRows(payload));
-      } catch (caught) {
-        setError(caught instanceof Error ? caught.message : "No se pudieron cargar las reseñas.");
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
+    void load();
+  }, [load]);
 
   const givenReviews = useMemo(
     () => reviews.filter((item) => item.direction === "given"),
@@ -109,7 +119,7 @@ export default function ClientReviewsPage() {
     ? "Calificaciones que dejaste a profesionales después de cerrar trabajos."
     : "Calificaciones que otros actores te dejaron a ti dentro del flujo real.";
 
-  const card: React.CSSProperties = {
+  const card: CSSProperties = {
     background: "var(--surface)",
     border: "1px solid var(--border)",
     borderRadius: "12px",
@@ -133,8 +143,8 @@ export default function ClientReviewsPage() {
           ))}
         </div>
       ) : error ? (
-        <ErrorState message={error} />
-      ) : reviews.length === 0 ? (
+        <ErrorState message={error} action={<RetryButton onRetry={() => void load()} />} />
+      ) : reviews.length === 0 && pendingJobs.length === 0 ? (
         <EmptyState
           title="Aún no hay reseñas reales en tu historial"
           description="Cuando cierres trabajos y existan calificaciones entre actores, aparecerán aquí."
@@ -142,6 +152,35 @@ export default function ClientReviewsPage() {
         />
       ) : (
         <>
+          {pendingJobs.length > 0 && (
+            <section
+              data-testid="client-reviews-pending"
+              aria-labelledby="client-reviews-pending-title"
+              style={{ ...card, marginBottom: "16px", borderColor: "color-mix(in srgb, var(--warn) 35%, var(--border))" }}
+            >
+              <h2 id="client-reviews-pending-title" style={{ fontSize: "14px", fontWeight: 800, color: "var(--ink)", margin: "0 0 4px" }}>
+                Te falta calificar {pendingJobs.length === 1 ? "1 trabajo" : `${pendingJobs.length} trabajos`}
+              </h2>
+              <p style={{ fontSize: "12px", color: "var(--muted)", margin: "0 0 12px" }}>
+                Tu calificación ayuda a otros clientes a elegir profesional. Toma menos de un minuto.
+              </p>
+              <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "8px" }}>
+                {pendingJobs.map((job) => (
+                  <li key={job.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexWrap: "wrap", padding: "10px 12px", borderRadius: "10px", background: "var(--bg)", border: "1px solid var(--border)" }}>
+                    <span style={{ fontSize: "13px", fontWeight: 700, color: "var(--ink)", minWidth: 0, overflowWrap: "anywhere" }}>{job.title}</span>
+                    <Link
+                      href={`/client/jobs/${job.id}/rate`}
+                      data-testid={`client-reviews-rate-${job.id}`}
+                      style={{ display: "inline-flex", alignItems: "center", gap: "6px", minHeight: "40px", padding: "8px 14px", borderRadius: "8px", background: "var(--brand)", color: "#fff", fontSize: "12px", fontWeight: 700, textDecoration: "none" }}
+                    >
+                      <Star size={13} aria-hidden="true" /> Calificar
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           <HtmlInCanvasPanel as="section" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", padding: "10px 12px", marginBottom: "16px", flexWrap: "wrap" }} canvasClassName="rounded-2xl" minHeight={58}>
             <div style={{ display: "flex", gap: "4px", background: "var(--surface)", padding: "4px", borderRadius: "10px", border: "1px solid var(--border)" }}>
               {[
@@ -150,6 +189,8 @@ export default function ClientReviewsPage() {
               ].map((item) => (
                 <button
                   key={item.key}
+                  type="button"
+                  aria-pressed={tab === item.key}
                   onClick={() => setTab(item.key)}
                   style={{
                     padding: "6px 12px",
@@ -166,7 +207,7 @@ export default function ClientReviewsPage() {
                   }}
                 >
                   {item.label}
-                  <span style={{ fontSize: "10px", fontWeight: 800, padding: "1px 6px", borderRadius: "999px", background: tab === item.key ? "rgba(255,255,255,.22)" : "var(--bg)", color: tab === item.key ? "#fff" : "var(--ink)" }}>
+                  <span style={{ fontSize: "10px", fontWeight: 800, padding: "1px 6px", borderRadius: "999px", background: tab === item.key ? "color-mix(in srgb, #fff 22%, transparent)" : "var(--bg)", color: tab === item.key ? "#fff" : "var(--ink)" }}>
                     {item.count}
                   </span>
                 </button>
@@ -195,7 +236,7 @@ export default function ClientReviewsPage() {
           <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "16px", marginBottom: "20px" }}>
             <HtmlInCanvasPanel as="div" style={{ ...card, textAlign: "center", padding: "24px 32px" }} canvasClassName="rounded-2xl" minHeight={110}>
               <p style={{ fontSize: "42px", fontWeight: 900, color: "var(--ink)", lineHeight: 1 }}>{avg.toFixed(1)}</p>
-              <StarRating rating={Math.round(avg)} size={16} />
+              <StarRatingDisplay rating={Math.round(avg)} size={16} />
               <p style={{ fontSize: "11px", color: "var(--muted)", marginTop: "6px" }}>
                 {activeReviews.length} reseña{activeReviews.length === 1 ? "" : "s"} {tab === "given" ? "emitida" : "recibida"}{activeReviews.length === 1 ? "" : "s"}
               </p>
@@ -207,9 +248,9 @@ export default function ClientReviewsPage() {
                 return (
                   <div key={star} style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                     <span style={{ fontSize: "12px", color: "var(--muted)", width: "20px", textAlign: "right" }}>{star}</span>
-                    <Star size={12} fill="#fbbf24" color="#fbbf24" />
+                    <Star size={12} fill="var(--warn)" color="var(--warn)" aria-hidden="true" />
                     <div style={{ flex: 1, height: "6px", borderRadius: "3px", background: "var(--bg)", overflow: "hidden" }}>
-                      <div style={{ width: `${pct}%`, height: "100%", background: "#fbbf24", borderRadius: "3px" }} />
+                      <div style={{ width: `${pct}%`, height: "100%", background: "var(--warn)", borderRadius: "3px" }} />
                     </div>
                     <span style={{ fontSize: "11px", color: "var(--muted)", width: "28px" }}>{count}</span>
                   </div>
@@ -224,7 +265,7 @@ export default function ClientReviewsPage() {
               {tab === "given" ? "Comentarios y score que dejaste a profesionales" : "Comentarios y score que otros actores dejaron sobre ti"}
             </div>
             <div style={{ position: "relative" }}>
-              <select value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} style={{ padding: "7px 28px 7px 12px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--surface)", color: "var(--ink)", fontSize: "12px", appearance: "none", outline: "none", cursor: "pointer" }}>
+              <select aria-label="Ordenar reseñas" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} style={{ padding: "7px 28px 7px 12px", borderRadius: "8px", border: "1px solid var(--border)", background: "var(--surface)", color: "var(--ink)", fontSize: "12px", appearance: "none", outline: "none", cursor: "pointer" }}>
                 <option value="recent">Más recientes</option>
                 <option value="rating">Mayor calificación</option>
               </select>
@@ -241,7 +282,7 @@ export default function ClientReviewsPage() {
                     <p style={{ fontSize: "11px", color: "var(--muted)" }}>{review.jobTitle}</p>
                   </div>
                   <div style={{ textAlign: "right", flexShrink: 0 }}>
-                    <StarRating rating={review.rating} />
+                    <StarRatingDisplay rating={review.rating} />
                     <p style={{ fontSize: "11px", color: "var(--faint)", marginTop: "4px" }}>{review.dateLabel}</p>
                   </div>
                 </div>

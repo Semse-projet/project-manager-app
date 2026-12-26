@@ -9,12 +9,14 @@ owner: "semse-core"
 risk: "high"
 code_status: "IN_PROGRESS"
 ci_status: "NOT_RUN"
-merge_status: "UNMERGED"
+merge_status: "MERGED"
 deploy_status: "NOT_DEPLOYED"
 activation_status: "INACTIVE"
 migration_status: "NOT_APPLICABLE"
+verification_scope: "git-only-2026-11-24: PR #598 merge a42600ec is an ancestor of main 594279af. Section 12 gates were not re-run. Store release and device canary were not re-verified."
 feature_flags: []
-production_evidence: []
+production_evidence:
+  - github:pr:598:merge:a42600ec10cbcfb93bd186d1552357b941196c99
 related_files:
   - apps/mobile/src/api/client.ts
   - apps/mobile/src/context/AuthContext.tsx
@@ -29,10 +31,14 @@ related_endpoints:
   - GET /v1/auth/me
 related_events: []
 related_agents: []
-last_verified: "2026-09-06"
+last_verified: "2026-11-24"
 ---
 
 # Consolidación del producto SEMSE móvil
+
+Actualización de entrega 2026-09-08: PR #598 fusionada, comprobada con
+`gh pr view 598`. Esta verificación sólo actualiza el merge; CI, release y
+canaries autenticados en dispositivos conservan sus gates pendientes.
 
 ## 1. Problema y resultado
 

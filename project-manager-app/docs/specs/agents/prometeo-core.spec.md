@@ -181,6 +181,7 @@ de este documento y qué es una decisión de producto todavía pendiente
 | `legal_compliance` | Marta | — (gap de cobertura, ver ADR-023 §2.1; hoy Marta responde sin agente de dominio dedicado) |
 | `project_report`, `system_health` | Pulse | BuildOps (parcial; Pulse también cubre salud de infraestructura sin agente de dominio dedicado) |
 | `schedule_plan` | Planner | BuildOps |
+| `project_management` | Planner, con la persona de gestión de proyectos para contratistas (`orchestrator/project-management/`) | BuildOps |
 | `operational_summary`, `estimate_generation`, `price_suggestion`, `materials_list`, `client_message`, `project_summary_client`, `unknown` | Prometeo | Prometeo / ProTools (para estimados) |
 
 Este mapeo es descriptivo del comportamiento actual, no prescriptivo de una

@@ -67,7 +67,7 @@ export const productEventSchema = z
     name: productEventNameSchema,
     ts: z.string().datetime({ offset: true }),
     route: z.string().max(300),
-    props: z.record(scalarSchema).default({}),
+    props: z.record(z.string(), scalarSchema).default({}),
   })
   .superRefine((event, ctx) => {
     const allowed = PRODUCT_EVENT_ALLOWLIST[event.name];

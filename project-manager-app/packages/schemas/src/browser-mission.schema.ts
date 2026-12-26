@@ -59,7 +59,7 @@ export const browserMissionStepSchema = z.object({
   missionId: z.string(),
   stepNumber: z.number().int().positive(),
   actionType: browserMissionStepActionSchema,
-  parameters: z.record(z.unknown()),
+  parameters: z.record(z.string(), z.unknown()),
   engineUsed: browserEngineSchema,
   status: browserMissionStepStatusSchema,
   error: z.string().nullable().optional(),
@@ -74,7 +74,7 @@ export const browserSessionSchema = z.object({
   startedAt: z.date().optional(),
   closedAt: z.date().nullable().optional(),
   cookiesRef: z.string().nullable().optional(),
-  logs: z.record(z.unknown()).nullable().optional()
+  logs: z.record(z.string(), z.unknown()).nullable().optional()
 });
 
 export type BrowserMissionStatus = z.infer<typeof browserMissionStatusSchema>;

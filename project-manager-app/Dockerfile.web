@@ -56,12 +56,19 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV HOSTNAME=0.0.0.0
 
-COPY --from=builder /app/apps/web/.next/standalone ./
-COPY --from=builder /app/apps/web/.next/static ./apps/web/.next/static
-COPY --from=builder /app/apps/web/public ./apps/web/public
-COPY --from=builder /app/apps/web/scripts/railway-start.mjs ./apps/web/scripts/railway-start.mjs
+COPY --from=builder --chown=node:node /app/apps/web/.next/standalone ./
+COPY --from=builder --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
+COPY --from=builder --chown=node:node /app/apps/web/public ./apps/web/public
+COPY --from=builder --chown=node:node /app/apps/web/scripts/railway-start.mjs ./apps/web/scripts/railway-start.mjs
 
 EXPOSE 3000
+
+# Auditoría 2026-11-25 (B3): no correr como root. Los archivos copiados arriba
+# son de `node` para que Next pueda escribir su caché (.next/cache).
+USER node
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/semse/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 
 # Railway routes the public service domain to target port 3000, while deployment
 # healthchecks use the injected PORT. The start wrapper serves both ports.

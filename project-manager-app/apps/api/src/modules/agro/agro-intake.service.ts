@@ -5,6 +5,8 @@ import { AgroEvidenceService } from "./agro-evidence.service.js";
 import { AgroFarmAccessService } from "./agro-farm-access.service.js";
 import { AgroTaskRefResolver, type ResolvedAgroTask } from "./agro-task-ref.resolver.js";
 import { AgroVisionService, type AgroVisionResult } from "./agro-vision.service.js";
+import { evidenceFileUrlAllowedHosts } from "./agro-file-url.js";
+import { resolveAllowlistedSafeUrl } from "@semse/shared";
 import {
   AGRO_INTAKE_DISCLAIMER, AGRO_INTAKE_ENGINE, buildIncidentTitle, classifyIncident, detectCompletion,
   detectSpecies, incidentProposalBase, matchEntities, normalizeText, scoreTaskMatch, type IntakeCandidate,
@@ -180,13 +182,14 @@ export class AgroIntakeService {
   }
 
   /**
-   * P0 security containment: AgroEvidenceItem only stores an untrusted fileUrl,
-   * not a storage-backed asset receipt. Even an URL pointing to our own BFF
-   * does not prove tenant, farm or organization ownership.
+   * P0 security containment (#911): AgroEvidenceItem only stores an untrusted
+   * fileUrl, not a storage-backed asset receipt. Even an URL pointing to our
+   * own BFF does not prove tenant, farm or organization ownership.
    *
    * Until P1 adds a verified binding, never forward any such URL to an ASR
-   * provider: that would allow server-side requests to arbitrary destinations.
-   * Manual text remains supported. The original evidence is untouched.
+   * provider or to vision-service: both would let the server request an
+   * arbitrary destination. Manual text remains supported. Display URLs stay
+   * stored for the browser and are not retrieved here.
    */
   private async resolveText(
     inputText: string | undefined,
@@ -207,14 +210,21 @@ export class AgroIntakeService {
     return { text, transcribedFrom: [] };
   }
 
-  /** T-054: enriquecimiento best-effort — nunca bloquea la propuesta. */
+  /**
+   * Photo hints stay empty until a photo is bound to an authorized storage
+   * asset. `fileUrl` is not fetched and is not forwarded to vision-service,
+   * which would download it (issue #911). A missing hint never blocks intake.
+   */
   private async recognizePhotos(
     evidenceRows: EvidenceRow[],
   ): Promise<Array<{ evidenceId: string } & AgroVisionResult>> {
     if (!this.vision) return [];
     const photoRows = evidenceRows.filter((e) => e.mediaType === "PHOTO" && e.fileUrl);
+    const allowedHosts = evidenceFileUrlAllowedHosts();
     const results = await Promise.all(
       photoRows.map(async (row) => {
+        const safe = await resolveAllowlistedSafeUrl(row.fileUrl!, { allowedHosts });
+        if (!safe.safe) return null;
         const result = await this.vision!.recognize(row.fileUrl!);
         return result ? { evidenceId: row.id, ...result } : null;
       }),

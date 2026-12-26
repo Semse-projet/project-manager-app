@@ -1,5 +1,5 @@
 FROM node:22-alpine AS base
-RUN apk add --no-cache openssl python3 make g++
+RUN apk add --no-cache openssl python3 make g++ su-exec
 RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
 
 FROM base AS deps
@@ -99,6 +99,17 @@ RUN apk add --no-cache py3-pip poppler-utils && pip3 install graphifyy --quiet -
 
 EXPOSE 4000
 
-# 1. baseline + migrate via pre-migrate.mjs (handles P3005, missing migrations; never deletes business rows)
-# 2. start the API
-CMD ["sh", "-c", "node scripts/pre-migrate.mjs && echo '[CMD] starting node main.js now' && node apps/api/dist/main.js"]
+# Auditoría 2026-11-25 (B3): el proceso de la API corre como el usuario `node`,
+# no como root. run-as-node.sh entrega a `node` el volumen de datos (Railway lo
+# monta como root) y baja de privilegios con su-exec. El código en /app queda
+# propiedad de root, así que el proceso no puede reescribir la aplicación.
+#
+# Las migraciones NO se ejecutan en cada arranque: en Railway van como
+# "Pre-deploy command" (`node scripts/pre-migrate.mjs`), un paso único antes de
+# arrancar, para evitar carreras con varias réplicas. Para correrlas a mano en
+# local: `docker run … node scripts/pre-migrate.mjs`.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||4000)+'/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+
+ENTRYPOINT ["/app/scripts/docker/run-as-node.sh"]
+CMD ["node", "apps/api/dist/main.js"]

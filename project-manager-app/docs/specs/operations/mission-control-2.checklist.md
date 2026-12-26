@@ -67,6 +67,8 @@ Hallazgos vinculantes del análisis:
 
 ## Entrega pendiente
 
+- [x] Preflight GET valida tenant/rol, bloquea redirects con credenciales y no
+  expone cuerpos de respuesta; su resultado no certifica el canary completo.
 - [x] Tests rojos confirman los gaps.
 - [x] Implementación y migración pasan PostgreSQL real.
 - [x] Build/typecheck/lint/workspace y Spec Kit pasan.

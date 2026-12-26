@@ -161,3 +161,37 @@ Pendiente antes de merge/release: staging real con al menos dos procesos, invent
 - [ ] SHA exacto de merge/deploy, smoke autorizado, runbook de thaw y registro de cierre.
 
 **No equivalencias:** \`CI PASS\` ≠ deploy; \`Railway SUCCESS\` ≠ prueba de freeze; \`OFFSITE_RESTORE_PASS\` ≠ recuperación nativa ni CAP-1 VERIFIED.
+
+### 12.8 Enmienda propuesta para T-008 OPEN-only productivo — APROBADA POR EL PROPIETARIO
+
+**Aprobación del propietario (2026-11-25):** Yo, Samuel, apruebo el cambio de contrato de §12.8 y §12.9. Esta aprobación no activa `SEMSE_STORAGE_WRITE_GATE_PRODUCTION_CONTROL_MODE=mutate`, no abre una ventana de freeze en SEMSEproject y no autoriza Restore ni wipe del volumen de semse-API.
+
+**Esta sección es un cambio de contrato aprobado por el propietario el 2026-11-25.** No altera la autorización del CAP-0 original ni activa el runtime. PR #1014 no se fusiona, no se despliega y no se activa por esta frase.
+
+Propósito: observar y provisionar de forma idempotente SOLO un gate durable OPEN productivo, sin conceder autoridad para BEGIN_DRAIN, MARK_FROZEN, THAW, recovery ni atestación de FROZEN. El entorno sigue ofreciendo cero modos de transición productiva.
+
+Invariantes obligatorias de la propuesta:
+
+1. El scope durable debe identificar proyecto Railway, ambiente Railway y raíz canónica del volumen; un path /data idéntico en staging/producción NO implica compartir gate.
+2. La ausencia de RAILWAY_PROJECT_ID o RAILWAY_ENVIRONMENT_ID en el proceso productivo causa fallo cerrado; no fallback a scope heredado ni auto-provisión implícita.
+3. Staging con identificadores Railway también usa scope compuesto; filas anteriores no se copian ni se reinterpretan. Reprovisionamiento requiere comprobación del estado histórico y ausencia de escritores activos.
+4. El control plane productivo por defecto sigue apagado. Solo observe puede leer; provision agrega una fila OPEN tras actor OPS_ADMIN, permiso dedicado, auditoría e idempotencia; la activación de runtime llega después, mediante operación aprobada y reversible.
+5. La transición de cualquier estado diferente de OPEN en producción sigue prohibida incluso al invocar directamente servicios de bajo nivel.
+6. No usar CI, health o restore sintético como prueba de congelación real del volumen. No tratar un canary OPEN como respaldo VERIFIED ni como permiso para CAP-1 o 3D.
+7. No se autoriza tocar variables productivas ni operar endpoints desde este PR; se requiere verificación terminal de scope/rollback y revisión separada de despliegue.
+
+**Gates pendientes:** el propietario decidió esta enmienda el 2026-11-25. Siguen abiertos la auditoría independiente de los dos hallazgos P1 de Codex, la cobertura E2E contra PostgreSQL desechable con mismo path en dos ambientes, el CI del head de despliegue y el plan de despliegue revisado. La aprobación no enciende el control plane en producción.
+
+### 12.9 Production-control slice (código, no activación)
+
+> **Aprobación del propietario registrada.** Samuel aprobó §12.8 y §12.9 el 2026-11-25. El texto está al inicio de §12.8. Esta nota no activa `SEMSE_STORAGE_WRITE_GATE_PRODUCTION_CONTROL_MODE=mutate` ni una ventana de freeze.
+
+El párrafo 5 de §12.8 describe el canary sin `mutate`. Este slice describe un opt-in posterior, apagado por defecto, y no sustituye esa restricción.
+
+Permite drain/freeze/thaw en producción solo con estas condiciones a la vez:
+
+- `SEMSE_STORAGE_WRITE_GATE_PRODUCTION_CONTROL_MODE=mutate`
+- `SEMSE_STORAGE_WRITE_GATE_MODE=production`
+- permiso `ops:storage-write-gate:production-mutate`, exclusivo de `OPS_ADMIN`, además de `ops:storage-write-gate:manage` y del rol
+
+Sin la variable de control, el comportamiento queda el del canary OPEN-only: observe/provision y rechazo de mutate. El TTL de `MARK_FROZEN` (300–14400 s) es un plazo en `freezeExpiresAt`. Al vencer, las escrituras siguen fail-closed hasta un `THAW` explícito. Un `THAW` con el gate ya `OPEN` y el epoch vigente es un recibo idempotente y no incrementa el epoch. El rollback de enforcement es `SEMSE_STORAGE_WRITE_GATE_MODE=off`; ese modo no acepta `THAW`. Limpiar una fila `FROZEN` exige volver a `MODE=production` con el control en `mutate`, atestiguar la ventana y hacer `THAW`, con las escrituras en 503 hasta que el gate quede `OPEN`. Este slice no ejecuta la ventana en SEMSEproject ni marca T-008i. El contrato de §12.8 y §12.9 está aprobado desde el 2026-11-25; la activación no.

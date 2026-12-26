@@ -129,7 +129,7 @@ export class EvidenceController {
       filename: input.filename,
       nonce: `${Date.now()}-${randomUUID()}`,
     });
-    const apiBase = (process.env.SEMSE_API_BASE_URL ?? "http://localhost:4000").replace(/\/+$/, "");
+    const apiBase = this.getBaseUrl();
 
     return {
       uploadUrl: `${apiBase}/v1/uploads/files/${encodeURIComponent(key)}`,
@@ -159,14 +159,14 @@ export class EvidenceController {
     };
   }
 
-  private getBaseUrl(headers: Record<string, unknown>) {
-    const host = typeof headers.host === "string" && headers.host.length > 0
-      ? headers.host
-      : "127.0.0.1:4000";
-    const proto = typeof headers["x-forwarded-proto"] === "string" && headers["x-forwarded-proto"].length > 0
-      ? headers["x-forwarded-proto"]
-      : "http";
-    return `${proto}://${host}`;
+  /**
+   * Auditoría 2026-11-25 (B2): la URL base ya no se arma con las cabeceras
+   * `Host`/`X-Forwarded-Proto` del cliente (se podían falsificar para que la
+   * API devolviera enlaces a otro dominio). Se usa la URL pública configurada,
+   * igual que `buildUploadPlan`.
+   */
+  private getBaseUrl() {
+    return (process.env.SEMSE_API_BASE_URL ?? "http://localhost:4000").replace(/\/+$/, "");
   }
 
   private getMultipartSessionPath(sessionId: string) {
@@ -228,12 +228,12 @@ export class EvidenceController {
     contentType: string;
     fileSizeBytes: number;
     source?: "local_device" | "camera_capture" | "field_ops" | "project_copilot" | "external_transfer";
-  }, headers: Record<string, unknown>) {
+  }) {
     const plan = this.buildUploadPlan(input);
     const chunkSize = plan.multipart?.recommendedChunkSizeBytes ?? 10 * 1024 * 1024;
     const partCount = Math.max(1, Math.ceil(input.fileSizeBytes / chunkSize));
     const sessionId = `mus_${randomUUID()}`;
-    const baseUrl = this.getBaseUrl(headers);
+    const baseUrl = this.getBaseUrl();
     const expiresAt = new Date(Date.now() + 1000 * 60 * 30).toISOString();
 
     const manifest: MultipartSessionManifest = {
@@ -326,7 +326,7 @@ export class EvidenceController {
 
     const requestId = resolveRequestId(req.headers ?? {});
     const actor = resolveRequestContext(req);
-    const manifest = this.createMultipartSession({ ...parsed.data, tenantId: actor.tenantId }, req.headers ?? {});
+    const manifest = this.createMultipartSession({ ...parsed.data, tenantId: actor.tenantId });
     return this.storageService.withWriteGateMutation("MULTIPART_CREATE", async () => {
       await this.saveMultipartManifest(manifest);
       return ok(requestId, this.toMultipartResponse(manifest));

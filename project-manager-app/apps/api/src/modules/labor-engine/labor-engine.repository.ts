@@ -1,9 +1,11 @@
-﻿import { Injectable, NotFoundException } from "@nestjs/common";
+﻿import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 import { ActorContextService } from "../../infrastructure/persistence/actor-context.service.js";
 import { randomUUID } from "node:crypto";
 import { jobAssignmentWhere } from "../../common/job-assignment.js";
 import { NATIONAL_BASELINE_HOURLY_RATE } from "../pricing/contractor-rate.service.js";
+import { accumulateLaborBuckets } from "./labor-summary-timezone.js";
 
 // FLSA-style weekly overtime: hours beyond 40/week pay 1.5x. This is
 // deliberately separate from QUALITY_GUARD.overtimeWeekMinutes (48h) in
@@ -110,6 +112,28 @@ export class LaborEngineRepository {
     /** Idempotency key from the client's offline-safe event queue (Time Tracker). */
     clientEventId?: string;
   }): Promise<TimeEntryRecord> {
+    const createData = this.buildTimeEntryData(data);
+
+    if (!data.clientEventId) {
+      return this.prisma.timeEntry.create({ data: createData }) as unknown as TimeEntryRecord;
+    }
+
+    // Idempotent insert: a client-supplied event id is unique per (tenant, worker).
+    // If this exact event already produced a row (retried sync after a partial-batch
+    // failure, or the success response never reached the client), return that row
+    // instead of inserting a duplicate payable time entry.
+    try {
+      return await this.prisma.timeEntry.create({ data: createData }) as unknown as TimeEntryRecord;
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        const existing = await this.findTimeEntryByClientEventId(data.tenantId, data.createdBy, data.clientEventId);
+        if (existing) return existing;
+      }
+      throw error;
+    }
+  }
+
+  private buildTimeEntryData(data: Parameters<LaborEngineRepository["createTimeEntry"]>[0]) {
     const now = new Date();
     const breakMinutes = Math.max(0, data.breakMinutes ?? 0);
     const duration = data.durationMinutes
@@ -146,24 +170,7 @@ export class LaborEngineRepository {
       createdAt: now,
       updatedAt: now,
     };
-
-    if (!data.clientEventId) {
-      return this.prisma.timeEntry.create({ data: createData }) as unknown as TimeEntryRecord;
-    }
-
-    // Idempotent insert: a client-supplied event id is unique per (tenant, worker).
-    // If this exact event already produced a row (retried sync after a partial-batch
-    // failure, or the success response never reached the client), return that row
-    // instead of inserting a duplicate payable time entry.
-    try {
-      return await this.prisma.timeEntry.create({ data: createData }) as unknown as TimeEntryRecord;
-    } catch (error) {
-      if (isUniqueConstraintError(error)) {
-        const existing = await this.findTimeEntryByClientEventId(data.tenantId, data.createdBy, data.clientEventId);
-        if (existing) return existing;
-      }
-      throw error;
-    }
+    return createData;
   }
 
   async findTimeEntryByClientEventId(tenantId: string, createdBy: string, clientEventId: string): Promise<TimeEntryRecord | null> {
@@ -235,6 +242,77 @@ export class LaborEngineRepository {
       mode: "realtime",
       startedAt: new Date(),
     });
+  }
+
+  /**
+   * OPEN-18 AC-08: inicia un reloj `proximity_auto` consumiendo, en la MISMA transacción,
+   * la decisión AUTO_START_ALLOWED del servidor. La reclamación es condicional (no
+   * consumida, de esta persona y tenant, AUTO_START_ALLOWED, más reciente que `notBefore`)
+   * y `consumedByTimeEntryId` es único: dos inicios con el mismo evento → solo uno gana; el
+   * otro recibe 409 y no deja TimeEntry.
+   */
+  async startRealtimeEntryConsumingDecision(
+    data: Parameters<LaborEngineRepository["startRealtimeEntry"]>[0],
+    decision: {
+      geofenceEventId: string;
+      notBefore: Date;
+      /**
+       * Revalidación del alcance DENTRO de la transacción (vínculo, membresía, asignación,
+       * consentimiento): una revocación que confirma entre la validación previa y la
+       * reclamación no deja pasar el inicio. Con aislamiento Serializable, una revocación
+       * concurrente aborta la transacción (P2034 → 409).
+       */
+      revalidate?: (tx: Prisma.TransactionClient) => Promise<void>;
+    },
+  ): Promise<TimeEntryRecord> {
+    const createData = this.buildTimeEntryData({ ...data, mode: "realtime", startedAt: new Date() });
+    const denied = () => new ConflictException({
+      code: "auto_start_not_authorized",
+      message: "La decisión de auto-inicio ya no es válida; confirma el inicio.",
+    });
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        if (decision.revalidate) await decision.revalidate(tx);
+        const claim = await tx.geofenceEvent.updateMany({
+          where: {
+            id: decision.geofenceEventId,
+            tenantId: data.tenantId,
+            userId: data.createdBy,
+            decision: "AUTO_START_ALLOWED",
+            consumedByTimeEntryId: null,
+            createdAt: { gte: decision.notBefore },
+          },
+          data: { consumedByTimeEntryId: createData.id },
+        });
+        if (claim.count !== 1) throw denied();
+        return tx.timeEntry.create({ data: createData }) as unknown as TimeEntryRecord;
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      // Conflicto de serialización (revocación o consumo concurrente): nunca un 500.
+      if ((error as { code?: unknown } | null)?.code === "P2034") throw denied();
+      throw error;
+    }
+  }
+
+  /** OPEN-18: lectura de la decisión de geocerca de la persona (para validar el vínculo antes de consumirla). */
+  async findGeofenceDecision(tenantId: string, userId: string, geofenceEventId: string) {
+    return this.prisma.geofenceEvent.findFirst({
+      where: { id: geofenceEventId, tenantId, userId },
+      select: { id: true, decision: true, bindingId: true, consumedByTimeEntryId: true, createdAt: true },
+    });
+  }
+
+  /** OPEN-18: vínculo ACTIVE de la decisión (objetivo exacto que se puede iniciar). */
+  async findActiveBinding(tenantId: string, bindingId: string) {
+    return this.prisma.worksiteBinding.findFirst({
+      where: { id: bindingId, tenantId, status: "ACTIVE" },
+      select: { id: true, kind: true, jobId: true, freeProjectId: true },
+    });
+  }
+
+  /** Cliente Prisma para la resolución compartida de sitios (solo lectura). */
+  get sitePrisma() {
+    return this.prisma;
   }
 
   async pauseTimeEntry(id: string, tenantId: string, createdBy: string): Promise<TimeEntryRecord> {
@@ -466,7 +544,14 @@ export class LaborEngineRepository {
     workerId: string;
     from: Date;
     to: Date;
-  }): Promise<{ totalMinutes: number; totalEntries: number; byDay: { date: string; minutes: number }[] }> {
+    timeZone?: string;
+  }): Promise<{
+    totalMinutes: number;
+    totalEntries: number;
+    byDay: { date: string; minutes: number }[];
+    byProject: { jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[];
+    byDayProject: { date: string; jobId: string | null; freeProjectId: string | null; purpose: string; minutes: number }[];
+  }> {
     const entries = await this.prisma.timeEntry.findMany({
       where: {
         tenantId: params.tenantId,
@@ -474,23 +559,32 @@ export class LaborEngineRepository {
         status: "completed",
         startedAt: { gte: params.from, lte: params.to },
       },
-      select: { startedAt: true, durationMinutes: true },
+      select: { startedAt: true, durationMinutes: true, jobId: true, freeProjectId: true, purpose: true },
     });
 
-    const byDay: Record<string, number> = {};
-    let totalMinutes = 0;
-    for (const e of entries) {
-      const mins = e.durationMinutes ?? 0;
-      totalMinutes += mins;
-      const day = e.startedAt.toISOString().slice(0, 10);
-      byDay[day] = (byDay[day] ?? 0) + mins;
-    }
-
+    const buckets = accumulateLaborBuckets(entries, params.timeZone);
     return {
-      totalMinutes,
+      totalMinutes: buckets.totalMinutes,
       totalEntries: entries.length,
-      byDay: Object.entries(byDay).map(([date, minutes]) => ({ date, minutes })).sort((a, b) => a.date.localeCompare(b.date)),
+      byDay: buckets.byDay,
+      byProject: buckets.byProject,
+      byDayProject: buckets.byDayProject,
     };
+  }
+
+  async findLatestCompletedEntry(tenantId: string, workerId: string) {
+    return this.prisma.timeEntry.findFirst({
+      where: { tenantId, createdBy: workerId, status: "completed" },
+      orderBy: { startedAt: "desc" },
+      select: {
+        startedAt: true,
+        endedAt: true,
+        durationMinutes: true,
+        jobId: true,
+        freeProjectId: true,
+        purpose: true,
+      },
+    });
   }
 
   // ── FreeProject ───────────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ import { StorageWriteOperationBoundary } from "./storage-write-operation-boundar
 import type { StorageWriteKind, StorageWriteTicket } from "./storage-write-gate-coordinator.js";
 import { StorageWriteGateBlockedError } from "./storage-write-gate-state.js";
 import { resolveStorageWriteGateScope } from "./storage-write-gate-scope.js";
+import { storageWriteGateRuntimeEnabled } from "./storage-write-gate-mode.js";
 import { assertProductionStorageConfiguration, assertProductionStorageMount, isProductionStorage } from "./production-storage-guard.js";
 import {
   resolveSignedGetMode,
@@ -40,11 +41,26 @@ export type StorageHealthStatus = {
   detail: string;
 };
 
+function storageWriteGateClientMessage(reason: string): string {
+  switch (reason) {
+    case "not_open":
+      return "Storage writes are blocked because the write gate is draining or frozen. Retry later. Reads are unaffected.";
+    case "gate_not_provisioned":
+      return "Storage write gate is not provisioned. Writes are fail-closed until an OPEN gate exists.";
+    case "authority_unavailable":
+      return "Storage write gate authority is unavailable. Writes are fail-closed.";
+    default:
+      return "Storage write gate temporarily unavailable";
+  }
+}
+
 export class StorageWriteGateUnavailableException extends ServiceUnavailableException {
   readonly retryAfterSeconds = 5;
+  readonly reason: string;
 
-  constructor() {
-    super("Storage write gate temporarily unavailable");
+  constructor(reason = "temporarily_unavailable") {
+    super(storageWriteGateClientMessage(reason));
+    this.reason = reason;
   }
 }
 
@@ -62,19 +78,15 @@ export class StorageService {
   constructor(@Optional() private readonly writeBoundary?: StorageWriteOperationBoundary) {}
 
   /**
-   * T-008: staging-only enforcement of Store/Delete/Plan.
+   * T-008 runtime writer enforcement.
    *
-   * Default "off" retains the existing production behavior; staging never
-   * silently becomes a fully certified FROZEN system. Enabling it in a
-   * production process is explicitly rejected until Evidence, multipart,
-   * other writers and the operator control plane are instrumented.
+   * Default "off" retains legacy behavior. "staging" is accepted only outside
+   * production. "production" is accepted only in production and is intended
+   * for an OPEN-only canary after the durable gate row has been provisioned.
+   * Any mode/environment mismatch fails closed.
    */
-  private stagingBoundary(): StorageWriteOperationBoundary | null {
-    const mode = process.env.SEMSE_STORAGE_WRITE_GATE_MODE ?? "off";
-    if (mode === "off") return null;
-    if (mode !== "staging" || isProductionStorage(process.env)) {
-      throw new ServiceUnavailableException("Storage gate mode is not approved for production");
-    }
+  private configuredBoundary(): StorageWriteOperationBoundary | null {
+    if (!storageWriteGateRuntimeEnabled(process.env)) return null;
     if (!this.writeBoundary) {
       throw new ServiceUnavailableException("Storage gate dependency unavailable");
     }
@@ -91,7 +103,7 @@ export class StorageService {
     } catch (error) {
       if (error instanceof HttpException) throw error;
       if (error instanceof StorageWriteGateBlockedError) {
-        throw new StorageWriteGateUnavailableException();
+        throw new StorageWriteGateUnavailableException(error.reason);
       }
       // Backing-authority failures remain generic 503s; only an explicit gate
       // rejection carries Retry-After semantics.
@@ -105,7 +117,7 @@ export class StorageService {
   }
 
   async assertUploadPlanOpen(): Promise<void> {
-    const boundary = this.stagingBoundary();
+    const boundary = this.configuredBoundary();
     if (!boundary) return;
     const current = this.currentWriteTicket();
     if (current) {
@@ -126,7 +138,7 @@ export class StorageService {
     work: () => Promise<T>,
     options: { proveCleanFailure?: (cause: unknown) => Promise<void> } = {},
   ): Promise<T> {
-    const boundary = this.stagingBoundary();
+    const boundary = this.configuredBoundary();
     if (!boundary) return work();
 
     const current = this.currentWriteTicket();
@@ -182,7 +194,7 @@ export class StorageService {
     stream: Readable;
     contentType: string;
   }): Promise<StoredFile> {
-    const boundary = this.stagingBoundary();
+    const boundary = this.configuredBoundary();
     if (!boundary) return this.storeUngated(input);
 
     const current = this.currentWriteTicket();
@@ -324,6 +336,7 @@ export class StorageService {
    * small files already on disk (e.g. EXIF parsing, m2.2-dispute-docs
    * Bloque 2.2.A), not for serving large files (use createReadStream/
    * publicUrl for that). Throws NotFoundException if the key doesn't exist.
+   * Reads do not consult the write gate.
    */
   async readBuffer(key: string): Promise<Buffer> {
     await this.assertExists(key);
@@ -341,7 +354,7 @@ export class StorageService {
   }
 
   async delete(key: string): Promise<void> {
-    const boundary = this.stagingBoundary();
+    const boundary = this.configuredBoundary();
     if (!boundary) return this.deleteUngated(key);
 
     const current = this.currentWriteTicket();

@@ -2,6 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  forwardRef,
+  Inject,
   Injectable,
   NotFoundException,
   Optional,
@@ -10,6 +12,7 @@ import {
 import {
   calculateMaterials,
   MaterialsCalculatorError,
+  buildCostSummary,
 } from "@semse/tools";
 import type {
   PrometeoToolDescriptor,
@@ -19,6 +22,7 @@ import type {
 } from "@semse/schemas";
 import { randomUUID } from "node:crypto";
 import { normalizeRoles } from "../../common/rbac.js";
+import { assertPilotPrometeoTool } from "../../common/tenant-capability.js";
 import type { RequestContext } from "../../common/request-context.js";
 import { AgroAnimalService } from "../agro/agro-animal.service.js";
 import { AgroDashboardService } from "../agro/agro-dashboard.service.js";
@@ -28,7 +32,10 @@ import { AgroTaskService } from "../agro/agro-task.service.js";
 import { AgroIncidentService } from "../agro/agro-incident.service.js";
 import { AgroIntakeService } from "../agro/agro-intake.service.js";
 import { FieldOpsService } from "../field-ops/field-ops.service.js";
+import { JobsService } from "../jobs/jobs.service.js";
 import { BusinessOsToolsService } from "./business-os-tools.service.js";
+import { CommunicationsService } from "../communications/communications.service.js";
+import { MilestonesService } from "../milestones/milestones.service.js";
 import { PaymentsService } from "../payments/payments.service.js";
 import { VisionService } from "../vision/vision.service.js";
 import { VisionAccessPolicy } from "../vision/vision-access.policy.js";
@@ -153,6 +160,9 @@ export class PrometeoToolExecutionService {
     private readonly visionAccess?: VisionAccessPolicy,
     // BO-13: solo lectura sobre Business OS. Opcional: si falta, esas herramientas quedan bloqueadas, no rompen el arranque.
     @Optional() private readonly businessOs?: BusinessOsToolsService,
+    @Optional() private readonly milestones?: MilestonesService,
+    @Optional() private readonly communications?: CommunicationsService,
+    @Optional() @Inject(forwardRef(() => JobsService)) private readonly jobs?: JobsService,
   ) {
     this.auditor = new ToolCallAuditor(toolGovernance);
   }
@@ -203,6 +213,8 @@ export class PrometeoToolExecutionService {
     if (descriptor.mode !== "read") {
       throw new BadRequestException(`Prometeo P1 can only invoke read tools. ${descriptor.namespace}.${descriptor.name} is ${descriptor.mode}.`);
     }
+    // T-02 enmienda E-P3: en un tenant restringido solo las herramientas de PILOT_PROMETEO_TOOLS.
+    assertPilotPrometeoTool({ tenantId: actor.tenantId, namespace: descriptor.namespace, name: descriptor.name });
 
     const id = `exec_${randomUUID()}`;
     const audit = this.auditCtx(actor, requestId, descriptor, id, { input: invocation.input });
@@ -220,6 +232,8 @@ export class PrometeoToolExecutionService {
         missingPermissions: policy.missingPermissions,
       });
     }
+
+    await this.refuseIfAdapterPending(descriptor, audit);
 
     const startedAt = nowIso();
     const started = await this.beginOrRefuse(audit, false);
@@ -285,6 +299,8 @@ export class PrometeoToolExecutionService {
     if (descriptor.mode === "read") {
       throw new BadRequestException(`${descriptor.namespace}.${descriptor.name} is a read tool. Use invokeReadTool.`);
     }
+    // T-02 enmienda E-P3: en un tenant restringido solo las herramientas de PILOT_PROMETEO_TOOLS.
+    assertPilotPrometeoTool({ tenantId: actor.tenantId, namespace: descriptor.namespace, name: descriptor.name });
 
     const id = `exec_${randomUUID()}`;
     const audit = this.auditCtx(actor, requestId, descriptor, id, { input: invocation.input });
@@ -301,6 +317,21 @@ export class PrometeoToolExecutionService {
         tool: descriptor.name,
         missingPermissions: policy.missingPermissions,
       });
+    }
+
+    await this.refuseIfAdapterPending(descriptor, audit);
+
+    // 0.48: the proposer must be able to reach the resource BEFORE anything is
+    // queued or executed — an approved effect may run as someone else.
+    try {
+      await this.assertProposerScope(actor, invocation);
+    } catch (error) {
+      await this.auditor.finish(audit, false, {
+        status: "blocked",
+        blockedReason: error instanceof Error ? error.message : String(error),
+        errorCode: errorCodeOf(error),
+      });
+      throw error;
     }
 
     const startedAt = nowIso();
@@ -384,6 +415,8 @@ export class PrometeoToolExecutionService {
       throw new NotFoundException(`Proposed action not found: ${actionId}`);
     }
     this.assertCanDecide(actor, action);
+    // T-02 enmienda E-P3: aprobar ejecuta la herramienta; mismo filtro que al invocarla.
+    assertPilotPrometeoTool({ tenantId: actor.tenantId, namespace: action.namespace, name: action.name });
 
     // H05: el registro de inicio va ANTES de la transición a APPROVED: si en `enforce` no se puede persistir, no se
     // cambia nada (no queda una acción aprobada sin ejecutar ni traza).
@@ -602,6 +635,30 @@ export class PrometeoToolExecutionService {
     };
   }
 
+  /**
+   * Spec F2 §6/§7: a catalog tool with `adapterPending` is not invocable.
+   * Policy still runs first. The refusal is 400 `ADAPTER_PENDING`, audited,
+   * and happens before any adapter call or `PrometeoProposedAction`.
+   */
+  private async refuseIfAdapterPending(
+    descriptor: PrometeoToolDescriptor,
+    audit: AuditCtx,
+  ): Promise<void> {
+    if (!descriptor.adapterPending) return;
+    const message = `${descriptor.namespace}.${descriptor.name} is not executable`;
+    await this.auditor.finish(audit, false, {
+      status: "blocked",
+      blockedReason: message,
+      errorCode: "ADAPTER_PENDING",
+    });
+    throw new BadRequestException({
+      message,
+      code: "ADAPTER_PENDING",
+      namespace: descriptor.namespace,
+      tool: descriptor.name,
+    });
+  }
+
   /** Executes the real side-effect for a write tool. Mirrors executeReadTool's shape but for state-changing calls. */
   private async executeWriteEffect(
     actor: { tenantId: string; orgId: string; userId: string; roles?: string[] },
@@ -689,6 +746,29 @@ export class PrometeoToolExecutionService {
           source: "PROMETEO",
         });
 
+      case "milestones.approve":
+        if (!this.milestones) return { __blockedReason: "MilestonesService is not available." };
+        return this.milestones.approve({
+          tenantId: actor.tenantId,
+          orgId: actor.orgId,
+          userId: actor.userId,
+          roles: actor.roles ?? [],
+          milestoneId: requiredString(input, "milestoneId"),
+          requestId,
+        });
+
+      case "communications.send_client_message":
+        if (!this.communications) return { __blockedReason: "CommunicationsService is not available." };
+        return this.communications.sendMessage(
+          { tenantId: actor.tenantId, orgId: actor.orgId, userId: actor.userId },
+          {
+            channel: "WHATSAPP_CLOUD",
+            body: requiredString(input, "body"),
+            projectId: optionalString(input, "projectId"),
+            jobId: optionalString(input, "jobId"),
+          },
+        );
+
       case "payments.propose_release":
         if (!this.payments) {
           return { __blockedReason: "PaymentsService is not available." };
@@ -708,11 +788,62 @@ export class PrometeoToolExecutionService {
           source: "agent",
         });
 
+      case "jobs.save_drawing_budget": {
+        if (!this.jobs) return { __blockedReason: "JobsService is not available." };
+        if (optionalString(input, "source") !== "technical-drawing-reader") {
+          return { __blockedReason: "El presupuesto no viene de la lectura del plano." };
+        }
+        const materials = optionalNumber(input, "materials");
+        const labor = optionalNumber(input, "labor");
+        const total = optionalNumber(input, "total");
+        if (materials === undefined || labor === undefined || total === undefined || materials < 0 || labor < 0 || total <= 0) {
+          return { __blockedReason: "El presupuesto está incompleto. No se guardó nada." };
+        }
+        const expected = buildCostSummary(materials, labor).total;
+        if (Math.abs(expected - total) > 0.02) {
+          return { __blockedReason: "El total no coincide con la fórmula SEMSE. No se guardó nada." };
+        }
+        const job = await this.jobs.update({
+          tenantId: actor.tenantId,
+          orgId: actor.orgId,
+          userId: actor.userId,
+          roles: actor.roles ?? [],
+          jobId: requiredString(input, "jobId"),
+          patch: { budgetMin: total, budgetMax: total, budgetType: "drawing_base" },
+          requestId,
+        });
+        return { jobId: job.id, budgetMin: total, budgetMax: total, currency: "USD" };
+      }
+
       default:
         return {
           __blockedReason: `${key} is registered but not wired for write execution in Prometeo P1.`,
         };
     }
+  }
+
+  /**
+   * 0.48 — resource scope of the PROPOSER. `payments.propose_release` is
+   * human_required: on approval it runs as the approving OPS_ADMIN, so the
+   * release's own participation checks never evaluate who proposed it.
+   * time_tracker.* needs nothing here: the tracker repository already scopes
+   * sessions by createdBy and jobs by assignment. Fails closed when the
+   * payments service is not wired.
+   */
+  private async assertProposerScope(actor: RequestContext, invocation: PrometeoToolInvokeInput): Promise<void> {
+    if (`${invocation.namespace}.${invocation.name}` !== "payments.propose_release") return;
+    const input = (invocation.input ?? {}) as Record<string, unknown>;
+    const milestoneId = requiredString(input, "milestoneId");
+    if (!this.payments) {
+      throw new ForbiddenException("Payment scope check is not available in this deployment");
+    }
+    await this.payments.assertCanProposeRelease({
+      tenantId: actor.tenantId,
+      orgId: actor.orgId,
+      userId: actor.userId,
+      roles: actor.roles ?? [],
+      milestoneId,
+    });
   }
 
   private requireVisionAccess(): VisionAccessPolicy {

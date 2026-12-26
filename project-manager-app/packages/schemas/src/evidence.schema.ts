@@ -44,7 +44,7 @@ export const registerEvidenceSchema = z
     filename: z.string().min(1).max(300).optional(),
     // C67: client-supplied annotations. API repository validates reserved keys,
     // depth and 64 KB size; NEVER derive tenant/org/job authorization from here.
-    metadata: z.record(z.unknown()).optional()
+    metadata: z.record(z.string(), z.unknown()).optional()
   })
   .refine((input) => Boolean(input.projectId || input.jobId || input.milestoneId), {
     message: "One of projectId, jobId or milestoneId is required",
@@ -67,7 +67,7 @@ export const evidenceRecordSchema = z.object({
   kind: evidenceKindSchema,
   key: z.string().min(1),
   filename: z.string().min(1).optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
   validationStatus: z.string().min(1),
   aiQualityScore: z.number().nullable().optional(),
   createdAt: z.string().min(1),

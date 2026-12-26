@@ -2,6 +2,7 @@
 
 import { Compass } from "lucide-react";
 import type { CopilotContextResponse } from "@semse/schemas";
+import { useLanguage } from "../../../lib/language-context";
 
 export function ContextDetector({
   context,
@@ -10,20 +11,21 @@ export function ContextDetector({
   context: CopilotContextResponse | null;
   loading: boolean;
 }) {
+  const { t } = useLanguage();
   if (loading && !context) {
-    return <p className="px-3 py-2 text-xs text-slate-400">Detectando contexto…</p>;
+    return <p style={{ padding: "8px 12px", fontSize: 12, color: "var(--muted)" }}>{t("prometeo.copilot.detecting")}</p>;
   }
   if (!context) return null;
 
   const confidencePct = Math.round(context.confidence * 100);
   return (
-    <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs text-slate-500">
-      <Compass className="h-3.5 w-3.5 text-slate-400" />
+    <div style={{ display: "flex", alignItems: "center", gap: 8, borderBottom: "1px solid var(--border)", padding: "8px 12px", fontSize: 12, color: "var(--muted)" }}>
+      <Compass style={{ width: 14, height: 14, color: "var(--faint)" }} />
       <span>
-        Módulo <span className="font-medium text-slate-700">{context.module}</span>
+        {t("prometeo.copilot.module")} <span style={{ fontWeight: 600, color: "var(--ink)" }}>{context.module}</span>
         {context.resource.id ? ` · ${context.resource.type}` : ""}
       </span>
-      <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+      <span style={{ marginLeft: "auto", borderRadius: 99, background: "var(--raised)", padding: "2px 8px", fontSize: 10, fontWeight: 600, color: "var(--muted)" }}>
         {confidencePct}%
       </span>
     </div>

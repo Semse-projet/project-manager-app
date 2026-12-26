@@ -21,6 +21,11 @@ export type Block =
   | { type: "rule" };
 
 const SAFE_URL = /^https?:\/\/[^\s<>"']+$/i;
+const SAFE_JOB_PATH = /^\/(?:jobs|client\/jobs|worker\/jobs|client\/projects)\/[A-Za-z0-9_-]+(?:\/(?:evidence|escrow))?\/?$/;
+
+function isSafeHref(href: string): boolean {
+  return SAFE_URL.test(href) || SAFE_JOB_PATH.test(href);
+}
 
 export function parseInline(source: string): Inline[] {
   const out: Inline[] = [];
@@ -37,7 +42,7 @@ export function parseInline(source: string): Inline[] {
       const text = token.slice(1, split);
       const href = token.slice(split + 2, -1);
       // Solo enlaces http(s): `javascript:` y similares se muestran como texto plano.
-      out.push(SAFE_URL.test(href) ? { type: "link", text, href } : { type: "text", text: token });
+      out.push(isSafeHref(href) ? { type: "link", text, href } : { type: "text", text: token });
     } else out.push({ type: "italic", text: token.slice(1, -1) });
     last = index + token.length;
   }

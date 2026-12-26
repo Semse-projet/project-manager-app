@@ -26,6 +26,7 @@ export * from "./domain-events.view.js";
 export * from "./api-input.schema.js";
 export * from "./tracker.schema.js";
 export * from "./labor-engine.schema.js";
+export * from "./worksite-binding.schema.js";
 export * from "./user.schema.js";
 export * from "./user-profile.schema.js";
 export * from "./push-notifications.schema.js";
@@ -63,6 +64,7 @@ export * from "./admin-settings.schema.js";
 export * from "./workspace.schema.js";
 export * from "./prometeo-orchestration.schema.js";
 export * from "./prometeo-copilot.schema.js";
+export * from "./prometeo-conversation.schema.js";
 // Prometeo LiveSession (spec: prometeo/live-sessions; ADR-026)
 export * from "./live-session.schema.js";
 // Sense Vision — Construction Library + Mi Diccionario (spec: vision/sense-vision-field-library)

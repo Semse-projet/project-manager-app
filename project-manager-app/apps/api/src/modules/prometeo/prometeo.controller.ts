@@ -15,6 +15,8 @@ import { PrometeoToolExecutionService } from "./prometeo-tool-execution.service.
 import { findPrometeoToolDescriptor, listPrometeoToolRegistry } from "./prometeo-tool-registry.js";
 import { TradeGuideService } from "./trade-guide.service.js";
 import { ToolExecutionQueryService } from "./tool-governance/tool-execution-query.service.js";
+import { RateLimitTier } from "../../common/rate-limit-tiers.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 @Controller("v1/prometeo")
 export class PrometeoController {
@@ -52,6 +54,7 @@ export class PrometeoController {
 
   @Get("tools")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.tools")
   listTools(@Req() req: { headers?: Record<string, unknown> }) {
     return ok(resolveRequestId(req.headers ?? {}), {
       generatedAt: new Date().toISOString(),
@@ -63,7 +66,9 @@ export class PrometeoController {
   }
 
   @Post("tools/invoke")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.tools")
   async invokeTool(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     if (!this.toolExecution) {
       throw new BadRequestException("Prometeo tool execution is not available");
@@ -89,6 +94,7 @@ export class PrometeoController {
   /** H05 (entrega B, D4): estado y lineage de una ejecución; el detalle solo para quien la inició u OPS_ADMIN. */
   @Get("tools/executions/:executionId")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.tools")
   async getToolExecution(@Req() req: { headers?: Record<string, unknown> }, @Param("executionId") executionId: string) {
     if (!this.executionQuery) {
       throw new BadRequestException("Prometeo execution lookup is not available");
@@ -99,6 +105,7 @@ export class PrometeoController {
 
   @Get("tools/executions")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.tools")
   async listToolExecutions(
     @Req() req: { headers?: Record<string, unknown> },
     @Query("projectId") projectId?: string,
@@ -117,7 +124,9 @@ export class PrometeoController {
   }
 
   @Post("tools/invocations/:id/approve")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.tools")
   async approveToolInvocation(@Req() req: { headers?: Record<string, unknown> }, @Param("id") id: string) {
     if (!this.toolExecution) {
       throw new BadRequestException("Prometeo tool execution is not available");
@@ -130,6 +139,7 @@ export class PrometeoController {
 
   @Post("tools/invocations/:id/reject")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.tools")
   async rejectToolInvocation(@Req() req: { headers?: Record<string, unknown> }, @Param("id") id: string, @Body() body: unknown) {
     if (!this.toolExecution) {
       throw new BadRequestException("Prometeo tool execution is not available");
@@ -143,6 +153,7 @@ export class PrometeoController {
   }
 
   @Post("ingest")
+  @RateLimitTier("ai")
   @RequirePermissions("knowledge:manage")
   async ingest(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
@@ -175,6 +186,7 @@ export class PrometeoController {
 
   /** Ingest a file (PDF/DOCX/TXT/Markdown) as base64 payload */
   @Post("ingest-file")
+  @RateLimitTier("ai")
   @RequirePermissions("knowledge:manage")
   async ingestFile(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
@@ -292,6 +304,7 @@ export class PrometeoController {
   }
 
   @Post("search")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async search(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
@@ -309,6 +322,7 @@ export class PrometeoController {
   }
 
   @Post("rag-context")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async ragContext(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
@@ -327,6 +341,7 @@ export class PrometeoController {
 
   /** RAG query with LLM answer + citations — uses Ollama local-first (privacyCritical). */
   @Post("rag-query")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async ragQuery(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
@@ -468,6 +483,7 @@ export class PrometeoController {
 
   /** Training Agent — trade-specific guidance using indexed manuals/books. */
   @Post("trade-guide")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async runTradeGuide(@Req() req: { headers?: Record<string, unknown> }, @Body() body: unknown) {
     const actor = resolveRequestContext(req);
@@ -590,6 +606,7 @@ export class PrometeoController {
   }
 
   @Post("embeddings/backfill")
+  @RateLimitTier("ai")
   @RequirePermissions("agents:run:create")
   async backfillEmbeddings(@Req() req: { headers?: Record<string, unknown> }, @Body() body: Record<string, unknown>) {
     const actor = resolveRequestContext(req);

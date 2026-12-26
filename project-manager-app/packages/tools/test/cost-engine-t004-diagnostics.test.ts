@@ -99,6 +99,8 @@ type Row = {
   // difference rebuilt - original, in cents, by field
   naive: Record<string, number> | null; // rates re-derived from rounded amounts (the v0.2 spec's first-check method)
   roundedBaseExactRates: Record<string, number> | null; // rounded base + the engine's real rates
+  derivedRatesRealDivisor: Record<string, number> | null; // control C: re-derived rates + the REAL divisor
+  realRatesDerivedDivisor: Record<string, number> | null; // control D: REAL rates + the re-derived divisor
   withinAnalyticBound: boolean | null;
   rateDerivationError: { overhead: number; profit: number; fee: number; tax: number } | null;
   divisorDerived: number | null;
@@ -156,6 +158,8 @@ for (const s of SCENARIOS) {
       baseRoundingCents: null,
       naive: null,
       roundedBaseExactRates: null,
+      derivedRatesRealDivisor: null,
+      realRatesDerivedDivisor: null,
       withinAnalyticBound: null,
       rateDerivationError: null,
       divisorDerived: null,
@@ -213,6 +217,18 @@ for (const s of SCENARIOS) {
       perUnitDivisor: divisorDerived,
     });
     row.naive = diffFields(naive, result.costs);
+
+    // Controls that separate the two inferred inputs of (A), which change together there:
+    // (C) re-derived rates but the engine's REAL divisor; (D) the engine's REAL rates but the re-derived divisor.
+    const derivedRates = { overhead: derivedOverhead, profit: derivedProfit, semseFeeRate: derivedFee, taxRate: derivedTax };
+    row.derivedRatesRealDivisor = diffFields(
+      realBuild(result.costs.materials, result.costs.labor, { ...derivedRates, perUnitDivisor: last.options.perUnitDivisor }),
+      result.costs,
+    );
+    row.realRatesDerivedDivisor = diffFields(
+      realBuild(result.costs.materials, result.costs.labor, { ...last.options, perUnitDivisor: divisorDerived }),
+      result.costs,
+    );
 
     // (B) rounded base + the engine's REAL rates and divisor: isolates the effect of base rounding alone.
     const roundedBaseRealRates = realBuild(result.costs.materials, result.costs.labor, last.options);
@@ -289,6 +305,9 @@ test("report: engine-specific margins, rounding and reconstruction precision", (
 
   const exactNaive = rows.filter((r) => Object.values(r.naive!).every((v) => v === 0)).length;
   const exactRoundedBase = rows.filter((r) => Object.values(r.roundedBaseExactRates!).every((v) => v === 0)).length;
+  const isExact = (d: Record<string, number> | null) => Object.values(d!).every((v) => v === 0);
+  const exactRatesOnly = rows.filter((r) => isExact(r.derivedRatesRealDivisor)).length;
+  const exactDivisorOnly = rows.filter((r) => isExact(r.realRatesDerivedDivisor)).length;
   const maxNaiveTotal = Math.max(...rows.map((r) => Math.abs(r.naive!.total!)));
   const maxRoundedBaseTotal = Math.max(...rows.map((r) => Math.abs(r.roundedBaseExactRates!.total!)));
   const multiCall = rows.filter((r) => r.calls > 1);
@@ -309,7 +328,7 @@ test("report: engine-specific margins, rounding and reconstruction precision", (
   lines.push("");
   lines.push(`- Escenarios: ${rows.length} (24 motores × normal, complejo y límite). Todos válidos y con montos finitos.`);
   lines.push(`- Todos los motores llaman a \`buildCostSummary\` y \`costs\` es exactamente la salida de esa llamada: ${rows.every((r) => r.costsEqualLastCall) ? "sí" : "NO"}.`);
-  lines.push(`- Reejecutar \`buildCostSummary\` con los **argumentos capturados** reproduce \`costs\` byte a byte (tolerancia cero): ${rows.length}/${rows.length}.`);
+  lines.push(`- Reejecutar \`buildCostSummary\` con los **argumentos capturados** coincide exactamente con \`costs\` en la comparación estructural de objetos, sin tolerancia: ${rows.length}/${rows.length}.`);
   lines.push(`- Motores con más de una llamada a \`buildCostSummary\` en un escenario: ${multiCall.length === 0 ? "ninguno" : multiCall.map((r) => `${r.trade}/${r.kind}(${r.calls})`).join(", ")}.`);
   lines.push(`- Escenarios con \`perUnit\`: ${perUnitRows.length}.`);
   lines.push("");
@@ -318,11 +337,12 @@ test("report: engine-specific margins, rounding and reconstruction precision", (
   lines.push(`- Reconstrucciones exactas (0 centavos en todos los campos): **${exactNaive}/${rows.length}**.`);
   lines.push(`- Mayor diferencia en \`total\`: **${maxNaiveTotal} centavo(s)**.`);
   lines.push(`- Con la base redondeada pero las **tasas reales** del motor: exactas ${exactRoundedBase}/${rows.length}; mayor diferencia en \`total\`: ${maxRoundedBaseTotal} centavo(s). Todas dentro de la cota analítica (un centavo de redondeo de la base propagado por la fórmula, más dos redondeos de salida).`);
+  lines.push(`- Control C (tasas re-derivadas + divisor **real**): exactas ${exactRatesOnly}/${rows.length}. Control D (tasas **reales** + divisor re-derivado): exactas ${exactDivisorOnly}/${rows.length}.`);
   lines.push(`- Divisor de \`perUnit\` recuperado como \`total / perUnit\` que difiere del real: ${perUnitDivisorMismatch.length}/${perUnitRows.length} escenarios.`);
   lines.push("");
   const baseAlwaysInCents = rows.every((r) => r.baseRoundingCents!.materials === 0 && r.baseRoundingCents!.labor === 0);
   lines.push(`**Lectura:** la base (materiales y mano de obra) ya llega en centavos exactos en ${baseAlwaysInCents ? "todos" : "no todos"} los escenarios, así que el redondeo de la base no explica las diferencias.`);
-  lines.push(`Las ${rows.length - exactNaive} reconstrucciones inexactas se deben solo a **re-derivar las tasas dividiendo importes ya redondeados**: el motor no expone sus tasas ni su divisor. Con las tasas reales la reconstrucción es exacta (${exactRoundedBase}/${rows.length}).`);
+  lines.push(`Las ${rows.length - exactNaive} reconstrucciones inexactas del método (A) cambian a la vez las tasas y el divisor de \`perUnit\`, ambos inferidos de importes ya redondeados: el motor no expone ni sus tasas ni su divisor. Los controles separan el efecto: con las tasas re-derivadas y el divisor real (C) quedan ${rows.length - exactRatesOnly} inexactas; con las tasas reales y el divisor re-derivado (D) quedan ${rows.length - exactDivisorOnly}. ${exactDivisorOnly === rows.length && exactRatesOnly < rows.length ? "En este conjunto de escenarios, el error proviene de las tasas re-derivadas; el divisor re-derivado, aunque difiere del real, no altera los importes." : "Ambos insumos contribuyen; ver C y D."} Con las tasas y el divisor reales la reconstrucción es exacta (${exactRoundedBase}/${rows.length}).`);
   lines.push("Recomendación: que los motores expongan directamente `effectiveRates` (overhead, ganancia, comisión, impuesto), la base y `perUnitDivisor`, manteniendo la respuesta actual, en vez de reconstruirlos por división. No se usan tolerancias para ocultar estas diferencias.");
   lines.push("");
   lines.push("## Tasas efectivas por motor (capturadas, no derivadas)");

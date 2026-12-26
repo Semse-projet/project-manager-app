@@ -10,7 +10,7 @@ export const agentRunInputSchema = z.object({
   ]),
   triggerType: z.enum(["manual", "event", "schedule"]).default("manual"),
   correlationId: z.string().min(1),
-  payload: z.record(z.unknown())
+  payload: z.record(z.string(), z.unknown())
 });
 
 export type AgentRunInput = z.infer<typeof agentRunInputSchema>;

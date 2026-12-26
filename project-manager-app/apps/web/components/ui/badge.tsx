@@ -15,11 +15,11 @@ type BadgeProps = {
 };
 
 const variantClasses: Record<BadgeVariant, string> = {
-  default: "bg-white/[0.06] text-muted border-white/[0.1]",
-  success: "bg-green-500/10 text-green-400 border-green-500/25",
-  info:    "bg-blue-500/10 text-blue-300 border-blue-500/25",
-  warn:    "bg-amber-500/10 text-amber-300 border-amber-500/25",
-  error:   "bg-red-500/10 text-red-400 border-red-500/25",
+  default: "bg-[var(--raised)] text-muted border-[var(--border)]",
+  success: "bg-green-500/10 text-[var(--ok)] border-green-500/25",
+  info:    "bg-blue-500/10 text-[var(--brand)] border-blue-500/25",
+  warn:    "bg-amber-500/10 text-[var(--warn)] border-amber-500/25",
+  error:   "bg-red-500/10 text-[var(--error)] border-red-500/25",
   brand:   "bg-brand/10 text-brand border-brand/25",
 };
 

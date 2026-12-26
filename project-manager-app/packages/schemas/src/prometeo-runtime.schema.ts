@@ -20,7 +20,7 @@ export const prometeoAttachmentSchema = z.object({
   mimeType: z.string().trim().min(1).optional(),
   sizeBytes: z.number().int().nonnegative().optional(),
   url: z.string().trim().min(1).optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const prometeoEntityReferenceSchema = z.object({
@@ -28,7 +28,7 @@ export const prometeoEntityReferenceSchema = z.object({
   id: z.string().trim().min(1),
   label: z.string().trim().min(1).optional(),
   namespace: z.string().trim().min(1).optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const prometeoPageContextSchema = z.object({
@@ -36,7 +36,7 @@ export const prometeoPageContextSchema = z.object({
   module: z.string().trim().min(1).optional(),
   title: z.string().trim().min(1).optional(),
   entity: prometeoEntityReferenceSchema.optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** Límites del historial que envía el cliente: acotan el tamaño del prompt y lo que un cliente puede inyectar. */
@@ -49,17 +49,29 @@ export const prometeoChatTurnSchema = z.object({
   content: z.string().max(PROMETEO_HISTORY_MAX_TURN_CHARS * 4),
 });
 
+export const PROMETEO_STORED_REWRITE_MAX_TURNS = 80;
+export const PROMETEO_STORED_REWRITE_MAX_TURN_CHARS = 20_000;
+
+export const prometeoStoredTurnSchema = z.object({
+  role: z.enum(["user", "assistant"]),
+  content: z.string().max(PROMETEO_STORED_REWRITE_MAX_TURN_CHARS),
+});
+
 export const prometeoRequestSchema = z.object({
   message: z.string().trim().optional(),
   history: z.array(prometeoChatTurnSchema).max(PROMETEO_HISTORY_MAX_TURNS * 4).optional(),
+  /** Si es verdadero, el historial guardado se reemplaza por `replaceStoredMessages` antes de agregar el turno nuevo. */
+  replaceStoredHistory: z.boolean().optional(),
+  replaceStoredMessages: z.array(prometeoStoredTurnSchema).max(PROMETEO_STORED_REWRITE_MAX_TURNS).optional(),
   attachments: z.array(prometeoAttachmentSchema).default([]),
   selectedEntities: z.array(prometeoEntityReferenceSchema).default([]),
   requestedAction: z.string().trim().min(1).optional(),
-  requestedActionInput: z.record(z.unknown()).optional(),
+  requestedActionInput: z.record(z.string(), z.unknown()).optional(),
   threadId: z.string().trim().min(1).optional(),
   missionId: z.string().trim().min(1).optional(),
   agentId: z.string().trim().min(1).optional(),
   projectId: z.string().trim().min(1).optional(),
+  deviceType: z.enum(["mobile", "desktop"]).optional(),
   pageContext: prometeoPageContextSchema.optional(),
   context: z.unknown().optional(),
 }).superRefine((value, ctx) => {
@@ -88,7 +100,7 @@ export const prometeoResponseBlockSchema = z.object({
   title: z.string().trim().min(1).optional(),
   summary: z.string().trim().min(1).optional(),
   status: prometeoResponseBlockStatusSchema.default("info"),
-  payload: z.record(z.unknown()).optional(),
+  payload: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const prometeoRiskLevelSchema = z.enum(["low", "medium", "high", "critical"]);
@@ -104,7 +116,7 @@ export const prometeoProposedActionSchema = z.object({
   approvalPolicy: prometeoApprovalPolicySchema.default("none"),
   requiresApproval: z.boolean().default(false),
   status: z.enum(["proposed", "awaiting_approval", "approved", "rejected", "blocked"]).default("proposed"),
-  input: z.record(z.unknown()).optional(),
+  input: z.record(z.string(), z.unknown()).optional(),
   reason: z.string().trim().min(1).optional(),
 });
 
@@ -131,7 +143,7 @@ export const toolResultPartSchema = z.discriminatedUnion("type", [
     type: z.literal("image"),
     url: z.string().trim().min(1),
     mimeType: z.string().trim().min(1),
-    metadata: z.record(z.unknown()).optional(),
+    metadata: z.record(z.string(), z.unknown()).optional(),
   }),
   z.object({ type: z.literal("pdf"), url: z.string().trim().min(1), filename: z.string().trim().min(1) }),
   z.object({ type: z.literal("csv"), url: z.string().trim().min(1), filename: z.string().trim().min(1) }),
@@ -187,7 +199,7 @@ export const prometeoMissionCreateSchema = z.object({
   selectedEntities: z.array(prometeoEntityReferenceSchema).default([]),
   proposedActions: z.array(prometeoProposedActionSchema).default([]),
   successCriteria: z.array(z.string().trim().min(1)).default([]),
-  context: z.record(z.unknown()).default({}),
+  context: z.record(z.string(), z.unknown()).default({}),
 });
 
 export const prometeoMissionCheckpointSchema = z.object({
@@ -211,7 +223,7 @@ export const prometeoCitationSchema = z.object({
   excerpt: z.string().trim().min(1).optional(),
   url: z.string().trim().min(1).optional(),
   score: z.number().optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const prometeoResponseSchema = z.object({
@@ -222,12 +234,13 @@ export const prometeoResponseSchema = z.object({
   mission: prometeoMissionStateSchema.optional(),
   citations: z.array(prometeoCitationSchema).default([]),
   refreshTargets: z.array(z.string().trim().min(1)).default([]),
+  truncated: z.boolean().optional(),
 });
 
 export const prometeoToolInvokeSchema = z.object({
   namespace: z.string().trim().min(1),
   name: z.string().trim().min(1),
-  input: z.record(z.unknown()).default({}),
+  input: z.record(z.string(), z.unknown()).default({}),
   threadId: z.string().trim().min(1).optional(),
   missionId: z.string().trim().min(1).optional(),
 });
@@ -246,7 +259,7 @@ export const prometeoToolDescriptorSchema = z.object({
     method: z.enum(["GET", "POST", "PATCH", "DELETE"]),
     path: z.string().trim().min(1),
   }).optional(),
-  inputSchema: z.record(z.unknown()).optional(),
+  inputSchema: z.record(z.string(), z.unknown()).optional(),
   outputKind: z.string().trim().min(1).optional(),
   tags: z.array(z.string().trim().min(1)).default([]),
   adapterPending: z.boolean().default(false),

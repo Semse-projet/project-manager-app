@@ -26,6 +26,12 @@ import {
 import { JobDisputeHistory } from "../../../../components/disputes/JobDisputeHistory";
 import { NotificationBanner } from "../../../../components/notifications/NotificationBanner";
 import { EvidenceChecklistCard } from "@/components/semse/EvidenceChecklistCard";
+import { ActionErrorBanner, RetryButton } from "../../../../components/feedback/ActionErrorBanner";
+import { normalizeMilestoneStatus } from "@/lib/milestone-status";
+import { ProjectTwin } from "@/components/projects/twin/ProjectTwin";
+
+// ui.worker-job-twin-3d — AC-WT-07: sin el flag la página queda como antes.
+const WORKER_TWIN_ENABLED = process.env.NEXT_PUBLIC_SEMSE_WORKER_TWIN_ENABLED === "true";
 
 type JobDetail = Record<string, unknown>;
 type JobMilestone = Record<string, unknown>;
@@ -72,10 +78,35 @@ const MILESTONE_META: Record<string, { label: string; color: string; bg: string 
 
 const WORKER_NEXT_ACTION: Record<string, { label: string; detail: string; tone: string }> = {
   reserved:    { label: "Reservado — confirma tu disponibilidad",           detail: "El cliente aún no acepta. Puedes esperar o contactarlo.",           tone: "var(--warn)" },
-  in_progress: { label: "En progreso — avanza y envía los milestones",      detail: "Sube evidencia y marca cada milestone como completado.",            tone: "var(--info)" },
+  in_progress: { label: "En progreso — avanza y entrega los hitos",      detail: "Sube evidencia, marca cada hito como completado y envía el trabajo a revisión cuando termines.",            tone: "var(--info)" },
   review:      { label: "En revisión — el cliente está evaluando tu entrega", detail: "Espera aprobación. Puedes subir evidencia adicional si hace falta.", tone: "var(--warn)" },
   dispute:     { label: "Disputa activa — aporta evidencia",                detail: "El equipo de ops está revisando. Sube pruebas de tu trabajo.",      tone: "var(--error)" },
   completed:   { label: "Trabajo completado",                               detail: "El trabajo se cerró correctamente.",                                tone: "var(--ok)" },
+};
+
+const EVIDENCE_KIND_LABEL: Record<string, string> = {
+  PHOTO: "Foto",
+  VIDEO: "Video",
+  DOCUMENT: "Documento",
+};
+
+const EVIDENCE_VALIDATION_LABEL: Record<string, string> = {
+  pending: "Pendiente de revisión",
+  PENDING: "Pendiente de revisión",
+  valid: "Validada",
+  VALID: "Validada",
+  validated: "Validada",
+  VALIDATED: "Validada",
+  rejected: "Rechazada",
+  REJECTED: "Rechazada",
+};
+
+const URGENCY_LABEL: Record<string, string> = {
+  low: "Baja",
+  normal: "Normal",
+  medium: "Media",
+  high: "Alta",
+  urgent: "Urgente",
 };
 
 function EvidenceIcon({ kind }: { kind: string }) {
@@ -94,6 +125,10 @@ export default function WorkerJobDetailPage() {
   const [escrow,     setEscrow]     = useState<Record<string, unknown> | null>(null);
   const [loading,    setLoading]    = useState(true);
   const [error,      setError]      = useState<string | null>(null);
+  // Errores de acciones: se muestran sobre el contenido sin ocultar la página
+  // (antes un fallo al enviar un hito reemplazaba todo por un error sin salida).
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmReview, setConfirmReview] = useState(false);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [submitNote, setSubmitNote] = useState<Record<string, string>>({});
 
@@ -124,11 +159,12 @@ export default function WorkerJobDetailPage() {
   const handleStartJob = async () => {
     if (pendingAction) return;
     setPendingAction("start-job");
+    setActionError(null);
     try {
       await transitionJobStatus(jobId, "in_progress");
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "No se pudo iniciar el trabajo.");
+      setActionError(e instanceof Error ? e.message : "No se pudo iniciar el trabajo. Inténtalo de nuevo.");
     } finally {
       setPendingAction(null);
     }
@@ -137,12 +173,14 @@ export default function WorkerJobDetailPage() {
   const handleSubmitMilestone = async (milestoneId: string) => {
     if (pendingAction) return;
     setPendingAction(milestoneId);
+    setActionError(null);
     try {
       const note = submitNote[milestoneId]?.trim();
       await mutateMilestone(milestoneId, "submit", note ? { note } : undefined);
+      setSubmitNote(n => ({ ...n, [milestoneId]: "" }));
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "No se pudo enviar el milestone.");
+      setActionError(e instanceof Error ? e.message : "No se pudo enviar el hito. Tu nota se conservó; inténtalo de nuevo.");
     } finally {
       setPendingAction(null);
     }
@@ -161,16 +199,31 @@ export default function WorkerJobDetailPage() {
     ? acceptedGuide
     : (WORKER_NEXT_ACTION[normalizedStatus] ?? null);
 
+  const handleSendForReview = async () => {
+    if (pendingAction) return;
+    setPendingAction("send-review");
+    setActionError(null);
+    try {
+      await transitionJobStatus(jobId, "review");
+      setConfirmReview(false);
+      await load();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "No se pudo enviar para revisión. Inténtalo de nuevo.");
+    } finally {
+      setPendingAction(null);
+    }
+  };
+
   const milestoneSummary = {
-    approved: milestones.filter(m => ["APPROVED", "PAID"].includes(String(m.status))).length,
+    approved: milestones.filter(m => ["APPROVED", "PAID"].includes(normalizeMilestoneStatus(m.status))).length,
     total: milestones.length,
   };
 
   return (
     <div style={{ maxWidth: "1024px", margin: "0 auto", display: "grid", gap: "18px" }}>
       {/* Breadcrumb */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
+        <nav aria-label="Ruta de navegación" style={{ display: "flex", alignItems: "center", gap: "10px" }}>
           <Link href="/worker/dashboard" style={{ display: "inline-flex", alignItems: "center", gap: "4px", color: "var(--muted)", fontSize: "12px", fontWeight: 600, textDecoration: "none" }}>
             <ChevronLeft size={13} /> Dashboard
           </Link>
@@ -178,13 +231,13 @@ export default function WorkerJobDetailPage() {
           <Link href="/worker/jobs" style={{ color: "var(--muted)", fontSize: "12px", fontWeight: 600, textDecoration: "none" }}>
             Mis trabajos
           </Link>
-        </div>
+        </nav>
         <NotificationBanner audience="worker" />
       </div>
 
       {/* Title */}
       <div>
-        <span style={{ display: "inline-flex", alignItems: "center", padding: "4px 10px", borderRadius: "999px", background: jobStatusMeta.bg, color: jobStatusMeta.color, fontSize: "11px", fontWeight: 700, border: `1px solid ${jobStatusMeta.color}30` }}>
+        <span style={{ display: "inline-flex", alignItems: "center", padding: "4px 10px", borderRadius: "999px", background: jobStatusMeta.bg, color: jobStatusMeta.color, fontSize: "11px", fontWeight: 700, border: `1px solid color-mix(in srgb, ${jobStatusMeta.color} 19%, transparent)` }}>
           {jobStatusMeta.label}
         </span>
         <h1 style={{ fontSize: "22px", fontWeight: 800, color: "var(--ink)", margin: "10px 0 4px" }}>
@@ -200,13 +253,14 @@ export default function WorkerJobDetailPage() {
           {[1, 2, 3].map(i => <div key={i} style={{ height: "120px", borderRadius: "16px", border: "1px solid var(--border)", background: "var(--surface)", animation: "pulse 1.5s ease-in-out infinite" }} />)}
         </div>
       ) : error ? (
-        <ErrorState message={error} />
+        <ErrorState message={error} action={<RetryButton onRetry={() => void load()} />} />
       ) : (
         <>
+          <ActionErrorBanner message={actionError} onDismiss={() => setActionError(null)} />
           {/* Next action banner */}
           {nextAction && (
-            <div style={{ borderRadius: "14px", border: `1px solid ${nextAction.tone}44`, background: `${nextAction.tone}11`, padding: "14px 18px", display: "flex", gap: "10px", alignItems: "flex-start" }}>
-              <span style={{ fontSize: "16px", lineHeight: 1 }}>▶</span>
+            <div style={{ borderRadius: "14px", border: `1px solid color-mix(in srgb, ${nextAction.tone} 27%, transparent)`, background: `color-mix(in srgb, ${nextAction.tone} 7%, transparent)`, padding: "14px 18px", display: "flex", gap: "10px", alignItems: "flex-start" }}>
+              <span aria-hidden="true" style={{ fontSize: "16px", lineHeight: 1 }}>▶</span>
               <div>
                 <strong style={{ fontSize: "14px", color: nextAction.tone, display: "block", marginBottom: "2px" }}>{nextAction.label}</strong>
                 <span style={{ fontSize: "12px", color: "var(--muted)" }}>{nextAction.detail}</span>
@@ -217,7 +271,7 @@ export default function WorkerJobDetailPage() {
                       disabled={pendingAction !== null}
                       style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 10, border: "none", background: "var(--ok)", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", opacity: pendingAction ? 0.7 : 1 }}
                     >
-                      ▶ Iniciar trabajo
+                      {pendingAction === "start-job" ? "Iniciando…" : "Iniciar trabajo"}
                     </button>
                   </div>
                 ) : normalizedStatus === "accepted" && !escrowFunded ? (
@@ -226,25 +280,48 @@ export default function WorkerJobDetailPage() {
                       disabled
                       style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 10, border: "1px solid var(--border)", background: "transparent", color: "var(--muted)", fontSize: 12, fontWeight: 700, cursor: "not-allowed", opacity: 0.6 }}
                     >
-                      ⏳ Esperando fondeo
+                      Esperando fondeo del cliente
                     </button>
                   </div>
                 ) : null}
                 {normalizedStatus === "in_progress" ? (
-                  <div style={{ marginTop: 10 }}>
-                    <button
-                      onClick={async () => {
-                        if (pendingAction) return;
-                        setPendingAction("send-review");
-                        try { await transitionJobStatus(jobId, "review"); await load(); }
-                        catch (e) { setError(e instanceof Error ? e.message : "Error al enviar para revisión."); }
-                        finally { setPendingAction(null); }
-                      }}
-                      disabled={pendingAction !== null}
-                      style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 10, border: "none", background: "var(--info)", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", opacity: pendingAction ? 0.7 : 1 }}
-                    >
-                      Enviar para revisión →
-                    </button>
+                  <div style={{ marginTop: 10, display: "grid", gap: 8 }}>
+                    {!confirmReview ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReview(true)}
+                        disabled={pendingAction !== null}
+                        style={{ justifySelf: "start", display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 10, border: "none", background: "var(--info)", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", opacity: pendingAction ? 0.7 : 1 }}
+                      >
+                        Enviar para revisión →
+                      </button>
+                    ) : (
+                      <div role="group" aria-label="Confirmar envío para revisión" style={{ display: "grid", gap: 8, padding: "10px 12px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--surface)" }}>
+                        <span style={{ fontSize: 12, color: "var(--ink)" }}>
+                          {milestoneSummary.total > 0 && milestones.some(m => ["DRAFT", "REJECTED"].includes(normalizeMilestoneStatus(m.status)))
+                            ? "Aún tienes hitos sin marcar como completados. ¿Enviar el trabajo al cliente de todas formas?"
+                            : "El cliente revisará tu entrega. ¿Confirmas que el trabajo está terminado?"}
+                        </span>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            onClick={() => void handleSendForReview()}
+                            disabled={pendingAction !== null}
+                            style={{ padding: "8px 14px", borderRadius: 10, border: "none", background: "var(--info)", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", opacity: pendingAction ? 0.7 : 1 }}
+                          >
+                            {pendingAction === "send-review" ? "Enviando…" : "Sí, enviar"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmReview(false)}
+                            disabled={pendingAction !== null}
+                            style={{ padding: "8px 14px", borderRadius: 10, border: "1px solid var(--border)", background: "transparent", color: "var(--ink)", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ) : null}
                 {normalizedStatus === "dispute" ? (
@@ -264,7 +341,7 @@ export default function WorkerJobDetailPage() {
                       href={`/worker/jobs/${jobId}/rate`}
                       style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 10, border: "1px solid rgba(16,185,129,.35)", background: "rgba(16,185,129,.1)", color: "var(--ok)", fontSize: 12, fontWeight: 700, textDecoration: "none" }}
                     >
-                      ⭐ Calificar al cliente
+                      Calificar al cliente
                     </Link>
                   </div>
                 ) : null}
@@ -298,10 +375,10 @@ export default function WorkerJobDetailPage() {
               )}
               <div style={{ padding: "12px 14px", borderRadius: "12px", background: "var(--bg)", border: "1px solid var(--border)" }}>
                 <div style={{ fontSize: "11px", color: "var(--muted)", marginBottom: "4px" }}>Urgencia</div>
-                <div style={{ fontSize: "13px", color: "var(--ink)" }}>{asString(job?.urgency) ?? "—"}</div>
+                <div style={{ fontSize: "13px", color: "var(--ink)" }}>{(() => { const u = asString(job?.urgency); return u ? (URGENCY_LABEL[u.toLowerCase()] ?? u) : "—"; })()}</div>
               </div>
               <div style={{ padding: "12px 14px", borderRadius: "12px", background: "var(--bg)", border: "1px solid var(--border)" }}>
-                <div style={{ fontSize: "11px", color: "var(--muted)", marginBottom: "4px" }}>Deadline</div>
+                <div style={{ fontSize: "11px", color: "var(--muted)", marginBottom: "4px" }}>Fecha límite</div>
                 <div style={{ fontSize: "13px", color: "var(--ink)" }}>{formatDate(asString(job?.deadline))}</div>
               </div>
             </div>
@@ -315,11 +392,24 @@ export default function WorkerJobDetailPage() {
             />
           )}
 
+          {WORKER_TWIN_ENABLED && milestones.length > 0 && (
+            <section aria-label="Tu obra" style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "16px", padding: "20px 22px" }}>
+              <ProjectTwin
+                projectStatus={normalizedStatus}
+                milestonesUrl={`/api/semse/jobs/${encodeURIComponent(jobId)}/milestones`}
+                highlightNext
+                milestoneAnchorPrefix="milestone-"
+                hideOnForbidden
+                levelHeight={50}
+              />
+            </section>
+          )}
+
           {/* Milestones */}
           <section id="milestones-section" style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "16px", padding: "20px 22px", scrollMarginTop: "80px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap", marginBottom: "16px" }}>
               <div>
-                <h2 style={{ fontSize: "16px", fontWeight: 800, color: "var(--ink)", margin: 0 }}>Milestones</h2>
+                <h2 style={{ fontSize: "16px", fontWeight: 800, color: "var(--ink)", margin: 0 }}>Hitos</h2>
                 <p style={{ fontSize: "12px", color: "var(--muted)", margin: "4px 0 0" }}>{milestoneSummary.approved}/{milestoneSummary.total} hitos aprobados</p>
               </div>
               <Link href={`/worker/evidence?jobId=${jobId}`} style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "8px 14px", borderRadius: "9px", background: "rgba(16,185,129,.12)", color: "var(--ok)", fontSize: "12px", fontWeight: 700, textDecoration: "none" }}>
@@ -328,34 +418,35 @@ export default function WorkerJobDetailPage() {
             </div>
             <div style={{ display: "grid", gap: "10px" }}>
               {milestones.length === 0 ? (
-                <div style={{ padding: "20px", borderRadius: "12px", border: "1px dashed var(--border)", color: "var(--muted)", fontSize: "12px" }}>Aún no hay milestones para este trabajo.</div>
+                <div style={{ padding: "20px", borderRadius: "12px", border: "1px dashed var(--border)", color: "var(--muted)", fontSize: "12px" }}>Aún no hay hitos para este trabajo. Cuando el cliente los defina, aparecerán aquí para que marques tu avance.</div>
               ) : (
                 milestones
                   .slice()
                   .sort((a, b) => (asNumber(a.sequence) ?? 0) - (asNumber(b.sequence) ?? 0))
                   .map((milestone, index) => {
-                    const status = asString(milestone.status) ?? "DRAFT";
+                    const status = normalizeMilestoneStatus(milestone.status);
                     const meta = MILESTONE_META[status] ?? MILESTONE_META.DRAFT;
                     const milestoneId = asString(milestone.id) ?? `m-${index}`;
                     const canSubmit = status === "DRAFT" || status === "REJECTED";
                     const isBusy = pendingAction === milestoneId;
                     return (
-                      <div key={milestoneId} style={{ padding: "14px 16px", borderRadius: "14px", background: "var(--bg)", border: "1px solid var(--border)" }}>
+                      <div key={milestoneId} id={`milestone-${milestoneId}`} style={{ padding: "14px 16px", borderRadius: "14px", background: "var(--bg)", border: "1px solid var(--border)", scrollMarginTop: "80px" }}>
                         <div style={{ display: "grid", gridTemplateColumns: "auto 1fr auto", gap: "12px", alignItems: "center" }}>
                           <div style={{ width: "30px", height: "30px", borderRadius: "999px", background: "var(--surface)", border: "1px solid var(--border)", display: "grid", placeItems: "center", fontSize: "12px", fontWeight: 800, color: "var(--muted)" }}>
                             {index + 1}
                           </div>
                           <div>
-                            <p style={{ fontSize: "13px", fontWeight: 700, color: "var(--ink)" }}>{asString(milestone.title) ?? `Milestone ${index + 1}`}</p>
+                            <p style={{ fontSize: "13px", fontWeight: 700, color: "var(--ink)" }}>{asString(milestone.title) ?? `Hito ${index + 1}`}</p>
                             <p style={{ fontSize: "11px", color: "var(--muted)", marginTop: "2px" }}>{formatMoney(asNumber(milestone.amount))}</p>
                           </div>
-                          <span style={{ fontSize: "11px", fontWeight: 700, padding: "3px 10px", borderRadius: "999px", background: meta.bg, color: meta.color, whiteSpace: "nowrap", border: `1px solid ${meta.color}30` }}>
+                          <span style={{ fontSize: "11px", fontWeight: 700, padding: "3px 10px", borderRadius: "999px", background: meta.bg, color: meta.color, whiteSpace: "nowrap", border: `1px solid color-mix(in srgb, ${meta.color} 19%, transparent)` }}>
                             {meta.label}
                           </span>
                         </div>
                         {canSubmit && (
                           <div style={{ marginTop: "12px", display: "grid", gap: "8px" }}>
                             <textarea
+                              aria-label={`Nota de entrega para ${asString(milestone.title) ?? `hito ${index + 1}`}`}
                               value={submitNote[milestoneId] ?? ""}
                               onChange={e => setSubmitNote(n => ({ ...n, [milestoneId]: e.target.value }))}
                               placeholder="Nota de entrega (opcional)..."
@@ -364,10 +455,10 @@ export default function WorkerJobDetailPage() {
                             />
                             <button
                               onClick={() => void handleSubmitMilestone(milestoneId)}
-                              disabled={isBusy}
+                              disabled={pendingAction !== null}
                               style={{ alignSelf: "start", padding: "7px 16px", borderRadius: "8px", border: "none", background: isBusy ? "var(--muted)" : "var(--info)", color: "#fff", fontSize: "12px", fontWeight: 700, cursor: isBusy ? "not-allowed" : "pointer" }}
                             >
-                              {isBusy ? "Enviando..." : "Marcar como completado"}
+                              {isBusy ? "Enviando…" : status === "REJECTED" ? "Reenviar hito corregido" : "Marcar como completado"}
                             </button>
                           </div>
                         )}
@@ -393,7 +484,7 @@ export default function WorkerJobDetailPage() {
               </Link>
             </div>
             {evidence.length === 0 ? (
-              <div style={{ padding: "18px 20px", borderRadius: "14px", border: "1px dashed var(--border)", color: "var(--muted)", fontSize: "12px" }}>Aún no hay evidencias para este trabajo.</div>
+              <div style={{ padding: "18px 20px", borderRadius: "14px", border: "1px dashed var(--border)", color: "var(--muted)", fontSize: "12px" }}>Aún no hay evidencias. Sube fotos o documentos del avance para que el cliente pueda aprobar tus hitos más rápido.</div>
             ) : (
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" }}>
                 {evidence.map((item, index) => {
@@ -404,15 +495,15 @@ export default function WorkerJobDetailPage() {
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
                         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                           <EvidenceIcon kind={kind} />
-                          <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--ink)" }}>{kind}</span>
+                          <span style={{ fontSize: "12px", fontWeight: 700, color: "var(--ink)" }}>{EVIDENCE_KIND_LABEL[kind] ?? kind}</span>
                         </div>
                         <span style={{ fontSize: "10px", fontWeight: 700, padding: "2px 7px", borderRadius: "999px", background: "var(--surface)", border: "1px solid var(--border)", color: "var(--muted)" }}>
-                          {asString(item.validationStatus) ?? "pending"}
+                          {(() => { const v = asString(item.validationStatus) ?? "pending"; return EVIDENCE_VALIDATION_LABEL[v] ?? v; })()}
                         </span>
                       </div>
                       <div style={{ fontSize: "12px", color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{key}</div>
                       <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "11px", color: "var(--muted)", marginTop: "6px" }}>
-                        <Clock3 size={11} />
+                        <Clock3 size={11} aria-hidden="true" />
                         {formatDate(asString(item.createdAt) ?? asString(item.capturedAt))}
                       </div>
                     </div>
@@ -434,8 +525,8 @@ export default function WorkerJobDetailPage() {
 
       {pendingAction && (
         <div style={{ position: "sticky", bottom: "18px", display: "flex", justifyContent: "center" }}>
-          <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", padding: "10px 14px", borderRadius: "999px", background: "var(--ink)", color: "#fff", fontSize: "12px", fontWeight: 700, boxShadow: "0 10px 30px rgba(0,0,0,.25)" }}>
-            <AlertCircle size={14} /> Procesando...
+          <div role="status" aria-live="polite" style={{ display: "inline-flex", alignItems: "center", gap: "8px", padding: "10px 14px", borderRadius: "999px", background: "var(--ink)", color: "var(--bg)", fontSize: "12px", fontWeight: 700, boxShadow: "0 10px 30px rgba(0,0,0,.25)" }}>
+            <AlertCircle size={14} aria-hidden="true" /> Procesando…
           </div>
         </div>
       )}

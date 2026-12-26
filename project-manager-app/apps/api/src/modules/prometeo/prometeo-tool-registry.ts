@@ -426,7 +426,7 @@ export const PROMETEO_TOOL_REGISTRY: PrometeoToolDescriptor[] = [
       "Convierte texto o transcripción de un reporte de campo en una propuesta (incidencia, tarea completada o tarea nueva). " +
       "No persiste nada ni emite diagnósticos; relaciona con tareas e incidencias existentes antes de proponer crear. " +
       "text es opcional si evidenceIds incluye audio (T-054): se transcribe automáticamente antes de procesar. " +
-      "Si evidenceIds incluye fotos, se adjuntan candidatos de reconocimiento de objetos (visionSignals) como contexto, nunca como diagnóstico.",
+      "Una foto identificada solo por fileUrl no se descarga ni se envía a visión (visionSignals vacío) hasta que exista un asset de storage autorizado.",
     permissions: ["agro:report"],
     endpoint: { method: "POST", path: "/v1/agro/farms/:farmId/intake/propose" },
     inputSchema: {
@@ -484,6 +484,38 @@ export const PROMETEO_TOOL_REGISTRY: PrometeoToolDescriptor[] = [
     },
     outputKind: "AgroIncident",
     tags: ["agro", "incidents", "write"],
+    adapterPending: false,
+  }),
+  writeTool({
+    namespace: "milestones",
+    name: "approve",
+    label: "Aprobar hito",
+    description: "Aprueba un hito ya enviado. No libera el pago. Exige confirmación.",
+    permissions: ["milestones:approve"],
+    endpoint: { method: "POST", path: "/v1/milestones/:milestoneId/approve" },
+    inputSchema: { type: "object", required: ["milestoneId"], properties: { milestoneId: { type: "string" } } },
+    outputKind: "Milestone",
+    tags: ["milestones", "write"],
+    riskLevel: "medium",
+    approvalPolicy: "confirm",
+    adapterPending: false,
+  }),
+  writeTool({
+    namespace: "communications",
+    name: "send_client_message",
+    label: "Enviar mensaje al cliente",
+    description: "Envía un mensaje al cliente por el canal de comunicaciones. Exige confirmación y el permiso communications:write.",
+    permissions: ["communications:write"],
+    endpoint: { method: "POST", path: "/v1/communications/send" },
+    inputSchema: {
+      type: "object",
+      required: ["body"],
+      properties: { body: { type: "string" }, projectId: { type: "string" }, jobId: { type: "string" } },
+    },
+    outputKind: "CommunicationMessage",
+    tags: ["communications", "write"],
+    riskLevel: "medium",
+    approvalPolicy: "confirm",
     adapterPending: false,
   }),
   writeTool({
@@ -622,6 +654,30 @@ export const PROMETEO_TOOL_REGISTRY: PrometeoToolDescriptor[] = [
     },
     outputKind: "TaskAllocationView",
     tags: ["business-os", "tasks", "write", "disabled"],
+  }),
+  writeTool({
+    namespace: "jobs",
+    name: "save_drawing_budget",
+    label: "Guardar presupuesto del plano",
+    description: "Escribe el presupuesto base de una lectura de plano en el trabajo. No se ejecuta hasta la confirmación. El total tiene que coincidir con la fórmula SEMSE.",
+    permissions: ["projects:financials:write"],
+    endpoint: { method: "PATCH", path: "/v1/jobs/:jobId" },
+    inputSchema: {
+      type: "object",
+      required: ["jobId", "materials", "labor", "total", "source"],
+      properties: {
+        jobId: { type: "string" },
+        materials: { type: "number" },
+        labor: { type: "number" },
+        total: { type: "number" },
+        source: { type: "string" },
+      },
+    },
+    outputKind: "JobRecord",
+    tags: ["jobs", "budget", "write"],
+    riskLevel: "medium",
+    approvalPolicy: "confirm",
+    adapterPending: false,
   }),
 ];
 

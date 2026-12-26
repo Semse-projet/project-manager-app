@@ -6,7 +6,7 @@
  * Conectado al API real via semse-api.ts
  */
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Briefcase, DollarSign, CheckSquare, AlertTriangle, Plus, ArrowRight, FolderKanban, Users, Star } from "lucide-react";
 import Link from "next/link";
 import { EmptyState, ErrorState, HtmlInCanvasPanel } from "@semse/ui";
@@ -16,6 +16,7 @@ import { ClientSummaryCardLink } from "../../../components/client/ClientSummaryC
 import { NotificationBanner } from "../../../components/notifications/NotificationBanner";
 import { CLIENT_ROUTES, clientDisputesHref, clientJobsHref, clientPaymentsHref } from "../../../lib/client-routes";
 import { fetchRatings, type RatingListItem } from "../../../semse-api";
+import { RetryButton } from "../../../components/feedback/ActionErrorBanner";
 import { useLanguage, type LanguagePreference } from "../../../../lib/language-context";
 import { messageKey, messageTextOr, renderMessage, type UiMessage } from "../../../../lib/ui-message";
 
@@ -58,7 +59,7 @@ function preferredProfessionalLabel(job: JobRecordView): string | null {
 }
 
 const CLIENT_TIER: Record<string, { label: string; color: string }> = {
-  nuevo:        { label: "Nuevo",         color: "#64748b" },
+  nuevo:        { label: "Nuevo",         color: "var(--muted)" },
   confiable:    { label: "Confiable",     color: "var(--brand)" },
   preferido:    { label: "Preferido",     color: "var(--violet)" },
   elite:        { label: "Elite",         color: "var(--ok)" },
@@ -82,17 +83,21 @@ export default function ClientDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState<UiMessage | null>(null);
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoading(true);
+    setApiError(null);
     const jobsPromise = fetch("/api/semse/jobs").then(r => r.json() as Promise<{ data?: JobRecordView[]; error?: unknown }>);
     const ratingsPromise = fetchRatings().catch(() => ({ actorUserId: null, items: [] as RatingListItem[] }));
 
     Promise.all([jobsPromise, ratingsPromise])
       .then(async ([d, ratingsData]) => {
         // Ratings
-        const actor = ratingsData.actorUserId;
+        const actor = ratingsData?.actorUserId ?? null;
         setActorUserId(actor);
-        const given    = ratingsData.items.filter(r => r.fromUser.id === actor);
-        const received = ratingsData.items.filter(r => r.toUser.id === actor);
+        // Un fallo o formato inesperado de las reseñas no debe tumbar el panel entero.
+        const ratingItems = Array.isArray(ratingsData?.items) ? ratingsData.items : [];
+        const given    = ratingItems.filter(r => r.fromUser?.id === actor);
+        const received = ratingItems.filter(r => r.toUser?.id === actor);
         setGivenJobIds(new Set(given.map(r => r.jobId)));
         setReceivedRatings(received);
 
@@ -117,10 +122,15 @@ export default function ClientDashboardPage() {
       })
       .catch(() => setApiError(messageKey("clientDash.connectionError")))
       .finally(() => setLoading(false));
-  }, [t]);
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
 
   const activeJobs    = jobs.filter(j => ["in_progress", "reserved", "accepted", "review"].includes(j.status));
-  const pendingJobs   = jobs.filter(j => ["posted", "published", "review"].includes(j.status));
+  // "review" ya cuenta como activo; contarlo aquí también lo duplicaba en dos tarjetas.
+  const pendingJobs   = jobs.filter(j => ["posted", "published"].includes(j.status));
+  // Sin datos (cargando o error) se muestra "—", no un 0 engañoso.
+  const statValue = (n: number) => (loading || apiError ? "—" : n);
   const completedJobs = jobs.filter(j => j.status === "completed");
   const budgetActiveJobs = jobs.filter(j => ["accepted", "reserved", "in_progress", "review"].includes(j.status) && (j.budgetMin ?? j.budgetMax));
   const jobsWithPreferred = jobs.filter((job) => preferredProfessionalLabel(job));
@@ -172,7 +182,7 @@ export default function ClientDashboardPage() {
         <ClientSummaryCardLink
           href={clientJobsHref("active")}
           label={t("clientDash.activeJobs")}
-          value={loading ? "—" : activeJobs.length}
+          value={statValue(activeJobs.length)}
           icon={Briefcase}
           color="blue"
           loading={loading}
@@ -181,7 +191,7 @@ export default function ClientDashboardPage() {
         <ClientSummaryCardLink
           href={clientJobsHref("pending")}
           label={t("clientDash.pendingBids")}
-          value={loading ? "—" : pendingJobs.length}
+          value={statValue(pendingJobs.length)}
           icon={AlertTriangle}
           color="amber"
           loading={loading}
@@ -190,7 +200,7 @@ export default function ClientDashboardPage() {
         <ClientSummaryCardLink
           href={clientJobsHref("completed")}
           label={t("clientDash.completed")}
-          value={loading ? "—" : completedJobs.length}
+          value={statValue(completedJobs.length)}
           icon={CheckSquare}
           color="green"
           loading={loading}
@@ -199,7 +209,7 @@ export default function ClientDashboardPage() {
         <ClientSummaryCardLink
           href={clientPaymentsHref({ tab: "escrow" })}
           label={t("clientDash.activeBudgets")}
-          value={loading ? "—" : formatBudget(budgetActiveJobs.reduce((acc, j) => acc + (j.budgetMin ?? 0), 0) || undefined, undefined, language)}
+          value={loading || apiError ? "—" : formatBudget(budgetActiveJobs.reduce((acc, j) => acc + (j.budgetMin ?? 0), 0) || undefined, undefined, language)}
           icon={DollarSign}
           color="orange"
           loading={loading}
@@ -207,26 +217,44 @@ export default function ClientDashboardPage() {
         />
       </div>
 
+      {/* Siguiente paso: propuestas esperando decisión del cliente */}
+      {!loading && !apiError && pendingBidCount > 0 && (
+        <HtmlInCanvasPanel as="section" style={{ marginBottom: "20px", padding: "16px 18px", borderRadius: 14, border: "1px solid color-mix(in srgb, var(--brand) 30%, transparent)", background: "color-mix(in srgb, var(--brand) 7%, transparent)" }} canvasClassName="rounded-2xl" minHeight={72}>
+          <div data-testid="client-dashboard-proposals-cta" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 10, minWidth: 0 }}>
+              <Users size={18} color="var(--brand)" aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+              <div>
+                <p style={{ fontSize: 14, fontWeight: 800, color: "var(--ink)", margin: 0 }}>{t("clientDash.proposalsWaiting").replace("{count}", String(pendingBidCount))}</p>
+                <p style={{ fontSize: 12, color: "var(--muted)", margin: "3px 0 0" }}>{t("clientDash.proposalsWaitingDesc")}</p>
+              </div>
+            </div>
+            <Link href="/client/proposals" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "9px 14px", borderRadius: 10, background: "var(--brand)", color: "#fff", fontSize: 13, fontWeight: 700, textDecoration: "none", whiteSpace: "nowrap" }}>
+              {t("clientDash.reviewProposals")} <ArrowRight size={13} aria-hidden="true" />
+            </Link>
+          </div>
+        </HtmlInCanvasPanel>
+      )}
+
       {/* Reputation widget */}
       {!loading && totalReceived > 0 && (
         <HtmlInCanvasPanel as="section" style={{ marginBottom: "20px" }} canvasClassName="rounded-2xl" minHeight={72}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <div>
-              <div style={{ fontSize: "11px", color: "#a5b4fc", fontWeight: 800, marginBottom: 4 }}>{t("clientDash.clientReputation")}</div>
+              <div style={{ fontSize: "11px", color: "var(--violet)", fontWeight: 800, marginBottom: 4 }}>{t("clientDash.clientReputation")}</div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <div style={{ display: "flex", gap: 2 }}>
                   {[1,2,3,4,5].map(i => (
-                    <Star key={i} size={14} fill={i <= Math.round(avgReceived) ? "#fbbf24" : "none"} color={i <= Math.round(avgReceived) ? "#fbbf24" : "var(--border)"} />
+                    <Star key={i} size={14} fill={i <= Math.round(avgReceived) ? "var(--warn)" : "none"} color={i <= Math.round(avgReceived) ? "var(--warn)" : "var(--border)"} aria-hidden="true" />
                   ))}
                 </div>
                 <span style={{ fontSize: 14, fontWeight: 700, color: "var(--ink)" }}>{avgReceived.toFixed(1)}</span>
                 <span style={{ fontSize: 12, color: "var(--muted)" }}>({totalReceived} {t(totalReceived === 1 ? "clientDash.rating" : "clientDash.ratings")})</span>
-                <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: `${CLIENT_TIER[tier]?.color ?? "#64748b"}18`, color: CLIENT_TIER[tier]?.color ?? "#64748b" }}>
+                <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 999, background: `color-mix(in srgb, ${CLIENT_TIER[tier]?.color ?? "var(--muted)"} 12%, transparent)`, color: CLIENT_TIER[tier]?.color ?? "var(--muted)" }}>
                   {t(`clientDash.tier.${tier}`)}
                 </span>
               </div>
             </div>
-            <Link href="/client/reviews" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "9px 12px", borderRadius: 10, border: "1px solid rgba(129,140,248,.24)", background: "rgba(129,140,248,.1)", color: "#a5b4fc", fontSize: 12, fontWeight: 700, textDecoration: "none" }}>
+            <Link href="/client/reviews" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "9px 12px", borderRadius: 10, border: "1px solid color-mix(in srgb, var(--violet) 25%, transparent)", background: "color-mix(in srgb, var(--violet) 8%, transparent)", color: "var(--violet)", fontSize: 12, fontWeight: 700, textDecoration: "none" }}>
               {t("clientDash.history")} <ArrowRight size={13} />
             </Link>
           </div>
@@ -236,17 +264,17 @@ export default function ClientDashboardPage() {
       {/* Pending ratings */}
       {!loading && unratedJobs.length > 0 && (
         <HtmlInCanvasPanel as="section" style={{ marginBottom: "20px" }} canvasClassName="rounded-2xl" minHeight={72}>
-          <div style={{ fontSize: "11px", color: "#fbbf24", fontWeight: 800, marginBottom: 10 }}>{t("clientDash.rateProfessionals")}</div>
+          <div style={{ fontSize: "11px", color: "var(--warn)", fontWeight: 800, marginBottom: 10 }}>{t("clientDash.rateProfessionals")}</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {unratedJobs.map(job => (
               <div key={job.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 14px", background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 10 }}>
-                <Star size={15} color="#fbbf24" fill="none" style={{ flexShrink: 0 }} />
+                <Star size={15} color="var(--warn)" fill="none" aria-hidden="true" style={{ flexShrink: 0 }} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <p style={{ fontSize: 13, fontWeight: 700, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{displayText((job as Record<string, unknown>).title, t("clientDash.job"))}</p>
                   <p style={{ fontSize: 11, color: "var(--muted)" }}>{t("clientDash.unratedJob")}</p>
                 </div>
-                <Link href={`/client/jobs/${job.id}/rate`} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 12px", borderRadius: 8, background: "rgba(251,191,36,.12)", border: "1px solid rgba(251,191,36,.3)", color: "#fbbf24", fontSize: 12, fontWeight: 700, textDecoration: "none", whiteSpace: "nowrap" }}>
-                  {t("clientDash.rate")} <Star size={12} fill="#fbbf24" color="#fbbf24" />
+                <Link href={`/client/jobs/${job.id}/rate`} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 12px", borderRadius: 8, background: "color-mix(in srgb, var(--warn) 12%, transparent)", border: "1px solid color-mix(in srgb, var(--warn) 30%, transparent)", color: "var(--warn)", fontSize: 12, fontWeight: 700, textDecoration: "none", whiteSpace: "nowrap" }}>
+                  {t("clientDash.rate")} <Star size={12} fill="currentColor" color="currentColor" aria-hidden="true" />
                 </Link>
               </div>
             ))}
@@ -258,7 +286,7 @@ export default function ClientDashboardPage() {
         <HtmlInCanvasPanel as="section" style={{ marginBottom: "20px" }} canvasClassName="rounded-2xl" minHeight={76}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <div>
-              <div style={{ fontSize: "11px", color: "#a5b4fc", fontWeight: 800, marginBottom: 4 }}>{t("clientDash.hiringTargets")}</div>
+              <div style={{ fontSize: "11px", color: "var(--violet)", fontWeight: 800, marginBottom: 4 }}>{t("clientDash.hiringTargets")}</div>
               <div style={{ fontSize: "14px", fontWeight: 700, color: "var(--ink)" }}>
                 {jobsWithPreferred.length} {t("clientDash.targetedJobs")}
               </div>
@@ -268,7 +296,7 @@ export default function ClientDashboardPage() {
             </div>
             <Link
               href={`/client/jobs/${jobsWithPreferred[0]?.id ?? ""}`}
-              style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "9px 12px", borderRadius: 10, border: "1px solid rgba(129,140,248,.24)", background: "rgba(129,140,248,.1)", color: "#a5b4fc", fontSize: 12, fontWeight: 700, textDecoration: "none" }}
+              style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "9px 12px", borderRadius: 10, border: "1px solid color-mix(in srgb, var(--violet) 25%, transparent)", background: "color-mix(in srgb, var(--violet) 8%, transparent)", color: "var(--violet)", fontSize: 12, fontWeight: 700, textDecoration: "none" }}
             >
               {t("clientDash.openLatestTarget")} <ArrowRight size={13} />
             </Link>
@@ -297,7 +325,7 @@ export default function ClientDashboardPage() {
             ))}
           </div>
         ) : apiError ? (
-          <ErrorState message={renderMessage(apiError, t) ?? ""} action={<span>{t("clientDash.backendConfig")}</span>} />
+          <ErrorState message={renderMessage(apiError, t) ?? ""} action={<RetryButton onRetry={load} label={t("clientDash.retry")} />} />
         ) : jobs.length === 0 ? (
           <ClientDashboardEmptyJobs />
         ) : (
@@ -319,7 +347,7 @@ export default function ClientDashboardPage() {
                     <p style={{ fontSize: "14px", fontWeight: 700, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{title}</p>
                     <p style={{ fontSize: "12px", color: "var(--muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{scope}</p>
                     {preferredLabel ? (
-                      <div style={{ marginTop: 7, display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 8px", borderRadius: 999, background: "rgba(129,140,248,.12)", border: "1px solid rgba(129,140,248,.22)", fontSize: 11, fontWeight: 700, color: "#a5b4fc" }}>
+                      <div style={{ marginTop: 7, display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 8px", borderRadius: 999, background: "color-mix(in srgb, var(--violet) 10%, transparent)", border: "1px solid color-mix(in srgb, var(--violet) 22%, transparent)", fontSize: 11, fontWeight: 700, color: "var(--violet)" }}>
                         {t("clientDash.preferredTarget")}: {preferredLabel}
                       </div>
                     ) : null}
@@ -352,7 +380,7 @@ export default function ClientDashboardPage() {
             { label: t("clientDash.projectsCopilot"),   href: CLIENT_ROUTES.projects,    icon: FolderKanban, color: "var(--violet)" },
             { label: t("clientDash.milestones"),         href: CLIENT_ROUTES.milestones,  icon: CheckSquare,  color: "var(--ok)" },
             { label: t("clientDash.paymentHistory"),        href: CLIENT_ROUTES.payments,    icon: DollarSign,   color: "var(--accent)" },
-            { label: pendingBidCount > 0 ? `${t("clientDash.receivedProposals")} (${pendingBidCount})` : t("clientDash.receivedProposals"), href: "/client/proposals", icon: Users, color: "#6366f1" },
+            { label: pendingBidCount > 0 ? `${t("clientDash.receivedProposals")} (${pendingBidCount})` : t("clientDash.receivedProposals"), href: "/client/proposals", icon: Users, color: "var(--violet)" },
             { label: t("clientDash.openDisputes"),      href: clientDisputesHref({ status: "open" }), icon: AlertTriangle, color: "var(--error)" },
           ].map(action => {
             const Icon = action.icon;
@@ -376,7 +404,7 @@ export default function ClientDashboardPage() {
                   ["--row-hover-color" as string]: action.color,
                 }}
               >
-                <div style={{ width: "32px", height: "32px", borderRadius: "8px", background: `${action.color}18`, display: "flex", alignItems: "center", justifyContent: "center", color: action.color }}>
+                <div style={{ width: "32px", height: "32px", borderRadius: "8px", background: `color-mix(in srgb, ${action.color} 12%, transparent)`, display: "flex", alignItems: "center", justifyContent: "center", color: action.color }}>
                   <Icon size={15} />
                 </div>
                 {action.label}

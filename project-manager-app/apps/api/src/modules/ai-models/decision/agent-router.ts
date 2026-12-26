@@ -25,6 +25,7 @@ const INTENT_TO_ACTION: Record<PrometeoIntentType, AgentRouteAction> = {
   materials_list: "ESTIMATE",
   client_message: "PROMETEO",
   project_summary_client: "PROMETEO",
+  project_management: "BUILDOPS",
   unknown: "PROMETEO",
 };
 

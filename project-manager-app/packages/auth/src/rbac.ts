@@ -47,6 +47,7 @@ export const rolePermissions: Record<string, string[]> = {
     "org:invitations:cancel",
     "org:offers:manage",
     "org:crews:manage",
+    "org:audit:read",
     "org:labor:manage",
     "users:read",
     "users:memberships:read",
@@ -112,6 +113,7 @@ export const rolePermissions: Record<string, string[]> = {
     "org:invitations:read",
     "org:invitations:cancel",
     "org:crews:manage",
+    "org:audit:read",
     "users:read",
     "users:memberships:read",
     "users:verify:request",
@@ -123,6 +125,7 @@ export const rolePermissions: Record<string, string[]> = {
     "projects:financials:read",
     "agents:run:worker",
     "agents:run:manage",
+    "agents:run:execute",
     "agents:run:create",
     "matching:read",
     "governance:read",
@@ -152,6 +155,7 @@ export const rolePermissions: Record<string, string[]> = {
     "contributor-program:participate",
     "agents:run:worker",
     "agents:run:manage",
+    "agents:run:execute",
     "agents:run:create",
     "travel:manage",
     "bids:read",
@@ -182,6 +186,13 @@ export const rolePermissions: Record<string, string[]> = {
   ],
   EVENT_CONSUMER: [
     "domain-events:consume"
+  ],
+  // Separate machine-authority grant. Human WORKER and OPS_ADMIN roles must
+  // never obtain an AgentRun claim capability from general management rights.
+  AGENT_RUNNER: [
+    "agents:run:claim",
+    // Only the fenced AgentRun lifecycle endpoints, not global worker/management privileges.
+    "agents:run:execute"
   ],
   OPS_ADMIN: [
     "contributor-program:participate",
@@ -259,6 +270,7 @@ export const rolePermissions: Record<string, string[]> = {
     "ops:alerts:ack",
     "ops:runbooks:execute",
     "ops:storage-write-gate:manage",
+    "ops:storage-write-gate:production-mutate",
     "ops:incidents:create",
     "domain-events:read",
     "domain-events:emit",
@@ -269,6 +281,7 @@ export const rolePermissions: Record<string, string[]> = {
     "agents:run:create",
     "agents:run:retry",
     "agents:run:manage",
+    "agents:run:execute",
     "agents:run:worker",
     "notifications:read",
     "finance:read",
