@@ -24,9 +24,9 @@ El escrow protege a ambas partes:
 
 | Estado | Qué significa | Acción recomendada |
 |--------|-------------|-------------------|
-| `escrow_funded` | Cliente depositó | Contratista puede iniciar trabajo |
+| `escrow_funded` | Fondeo confirmado | No demuestra por sí solo que la obra pueda iniciar; consultar `canStartJob`. |
 | `pending_approval` | Hito submitted, esperando cliente | Cliente tiene 48h para aprobar |
-| `approved` | Cliente aprobó | Pago procesándose (1-3 días) |
+| `approved` | Cliente aprobó el hito | No equivale a fondos verificados ni a una liberación. |
 | `released` | Dinero enviado al contratista | Revisar cuenta bancaria |
 | `disputed` | Cliente abrió disputa | Esperar resolución SEMSE |
 | `refunded` | Fondos devueltos al cliente | Revisar razón de disputa |
@@ -39,7 +39,7 @@ Si el contrato total es $10,000 y la estructura de pagos es:
 - 30% acabados: $3,000
 - 10% cierre: $1,000
 
-Cuando se aprueba "fase media", se libera $3,000 del escrow.
+$3,000 es el valor contractual de esa etapa, no una orden de liberar. El agente no debe exponer saldos al PRO ni ordenar movimientos. Inicio, fondeo y liberación se validan por separado; ver [política canónica](../../../../docs/specs/payments/job-start-payment-flows.spec.md).
 
 ## Señales de problema financiero en proyecto
 

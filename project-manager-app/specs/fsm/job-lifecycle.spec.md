@@ -10,7 +10,7 @@
 |---|---|---|
 | `DRAFT` | Job creado pero no publicado | Client editing |
 | `PUBLISHED` | Visible para pros, recibiendo bids | Client + Pros |
-| `ASSIGNED` | Pro seleccionado, escrow fondeado | Client + Pro asignado |
+| `ASSIGNED` | Pro seleccionado; el inicio se valida aparte | Client + Pro asignado |
 | `IN_PROGRESS` | Pro inició el trabajo | Client + Pro asignado |
 | `COMPLETED` | Todos milestones aprobados, job cerrado | Histórico |
 | `CANCELLED` | Cancelado antes de IN_PROGRESS | Histórico |
@@ -48,7 +48,7 @@
 - Un job COMPLETED o CANCELLED nunca puede cambiar de estado
 - Un job solo puede tener un pro asignado simultáneamente
 - No se puede completar un job con milestones PENDING o IN_PROGRESS
-- El escrow debe estar FUNDED antes de que el job pueda pasar a IN_PROGRESS
+- Para iniciar se requieren ambas firmas. El fondeo confirmado solo se exige si lo pide el flujo pactado y la Fase B está activa. Ver [política de inicio](../../docs/specs/payments/job-start-payment-flows.spec.md).
 - Un job DISPUTED congela todos los pagos pendientes
 
 ## Tests requeridos

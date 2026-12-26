@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { ProjectLifecycleProjection } from "@semse/schemas";
+import { projectLifecycleProjectionSchema, type ProjectLifecycleProjection } from "@semse/schemas";
 import {
   AlertTriangle,
   CalendarClock,
@@ -71,7 +71,9 @@ export function ProjectLifecycleProjectionPanel({ projectId, refreshKey = 0 }: P
     setLoading(true);
     setError(null);
     try {
-      setProjection(await fetchProjectLifecycleProjection(projectId));
+      const parsed = projectLifecycleProjectionSchema.safeParse(await fetchProjectLifecycleProjection(projectId));
+      if (!parsed.success) throw new Error("Proyección no disponible.");
+      setProjection(parsed.data);
     } catch (loadError) {
       setProjection(null);
       setError(

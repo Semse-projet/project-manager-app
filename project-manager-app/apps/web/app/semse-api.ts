@@ -454,6 +454,14 @@ export async function fetchJobAgentSignals(jobId: string): Promise<JobAgentSigna
   return res.signals ?? [];
 }
 
+export async function fetchJobStartReadiness(jobId: string): Promise<boolean> {
+  const result = await fetchSemse<{ canStartJob: unknown }>(
+    `/api/semse/jobs/${encodeURIComponent(jobId)}/start-readiness`, { cache: "no-store" },
+  );
+  if (typeof result?.canStartJob !== "boolean") throw new Error("Invalid job start readiness");
+  return result.canStartJob;
+}
+
 export async function fetchJobEscrow(jobId: string): Promise<Record<string, unknown>> {
   return fetchSemse<Record<string, unknown>>(`/api/semse/jobs/${jobId}/escrow`);
 }

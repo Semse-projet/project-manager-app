@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, Optional, UnprocessableEntityException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import {
   JOB_COMPLETED_V1_SCHEMA_REF,
   RATING_REQUESTED_V1_SCHEMA_REF,
@@ -20,11 +20,12 @@ import {
   buildJobWorkspaceMemoryRecord,
 } from "../knowledge/workspace-memory.business-records.js";
 import { WorkspaceMemoryRepository } from "../knowledge/workspace-memory.repository.js";
+import { computeJobStartReadiness } from "./job-start-readiness.js";
 import { JobsRepository } from "./jobs.repository.js";
 import type { SemseAgentsService } from "../semse-agents/semse-agents.service.js";
 import type { NotificationsService } from "../notifications/notifications.service.js";
 import { sameOrg } from "../../common/resource-scope.js";
-import { normalizeRoles } from "../../common/rbac.js";
+import { hasPermission, normalizeRoles } from "../../common/rbac.js";
 
 @Injectable()
 export class JobsService {
@@ -604,6 +605,23 @@ export class JobsService {
     return restored;
   }
 
+  async startReadiness(input: { tenantId: string; jobId: string; orgId: string; userId: string; roles: string[] }) {
+    const job = await this.jobsRepository.findById(input);
+    const ownership = await this.jobsRepository.getTransitionAccess({
+      tenantId: input.tenantId,
+      jobId: input.jobId,
+      requireCurrentAssignment: true,
+    });
+    try {
+      assertTransitionAuthorized("in_progress", input.orgId, input.roles, ownership);
+    } catch (error) {
+      if (!(error instanceof UnprocessableEntityException)) throw error;
+      throw new NotFoundException("Job not found");
+    }
+    if (!hasPermission(input.roles, "jobs:transition")) return { canStartJob: false };
+    return this.computeStartReadiness(input.tenantId, input.jobId, job.status);
+  }
+
   async transitionJob(input: {
     tenantId: string;
     orgId: string;
@@ -614,9 +632,11 @@ export class JobsService {
     requestId: string;
   }): Promise<JobRecord> {
     const job = await this.jobsRepository.findById(input);
+    const starting = input.targetStatus === "in_progress" && (job.status === "accepted" || job.status === "awarded");
     const ownership = await this.jobsRepository.getTransitionAccess({
       tenantId: input.tenantId,
-      jobId: input.jobId
+      jobId: input.jobId,
+      ...(starting ? { requireCurrentAssignment: true } : {}),
     });
     const allowed = JOB_TRANSITIONS[job.status];
 
@@ -629,9 +649,6 @@ export class JobsService {
     assertTransitionAuthorized(input.targetStatus, input.orgId, input.roles, ownership);
     assertNotReservationFlowTransition(job.status, input.targetStatus, input.roles);
 
-    if (input.targetStatus === "in_progress" && (job.status === "accepted" || job.status === "awarded")) {
-      await this.assertSignedContract(input.tenantId, input.jobId);
-    }
     if (input.targetStatus === "dispute") {
       await this.assertActiveDispute(input.tenantId, input.jobId);
     }
@@ -650,7 +667,12 @@ export class JobsService {
       expectedFrom: job.status,
       // Checked under the same lock, in the same transaction as the write, so a
       // concurrent deposit cannot slip in between.
-      beforeWrite: terminal ? (tx) => this.assertClosure(terminal, input.tenantId, input.jobId, tx) : undefined
+      beforeWrite: starting ? async (tx) => {
+        const readiness = await this.computeStartReadiness(input.tenantId, input.jobId, job.status, tx);
+        if (!readiness.canStartJob) {
+          throw new ConflictException("job cannot start without a contract signed by both parties");
+        }
+      } : terminal ? (tx) => this.assertClosure(terminal, input.tenantId, input.jobId, tx) : undefined
     });
 
     await this.auditService.append({
@@ -708,15 +730,17 @@ export class JobsService {
     }
   }
 
-  /** STATE_MACHINES.md: ACCEPTED -> IN_PROGRESS requires an active contractual basis. */
-  private async assertSignedContract(tenantId: string, jobId: string): Promise<void> {
-    const contract = await this.prisma.contract.findFirst({
-      where: { jobId, deletedAt: null, job: { tenantId } },
+  private async computeStartReadiness(
+    tenantId: string,
+    jobId: string,
+    status: JobRecord["status"],
+    db: Pick<PrismaService, "contract"> = this.prisma,
+  ) {
+    const contract = await db.contract.findFirst({
+      where: { jobId, deletedAt: null, job: { tenantId, deletedAt: null } },
       select: { signedClientAt: true, signedProAt: true },
     });
-    if (!contract?.signedClientAt || !contract.signedProAt) {
-      throw new ConflictException("job cannot start without a contract signed by both parties");
-    }
+    return computeJobStartReadiness(status, contract);
   }
 
   /**

@@ -86,7 +86,7 @@ Estados persistidos de compatibilidad, no visibles como estados nuevos:
 - `RESERVED -> ACCEPTED`
   requiere reserva no expirada y aceptación válida del flujo comercial.
 - `ACCEPTED -> IN_PROGRESS`
-  requiere base contractual mínima activa.
+  requiere contrato activo firmado por ambas partes. El fondeo solo se exige cuando lo requiere el flujo firmado y se active la Fase B, sin excepción de Operaciones. Ver [política de inicio](../specs/payments/job-start-payment-flows.spec.md).
 - `IN_PROGRESS -> REVIEW`
   requiere trabajo ejecutado; solo PRO puede solicitar review.
 - `REVIEW -> COMPLETED`
