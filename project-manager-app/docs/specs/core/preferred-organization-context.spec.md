@@ -24,7 +24,7 @@ related_tests: []
 related_endpoints: []
 related_events: []
 related_agents: []
-last_verified: "2026-09-18"
+last_verified: "2026-12-12"
 ---
 
 # Spec: Preferred organization — non-authoritative navigation preference
@@ -290,3 +290,33 @@ forbidden_behavior:
 **Antes de cualquiera de estos gates: promover `status` de `DRAFT` a
 `APPROVED` requiere sign-off explícito del owner de producto, per
 `AGENTS.md`. Esta spec no autoriza implementación tal como está.**
+
+## Enmienda T-07 del piloto (12-12-2026, borrador, sin aprobar)
+
+El 12-12-2026 05:12 UTC el propietario eligió para T-07 «org preferida + cambio en el
+menú». Al preparar esta enmienda se encontró que el cambio de organización con sesión
+nueva es justo el mecanismo que la decisión del propietario del 18-09-2026 (ADR-040,
+«Reconciliation decision») **rechazó** (`POST /v1/me/context/switch`). Esta spec no se
+amplía en esa dirección sin una decisión nueva del propietario.
+
+Hecho verificado en `main` (2026-12-12): `loginWithPassword` toma la membresía ACTIVE más
+antigua y la sesión lleva solo los roles de esa org; `RbacGuard` decide con esos roles.
+Por eso, quien tiene membresías en dos orgs no puede operar en la segunda. Las cuentas del
+piloto (encargado, trabajadores, cliente) son usuarios distintos con una sola org cada uno,
+así que el piloto no depende de T-07.
+
+Caminos:
+
+- **E-1 (compatible con ADR-040).** Esta spec tal cual: preferencia que ordena y
+  preselecciona, más un selector en el menú que solo cambia la preferencia y la
+  navegación. No cambia la sesión ni los roles.
+- **E-2 (requiere ADR nuevo).** Cambio de org con sesión nueva para otra membresía ACTIVE,
+  auditado. Reabre una decisión del propietario; habría que escribir un ADR que la sustituya.
+- **E-3 (arreglo de fondo, posterior).** Que `rbac` resuelva los roles desde la membresía
+  en la org del recurso, sin depender de la sesión. Necesita su propio ADR y spec.
+
+Recomendación: no ejecutar nada de T-07 antes del piloto; cuando haga falta, E-1, y
+dejar E-3 como trabajo de seguridad aparte.
+
+**Decisión del propietario (12-12-2026 05:19 UTC):** aplazar T-07 hasta después del
+piloto; luego E-1. La spec sigue en DRAFT y no autoriza código.
