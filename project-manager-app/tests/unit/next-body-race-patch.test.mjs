@@ -14,6 +14,14 @@ test("the installed Next waits for the request body after the middleware", () =>
   }
 });
 
+test("the web lets through the biggest PDF the quote accepts", () => {
+  const web = Number(read("apps/web/next.config.ts").match(/middlewareClientMaxBodySize: "(\d+)mb"/)?.[1]) * 1024 * 1024;
+  const screen = Number(read("apps/web/lib/restoration-estimate-screen.ts").match(/MAX_PDF_BYTES = ([\d_]+)/)?.[1].replaceAll("_", ""));
+  const server = Number(read("apps/api/src/modules/restoration-estimate/restoration-estimate-request.ts").match(/MAX_SCAN_PDF_BYTES = ([\d_]+)/)?.[1].replaceAll("_", ""));
+  assert.equal(screen, server);
+  assert.ok(web > screen, `web ${web}, PDF ${screen}`);
+});
+
 test("every image that installs dependencies copies the patches first", () => {
   for (const p of Object.values(JSON.parse(read("package.json")).pnpm.patchedDependencies ?? {})) assert.ok(existsSync(new URL(`../../${p}`, import.meta.url)), p);
   for (const f of ["Dockerfile", "Dockerfile.api", "Dockerfile.web", "Dockerfile.worker"]) {

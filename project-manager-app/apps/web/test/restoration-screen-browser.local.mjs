@@ -235,6 +235,26 @@ try {
   await p.getByText(/Zonas del documento: Kitchen, Bedroom/).waitFor();
   step("the PDF is uploaded and read; its 9 lines keep the two rooms the document names");
 
+  // The biggest PDF the screen accepts goes through the real middleware whole; one over the web limit is refused, not cut.
+  const sizes = await p.evaluate(async (base64) => {
+    const small = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const send = async (size) => {
+      const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const big = new Uint8Array(size).fill(32); // spaces after the end of the PDF
+      big.set(small);
+      const { data } = await (await post("/api/semse/evidence/presign", { filename: "fictitious-big.pdf", contentType: "application/pdf", fileSizeBytes: size, source: "local_device" })).json();
+      const path = "/api/semse/uploads/files/" + data.key.split("/").map(encodeURIComponent).join("/");
+      const put = await fetch(path, { method: "PUT", headers: { "content-type": "application/pdf" }, body: new Blob([big]) });
+      const back = await fetch(path);
+      const stored = back.ok ? (await back.arrayBuffer()).byteLength : null;
+      const scan = put.ok ? (await (await post("/api/semse/tools/restoration/scan", { key: data.key })).json()).data?.lines?.length : null;
+      return { put: put.status, stored, scan };
+    };
+    return { largest: await send(12_000_000), over: await send(14_000_000) };
+  }, pdf.buffer.toString("base64"));
+  assert.deepEqual(sizes, { largest: { put: 200, stored: 12_000_000, scan: 9 }, over: { put: 413, stored: null, scan: null } });
+  step("a 12 MB PDF is stored whole and read; a 14 MB one is refused and not stored");
+
   // Traceability: an imported line is excluded, never deleted; an edited one says what the document said.
   assert.equal(await p.getByRole("button", { name: /Quitar partida/ }).count(), 0);
   await p.getByRole("button", { name: "Excluir partida 2" }).click();

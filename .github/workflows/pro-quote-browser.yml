@@ -13,6 +13,8 @@ on:
       - "project-manager-app/apps/web/app/(app)/buildops/restoration/**"
       - "project-manager-app/apps/web/app/api/semse/tools/restoration/**"
       - "project-manager-app/apps/web/components/buildops/restoration/**"
+      - "project-manager-app/apps/web/app/api/semse/uploads/**"
+      - "project-manager-app/apps/web/next.config.ts"
       - "project-manager-app/apps/web/lib/restoration-estimate-screen.ts"
       - "project-manager-app/apps/web/lib/pro-quote-access.ts"
       - "project-manager-app/apps/web/test/restoration-screen-browser.local.mjs"
