@@ -69,6 +69,7 @@ import { PdfModule } from "./common/pdf/pdf.module.js";
 import { ContractorModule } from "./modules/contractor/contractor.module.js";
 import { AssistantModule } from "./modules/assistant/assistant.module.js";
 import { ToolsModule } from "./modules/tools/tools.module.js";
+import { RestorationEstimateModule } from "./modules/restoration-estimate/restoration-estimate.module.js";
 import { BuildOpsModule } from "./modules/buildops/buildops.module.js";
 import { OriginatorModule } from "./modules/originator/originator.module.js";
 import { ContributorProgramModule } from "./modules/contributor-program/contributor-program.module.js";
@@ -166,6 +167,7 @@ const repoRoot = path.resolve(apiDir, "..", "..");
     ContractorModule,
     AssistantModule,
     ToolsModule,
+    RestorationEstimateModule,
     BuildOpsModule,
     OriginatorModule,
     ContributorProgramModule,

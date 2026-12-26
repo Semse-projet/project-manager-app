@@ -98,6 +98,8 @@ COPY --from=builder /app/graphify-out ./graphify-out
 # Independent PAdES/CMS PDF signature validator (only runs with a pinned,
 # approved NSS trust DB; executable presence alone does not activate signing).
 RUN apk add --no-cache py3-pip poppler-utils && pip3 install graphifyy --quiet --break-system-packages
+# Local OCR for scanned scope PDFs (POST v1/tools/restoration/scan). Page images never leave the server.
+RUN apk add --no-cache tesseract-ocr tesseract-ocr-data-eng
 
 EXPOSE 4000
 

@@ -1,0 +1,123 @@
+name: Professional Quote Browser
+
+# Cotizador profesional en navegador real: web y API compiladas, Postgres
+# desechable, inicio de sesión real y lectura de un PDF ficticio con Tesseract.
+# El repositorio es público, así que las capturas también: solo datos inventados.
+# Tesseract es el de Ubuntu; la imagen de la API usa el paquete de Alpine.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "project-manager-app/apps/web/app/cotizador/**"
+      - "project-manager-app/apps/web/app/(app)/buildops/restoration/**"
+      - "project-manager-app/apps/web/app/api/semse/tools/restoration/**"
+      - "project-manager-app/apps/web/components/buildops/restoration/**"
+      - "project-manager-app/apps/web/app/api/semse/uploads/**"
+      - "project-manager-app/apps/web/next.config.ts"
+      - "project-manager-app/apps/web/lib/restoration-estimate-screen.ts"
+      - "project-manager-app/apps/web/lib/pro-quote-access.ts"
+      - "project-manager-app/apps/web/test/restoration-screen-browser.local.mjs"
+      - "project-manager-app/apps/api/src/modules/restoration-estimate/**"
+      - "project-manager-app/packages/tools/src/core/restoration-*.ts"
+      - ".github/workflows/pro-quote-browser.yml"
+
+concurrency:
+  group: pro-quote-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: project-manager-app
+
+jobs:
+  pro-quote-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: semse
+          POSTGRES_PASSWORD: semse
+          POSTGRES_DB: semse_pro_quote_browser
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U semse -d semse_pro_quote_browser"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://semse:semse@127.0.0.1:5432/semse_pro_quote_browser?schema=public
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.33.0
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: project-manager-app/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Tesseract and Chromium
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends tesseract-ocr tesseract-ocr-eng
+          tesseract --version | head -1
+          pnpm exec playwright install --with-deps chromium
+
+      - name: Migrate disposable database
+        env:
+          NODE_ENV: test
+        run: |
+          pnpm db:generate
+          pnpm db:migrate
+
+      - name: Build real API and Web apps
+        env:
+          NODE_ENV: production
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          pnpm build:api
+          pnpm --filter @semse/web build
+
+      - name: Run the professional quote journey
+        env:
+          SEMSE_SCAN_OCR: tesseract
+          SHOTS: ${{ runner.temp }}/pro-quote-shots
+        run: |
+          set -euo pipefail
+          # Varias pasadas: un fallo intermitente no se ve en una sola. El script
+          # admite releer el PDF si el equipo va lento; aquí debe salir a la primera.
+          failed=0
+          for n in 1 2 3 4; do
+            echo "== pasada $n"
+            node apps/web/test/restoration-screen-browser.local.mjs "$SHOTS" 2>&1 | tee "$RUNNER_TEMP/pro-quote-$n.log" || failed=1
+            grep -q 'STEPS PASSED (server reads repeated: 0)' "$RUNNER_TEMP/pro-quote-$n.log" || failed=1
+          done
+          exit "$failed"
+
+      - name: Upload screenshots (fictitious data only)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pro-quote-screenshots
+          path: ${{ runner.temp }}/pro-quote-shots/*.png
+          if-no-files-found: warn
+          retention-days: 14

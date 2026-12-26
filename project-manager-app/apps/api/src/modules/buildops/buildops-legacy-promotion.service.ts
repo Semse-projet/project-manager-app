@@ -23,6 +23,7 @@ import type {
   PromoteApprovedPlanToLegacyInput,
 } from "./buildops-legacy-promotion.types.js";
 import { sameOrg } from "../../common/resource-scope.js";
+import { sourceDocumentEvidence } from "./buildops-source-documents.js";
 
 type StoredPlan = {
   id: string;
@@ -30,6 +31,7 @@ type StoredPlan = {
   orgId: string;
   jobId: string | null;
   createdBy: string;
+  sourceToolInput?: Prisma.JsonValue | null;
   sourceToolResult: Prisma.JsonValue | null;
   clientPlanApprovalStatus: string;
   clientPlanApprovedAt: Date | null;
@@ -340,7 +342,13 @@ export class BuildOpsLegacyPromotionService {
 
       const uploadedById = intake?.userId ?? plan.createdBy ?? input.userId;
       let evidenceCreated = 0;
-      for (const evidence of evidencePayloads) {
+      const sourceDocuments = sourceDocumentEvidence({
+        buildOpsProjectId: plan.id,
+        sourceToolInput: plan.sourceToolInput,
+        promotedAt: promotedAt.toISOString(),
+        promotedByUserId: input.userId,
+      });
+      for (const evidence of [...evidencePayloads.map((item) => ({ ...item, uploadedById })), ...sourceDocuments]) {
         if (existingEvidenceKeys.has(evidence.bucketKey)) {
           continue;
         }
@@ -350,7 +358,7 @@ export class BuildOpsLegacyPromotionService {
             tenantId: project.tenantId,
             projectId: project.id,
             milestoneId: null,
-            uploadedById,
+            uploadedById: evidence.uploadedById,
             kind: evidence.kind,
             bucketKey: evidence.bucketKey,
             metadataJson: evidence.metadataJson as Prisma.InputJsonValue,
@@ -443,6 +451,7 @@ export class BuildOpsLegacyPromotionService {
         orgId: true,
         jobId: true,
         createdBy: true,
+        sourceToolInput: true,
         sourceToolResult: true,
         clientPlanApprovalStatus: true,
         clientPlanApprovedAt: true,

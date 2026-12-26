@@ -114,6 +114,9 @@ const nextConfig: NextConfig = {
   experimental: {
     webpackBuildWorker: false,
     useWasmBinary: true,
+    // Bodies over this size reach a route cut short after the middleware (default 10 MB). The quote
+    // reads PDFs up to 12 MB (MAX_PDF_BYTES). Each upload is held in memory, so keep it just above.
+    middlewareClientMaxBodySize: "13mb",
   },
   outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
   async headers() {

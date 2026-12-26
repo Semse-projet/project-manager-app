@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from
 import { LanguageProvider, useLanguage, type LanguagePreference } from "../../lib/language-context";
 import { clearCronosStorage } from "./worker/tracker/sections/cronosConversation";
 import { CapabilityProvider } from "../../lib/capability-context";
+import { useAppRole } from "../../lib/use-app-role";
 import {
   buildShellNavItems,
   isNewNavSection,
@@ -505,24 +506,9 @@ function Topbar({
   );
 }
 
-function useAppRole(): NavRole {
-  const pathname = usePathname() ?? "";
-  if (pathname.startsWith("/worker")) return "worker";
-  if (pathname.startsWith("/admin")) return "admin";
-  if (!pathname.startsWith("/client")) {
-    // Neutral routes like /agents — read non-HttpOnly role cookie set at login
-    try {
-      const roleCookie = document.cookie.split(";").find(c => c.trim().startsWith("semse_app_role="))?.split("=")?.[1]?.trim();
-      if (roleCookie === "admin") return "admin";
-      if (roleCookie === "worker") return "worker";
-    } catch { /* SSR or cookie unavailable */ }
-  }
-  return "client";
-}
-
 function AppLayoutInner({ children }: { children: ReactNode }) {
-  const role = useAppRole();
   const pathname = usePathname();
+  const role: NavRole = useAppRole(pathname ?? "");
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [theme, setTheme] = useState<ThemePreference>("dark");
@@ -652,6 +638,8 @@ function AppLayoutInner({ children }: { children: ReactNode }) {
         .worker-bottom-nav { display: none; }
         @media (max-width: 768px) {
           .worker-bottom-nav { display: flex !important; }
+          /* Screens with their own bottom bar read this to stay above the worker navigation. */
+          ${role === "worker" ? ":root { --app-bottom-nav: 64px; }" : ""}
         }
       `}</style>
     </div>

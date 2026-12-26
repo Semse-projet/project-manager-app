@@ -311,3 +311,33 @@ test("promoteApprovedPlanToLegacy holds an outer storage gate ticket for legacy 
   assert.equal(state.evidence.length, 1);
 });
 
+test("promoteApprovedPlanToLegacy registers the plan's source PDFs as DOCUMENT evidence, once", async () => {
+  const { prisma, state } = createFakePrisma();
+  const pdfKey = "tenants/tenant_default/evidence/170-a.pdf";
+  Object.assign(state.plan, {
+    sourceToolInput: {
+      sourceDocuments: [
+        { key: pdfKey, filename: "scope.pdf", sizeBytes: 9, sha256: "a".repeat(64), attachedByUserId: "usr_pro_001", attachedAt: "2026-05-11T00:00:00.000Z" },
+        { key: "tenants/tenant_default/evidence/170-b.pdf", filename: null, sizeBytes: 9, sha256: "not-a-hash", attachedByUserId: "usr_pro_001", attachedAt: "2026-05-11T00:00:00.000Z" },
+      ],
+    },
+  });
+  const created: Array<Record<string, unknown>> = [];
+  const originalCreate = prisma.evidence.create;
+  prisma.evidence.create = async (args) => {
+    created.push(args.data);
+    return originalCreate(args);
+  };
+  const service = new BuildOpsLegacyPromotionService(prisma as never);
+  const input = { tenantId: "tenant_default", orgId: "org_client_001", userId: "usr_client_001", roles: ["CLIENT"], buildOpsProjectId: "bop_promote_1" };
+
+  const first = await service.promoteApprovedPlanToLegacy(input as never);
+  assert.equal(first.evidenceCreated, 2);
+  assert.deepEqual(created.map((item) => [item.kind, item.uploadedById]), [["PHOTO", "usr_client_001"], ["DOCUMENT", "usr_pro_001"]]);
+  assert.equal(created[1].bucketKey, pdfKey);
+  assert.equal(created[1].promotedFromBuildOpsProjectId, "bop_promote_1");
+  assert.equal((created[1].metadataJson as Record<string, unknown>).sha256AtAttach, "a".repeat(64));
+
+  await service.promoteApprovedPlanToLegacy(input as never);
+  assert.equal(created.length, 2);
+});

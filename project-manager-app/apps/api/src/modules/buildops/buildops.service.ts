@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from "@nestjs/common
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 import { JobsService } from "../jobs/jobs.service.js";
+import { withoutSourceDocuments } from "./buildops-source-documents.js";
 import {
   type BuildOpsMilestoneDto,
   type BuildOpsOverviewDto,
@@ -589,7 +590,7 @@ export class BuildOpsService {
         dueDate: input.dueDate ? new Date(input.dueDate) : null,
         sourceTool: input.sourceTool ?? null,
         completion: input.status && input.status !== "draft" ? 15 : 0,
-        sourceToolInput: input.sourceToolInput ? (input.sourceToolInput as Prisma.InputJsonValue) : undefined,
+        sourceToolInput: input.sourceToolInput ? (withoutSourceDocuments(input.sourceToolInput) as Prisma.InputJsonValue) : undefined,
         sourceToolResult: input.sourceToolResult
           ? (normalizeSourceToolResult(input.sourceToolResult) as Prisma.InputJsonValue)
           : undefined,

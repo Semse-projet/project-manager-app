@@ -12,6 +12,7 @@ import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 import { IntakeOperationsBridgeService } from "../intake-operations-bridge/intake-operations-bridge.service.js";
 import type { IntakeOperationsBridgeComputationResult } from "../intake-operations-bridge/intake-operations-bridge.types.js";
 import type { BuildOpsPlanActorInput } from "./buildops-plan-approval.types.js";
+import { carrySourceDocuments } from "./buildops-source-documents.js";
 import type {
   BuildOpsPlanRerunResult,
   RerunBuildOpsPlanInput,
@@ -407,7 +408,7 @@ export class BuildOpsPlanRerunService {
     await tx.buildOpsPlanVersion.update({
       where: { id: runningVersion.id },
       data: {
-        sourceToolInputJson: toInputJson(computed.sourceToolInput),
+        sourceToolInputJson: toInputJson(carrySourceDocuments(plan.sourceToolInput, computed.sourceToolInput)),
         sourceToolResultJson: toInputJson(computed.sourceToolResult),
         status: "active",
         errorMessage: null,
@@ -431,7 +432,7 @@ export class BuildOpsPlanRerunService {
         riskScore: computed.projectPatch.riskScore,
         riskLevel: computed.projectPatch.riskLevel,
         sourceTool: computed.projectPatch.sourceTool,
-        sourceToolInput: toInputJson(computed.sourceToolInput),
+        sourceToolInput: toInputJson(carrySourceDocuments(plan.sourceToolInput, computed.sourceToolInput)),
         sourceToolResult: toInputJson(computed.sourceToolResult),
         clientPlanApprovalStatus: "pending",
         clientPlanApprovedAt: null,

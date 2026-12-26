@@ -26,7 +26,7 @@ export async function PUT(
 
     const contentType = request.headers.get("content-type") ?? "application/octet-stream";
     const body = await request.arrayBuffer();
-    // Next hands over at most 10 MB of a body after the middleware and drops the rest without an error.
+    // After the middleware, Next cuts a body over middlewareClientMaxBodySize (next.config.ts) without an error.
     // Storing that would keep a damaged file and call it a success.
     const declared = Number(request.headers.get("content-length") ?? Number.NaN);
     if (Number.isFinite(declared) && declared !== body.byteLength) {
