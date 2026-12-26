@@ -61,6 +61,28 @@ Con consultas de solo lectura, sin copiar datos personales al informe:
 
 Salida: informe con conteos por tabla, revisado por Yoni antes de seguir.
 
+Herramienta (PROM-C8-ACT-001): `packages/db/scripts/pilot-tenant-move.ts` en modo
+dry-run, que corre en una transacción `READ ONLY` y puede ejecutarse antes de
+crear el tenant de destino:
+
+```bash
+cd packages/db
+npx tsx scripts/pilot-tenant-move.ts --org <orgId de Circle 8> --to tenant_pilot_circle8 --report inventario.json
+```
+
+El informe da `orgsInSourceTenant` (punto 2), miembros con otras membresías
+(punto 3, solo conteos), filas por tabla a mover y en conflicto (punto 4), el
+AuditLog que se preserva y las filas de usuario que no se mueven.
+`members.primaryElsewhere` cuenta los miembros cuya membresía ACTIVE más antigua
+(la que usa el login) no es Circle 8: tras el traslado entrarían fuera del piloto.
+`linkedNotMoved` cuenta filas sin columna de org pero ligadas a la org por una
+relación directa (p. ej. `Evidence` → `Project` de la org); si hay alguna, el
+modo real aborta. `notAttributable` queda solo para tablas sin ningún enlace
+reconocible (enlaces de dos saltos, como `WorklogEntry` → `FieldUnit` → `Project`,
+no se cuentan). No incluye
+nombres, correos ni ids de personas. 🔒 Ejecutarlo contra producción, aunque
+sea solo lectura, requiere el OK del propietario.
+
 ## Paso 2 — 🔒 Crear el tenant del piloto
 
 Una fila `Tenant` normal (por ejemplo `id = tenant_pilot_circle8`, nombre visible
@@ -73,8 +95,12 @@ durante la reversión; no se quita para apagar el chat.
 
 ## Paso 3 — 🔒 Mover la organización y sus datos
 
-1. Script de un solo uso, versionado en un PR propio, con modo `--dry-run` por
-   defecto que imprime los conteos del paso 1.4 y no escribe.
+1. `packages/db/scripts/pilot-tenant-move.ts`: dry-run por defecto; el modo real
+   (`--apply --expect <informe del dry-run>`) exige el tenant de destino creado,
+   cero filas en conflicto (filas de la org que también apuntan a otra org), cero
+   filas en `linkedNotMoved` y
+   los mismos conteos que el dry-run. Probado con datos sintéticos en
+   `apps/api/test/pilot-tenant-move-integration.test.ts`.
 2. En modo real, una sola transacción: `Org.tenantId` y el `tenantId` de cada fila
    de la lista cerrada pasan al tenant nuevo. Si algún conteo difiere del dry-run,
    se aborta.
@@ -87,8 +113,9 @@ durante la reversión; no se quita para apagar el chat.
 5. Prueba en una copia sintética de la base antes de producción (lab local L-1 o
    base desechable), con el mismo script.
 
-Reversión del paso 3: el mismo script en sentido inverso con la lista guardada del
-dry-run.
+Reversión del paso 3: el mismo script con `--to <tenant de origen>`, tras su
+propio dry-run. Las filas de usuario sin organización (memoria de Prometeo por
+usuario, notificaciones, etc.) no se mueven: el informe las lista para decidir.
 
 ## Paso 4 — Validar en un laboratorio desechable
 
