@@ -4,6 +4,7 @@ export const dynamic = "force-dynamic";
 
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { LanguageProvider, useLanguage, type LanguagePreference } from "../../lib/language-context";
+import { clearCronosStorage } from "./worker/tracker/sections/cronosConversation";
 import { CapabilityProvider } from "../../lib/capability-context";
 import {
   buildShellNavItems,
@@ -12,7 +13,6 @@ import {
 } from "../../lib/navigation-shell";
 import { ADMIN_MODULES } from "../../lib/admin/admin-navigation";
 import { AgentChatPanel } from "../../components/ai/agent-chat-panel";
-import { PrometeoCopilot } from "../components/prometeo/PrometeoCopilot";
 import { AgentPanelStateProvider } from "../../components/ai/agent-panel-state";
 import { MissionControlAlertBanner } from "../../components/ai/mission-control-alert-banner";
 import { NotificationBell } from "../../components/semse/NotificationBell";
@@ -115,6 +115,7 @@ const NAV: Record<NavRole, { labelKey: string; color: string; icon: typeof HardH
       { labelKey: "nav.myOffers", href: "/worker/offers", icon: Briefcase },
       { labelKey: "nav.myAssignments", href: "/worker/assignments", icon: CheckSquare },
       { labelKey: "nav.myCrew", href: "/worker/crew", icon: Users },
+      { labelKey: "nav.crewsManage", href: "/worker/crews", icon: HardHat },
       { labelKey: "nav.dailyReport", href: "/worker/daily-report", icon: FileText },
       { labelKey: "nav.mySkills", href: "/worker/skills", icon: Star },
       { labelKey: "nav.agenda", href: "/worker/agenda", icon: Calendar },
@@ -155,12 +156,14 @@ const NAV: Record<NavRole, { labelKey: string; color: string; icon: typeof HardH
       { labelKey: "nav.dashboard", href: "/client/dashboard", icon: LayoutDashboard, section: "section.main" },
       { labelKey: "nav.postJob", href: "/client/jobs/new", icon: Plus, section: "section.buyer" },
       { labelKey: "nav.myProjects", href: "/client/jobs", icon: FolderKanban },
+      { labelKey: "nav.receivedProposals", href: "/client/proposals", icon: FileText },
       { labelKey: "nav.aiCopilot", href: "/client/projects", icon: Bot },
       { labelKey: "nav.milestones", href: "/client/milestones", icon: CheckSquare },
       { labelKey: "nav.professionals", href: "/client/professionals", icon: Users },
       { labelKey: "nav.crewReports", href: "/client/daily-reports", icon: FileText },
       { labelKey: "nav.sharedSkills", href: "/client/skill-attestations", icon: ShieldCheck },
       { labelKey: "nav.myTeam", href: "/client/team", icon: Users },
+      { labelKey: "nav.crewsManage", href: "/client/crews", icon: HardHat },
       { labelKey: "nav.internalOffers", href: "/client/offers", icon: Briefcase },
       { labelKey: "nav.laborPolicy", href: "/client/labor-policy", icon: Clock },
       { labelKey: "nav.documents", href: "/client/documents", icon: FileText },
@@ -242,6 +245,13 @@ function NavSignOutFooter({ collapsed }: { collapsed: boolean }) {
   return (
     <a
       href="/logout"
+      onClick={() => {
+        try {
+          clearCronosStorage(window.localStorage);
+        } catch {
+          // La sesión se cierra igual si el navegador bloquea localStorage.
+        }
+      }}
       style={{
         display: "flex",
         alignItems: "center",
@@ -714,7 +724,6 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         <AgentPanelStateProvider>
           <AppLayoutInner>{children}</AppLayoutInner>
           <AgentChatPanel />
-          <PrometeoCopilot />
           <AdminOnlyBanner />
         </AgentPanelStateProvider>
       </CapabilityProvider>

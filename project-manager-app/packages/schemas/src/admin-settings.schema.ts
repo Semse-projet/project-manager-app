@@ -53,16 +53,16 @@ export const adminSettingsSchema = z.object({
     disputes: z.boolean().default(true),
     payments: z.boolean().default(true),
     system: z.boolean().default(false),
-  }).default({}),
+  }).prefault({}),
   security: z.object({
     mfaRequired: z.boolean().default(false),
     sessionLog: z.boolean().default(true),
-  }).default({}),
+  }).prefault({}),
   integrations: z.object({
     openai: z.boolean().default(false),
     github: z.boolean().default(false),
     checks: adminIntegrationChecksSchema,
-  }).default({}),
+  }).prefault({}),
   proximity: z.object({
     /** Meters — how close a worker must be to a Job/FreeProject site for the
      * Time Tracker to prompt/auto-start the clock. */
@@ -70,7 +70,7 @@ export const adminSettingsSchema = z.object({
     /** Minutes — how long a dismissed/auto-started site is skipped before it
      * can trigger the prompt again. */
     cooldownMinutes: z.number().int().positive().max(240).default(20),
-  }).default({}),
+  }).prefault({}),
 });
 
 export const adminSettingsPatchSchema = adminSettingsSchema.partial();

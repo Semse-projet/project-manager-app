@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
 import { LLMOrchestrator } from "../../../infrastructure/llm/orchestrator.js";
 import type { AiGenerateRequest } from "../dto/ai-generate-request.dto.js";
 import type { AiGenerateResponse } from "../dto/ai-generate-response.dto.js";
@@ -48,6 +48,34 @@ export class AiModelGatewayService {
 
   getContextStatus(): ContextEngineStatus {
     return this.contextEngine.getStatus();
+  }
+
+  /** Direct, loopback-only path. Never enters the router or any fallback chain. */
+  async generatePilotLocalChat(
+    message: string,
+    history: NonNullable<AiGenerateRequest["history"]>,
+  ) {
+    const unavailable = () => new ServiceUnavailableException({
+      code: "pilot_local_model_unavailable",
+      message: "Ollama local no está disponible. No se envió tu mensaje a otro proveedor.",
+    });
+    const provider = this.llmOrchestrator.getOllamaProvider();
+    if (!provider?.isLocalEndpoint()) throw unavailable();
+    try {
+      return await provider.chat({
+        systemPrompt: buildSafeSystemPrompt(undefined,
+          "Eres Prometeo en un piloto de SEMSE. Responde en el idioma del usuario. " +
+          "No tienes acceso a registros de obra, pagos, disputas, archivos ni herramientas. " +
+          "No inventes datos de la cuadrilla ni afirmes haber ejecutado acciones."),
+        userMessage: wrapUserInput(message),
+        history,
+        context: { taskType: "chat", localOnly: true, privacyCritical: true },
+        maxTokens: 2048,
+      });
+    } catch {
+      // No provider error body or chat content in the error returned to the caller.
+      throw unavailable();
+    }
   }
 
   async generate(request: AiGenerateRequest): Promise<AiGenerateResponse> {

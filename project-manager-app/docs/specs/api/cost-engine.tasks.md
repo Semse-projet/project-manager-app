@@ -16,7 +16,7 @@ date: "2026-10-30"
 > **Excepción autorizada por el owner (2026-10-30):** las tareas T-004 y T-005 son investigación y pruebas
 > **diagnósticas previas a la aprobación**, porque su resultado es necesario para llegar a `APPROVED`. Se ejecutan
 > en una rama separada, **no modifican lógica de producción**, no cambian precios y no activan nada. Esto no
-> autoriza fusionar #1075, cambiar precios en producción ni activar el motor.
+> autoriza cambiar precios en producción ni activar el motor (el PR #1075 ya se fusionó el 2026-11-11; la fusión no autoriza ninguna de las dos cosas).
 > `[ ]` pendiente · `[x]` completo · `[~]` bloqueado · `[P]` paralelizable.
 
 ## Fase 0 — SDD y verdad

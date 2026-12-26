@@ -82,12 +82,24 @@ export class FieldOpsRepository {
 
   // ── FieldUnit ─────────────────────────────────────────────────────────────
 
-  async listUnits(input: { tenantId: string; projectId?: string; status?: string }) {
+  /** Client org or assigned pro org. An empty orgId is not a match. */
+  private participantProjectWhere(orgId: string): Prisma.ProjectWhereInput {
+    return {
+      OR: [
+        { assignedProOrgId: orgId },
+        { job: { clientOrgId: orgId } },
+      ],
+    };
+  }
+
+  async listUnits(input: { tenantId: string; projectId?: string; status?: string; orgId?: string }) {
+    if (input.orgId !== undefined && input.orgId.length === 0) return [];
     return this.client.fieldUnit.findMany({
       where: {
         tenantId: input.tenantId,
         ...(input.projectId ? { projectId: input.projectId } : {}),
         ...(input.status ? { status: input.status as Prisma.EnumFieldUnitStatusFilter["equals"] } : {}),
+        ...(input.orgId ? { project: this.participantProjectWhere(input.orgId) } : {}),
       },
       orderBy: { code: "asc" },
     });
@@ -140,11 +152,13 @@ export class FieldOpsRepository {
 
   // ── WorklogEntry ──────────────────────────────────────────────────────────
 
-  async listWorklogs(input: { tenantId: string; fieldUnitId?: string; dateFrom?: Date; dateTo?: Date }) {
+  async listWorklogs(input: { tenantId: string; fieldUnitId?: string; dateFrom?: Date; dateTo?: Date; orgId?: string }) {
+    if (input.orgId !== undefined && input.orgId.length === 0) return [];
     return this.client.worklogEntry.findMany({
       where: {
         tenantId: input.tenantId,
         ...(input.fieldUnitId ? { fieldUnitId: input.fieldUnitId } : {}),
+        ...(input.orgId ? { fieldUnit: { project: this.participantProjectWhere(input.orgId) } } : {}),
         ...(input.dateFrom || input.dateTo ? {
           date: {
             ...(input.dateFrom ? { gte: input.dateFrom } : {}),
@@ -403,10 +417,12 @@ export class FieldOpsRepository {
 
   // ── Context Memory Entries ────────────────────────────────────────────────
 
-  async listFacts(input: { tenantId: string; subject?: string; predicate?: string }) {
+  async listFacts(input: { tenantId: string; subject?: string; predicate?: string; orgId?: string }) {
+    if (input.orgId !== undefined && input.orgId.length === 0) return [];
     return this.client.knowledgeFact.findMany({
       where: {
         tenantId: input.tenantId,
+        ...(input.orgId ? { orgId: input.orgId } : {}),
         ...(input.subject   ? { subject: { contains: input.subject } } : {}),
         ...(input.predicate ? { predicate: input.predicate } : {}),
       },
@@ -415,8 +431,24 @@ export class FieldOpsRepository {
     });
   }
 
+  async findFactById(input: { tenantId: string; factId: string }) {
+    return this.client.knowledgeFact.findFirst({
+      where: { id: input.factId, tenantId: input.tenantId },
+    });
+  }
+
+  /** Project that owns a worklog, or null when the worklog is outside the tenant. */
+  async findWorklogProject(input: { tenantId: string; worklogId: string }) {
+    const worklog = await this.client.worklogEntry.findFirst({
+      where: { id: input.worklogId, tenantId: input.tenantId },
+      select: { fieldUnit: { select: { projectId: true } } },
+    });
+    return worklog?.fieldUnit.projectId ?? null;
+  }
+
   async createFact(input: {
     tenantId: string;
+    orgId?: string;
     subject: string;
     predicate: string;
     object: string;
@@ -437,6 +469,7 @@ export class FieldOpsRepository {
     return this.client.knowledgeFact.create({
       data: {
         tenantId: input.tenantId,
+        orgId: input.orgId,
         subject: input.subject,
         predicate: input.predicate,
         object: input.object,
@@ -447,18 +480,67 @@ export class FieldOpsRepository {
     });
   }
 
+  async updateFact(input: {
+    tenantId: string;
+    factId: string;
+    orgId?: string;
+    subject?: string;
+    predicate?: string;
+    object?: string;
+    confidence?: number;
+  }) {
+    const data: Prisma.KnowledgeFactUpdateManyMutationInput = {};
+    if (input.subject !== undefined) data.subject = input.subject;
+    if (input.predicate !== undefined) data.predicate = input.predicate;
+    if (input.object !== undefined) data.object = input.object;
+    if (input.confidence !== undefined) data.confidence = input.confidence;
+    const { count } = await this.client.knowledgeFact.updateMany({
+      where: {
+        id: input.factId,
+        tenantId: input.tenantId,
+        ...(input.orgId ? { orgId: input.orgId } : {}),
+      },
+      data,
+    });
+    if (count === 0) throw new NotFoundException(`KnowledgeFact ${input.factId} not found`);
+    return this.client.knowledgeFact.findFirst({ where: { id: input.factId, tenantId: input.tenantId } });
+  }
+
+  async deleteFact(input: { tenantId: string; factId: string; orgId?: string }) {
+    const { count } = await this.client.knowledgeFact.deleteMany({
+      where: {
+        id: input.factId,
+        tenantId: input.tenantId,
+        ...(input.orgId ? { orgId: input.orgId } : {}),
+      },
+    });
+    if (count === 0) throw new NotFoundException(`KnowledgeFact ${input.factId} not found`);
+  }
+
   // ── Vendor ────────────────────────────────────────────────────────────────
 
-  async listVendors(input: { tenantId: string }) {
+  async listVendors(input: { tenantId: string; orgId?: string }) {
+    if (input.orgId !== undefined && input.orgId.length === 0) return [];
     return this.client.vendor.findMany({
-      where: { tenantId: input.tenantId },
+      where: {
+        tenantId: input.tenantId,
+        ...(input.orgId ? { orgId: input.orgId } : {}),
+      },
       include: { compliance: true },
       orderBy: { name: "asc" },
     });
   }
 
+  async findVendorById(input: { tenantId: string; vendorId: string }) {
+    return this.client.vendor.findFirst({
+      where: { id: input.vendorId, tenantId: input.tenantId },
+      select: { id: true, orgId: true },
+    });
+  }
+
   async createVendor(input: {
     tenantId: string;
+    orgId?: string;
     name: string;
     phone?: string;
     email?: string;
@@ -467,6 +549,7 @@ export class FieldOpsRepository {
     return this.client.vendor.create({
       data: {
         tenantId: input.tenantId,
+        orgId: input.orgId,
         name: input.name,
         phone: input.phone,
         email: input.email,

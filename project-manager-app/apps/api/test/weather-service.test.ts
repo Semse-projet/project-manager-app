@@ -97,3 +97,57 @@ test("checkAllActiveProjectsWeather checks each project independently and report
   assert.equal(result.checked, 1);
   assert.equal(result.failed, 0);
 });
+
+// operations.weather-provider-chain — AC-W-01, AC-W-09, AC-W-12.
+
+const rainyHour = () => ({
+  temperature: 20, precipitation: 20, precipitationType: "rain", windSpeed: 5, uvIndex: 0, weatherCode: "",
+  timestamp: new Date(Date.now() + 2 * 3600_000).toISOString(),
+});
+
+test("AC-W-01: la alerta guarda el proveedor que dio el pronóstico (source)", async () => {
+  const { prisma, getUpserts } = makeFakePrisma();
+  const calls: unknown[][] = [];
+  const chain = {
+    async getWeatherForecast(...args: unknown[]) {
+      calls.push(args);
+      return { hourly: [rainyHour()], daily: [], fetchedAt: new Date(), provider: "nws" };
+    },
+  };
+  const service = new WeatherService(prisma as never, chain as never);
+
+  await service.checkProjectWeather("proj_1");
+
+  assert.equal((getUpserts()[0] as { source: string }).source, "nws");
+  assert.deepEqual(calls[0], [37.7749, -122.4194], "el servicio ya no pasa TOMORROW_API_KEY");
+});
+
+test("AC-W-09: si la cadena no tiene proveedor disponible no se escribe ninguna alerta", async () => {
+  const { prisma, getUpserts } = makeFakePrisma();
+  const { WeatherProvidersUnavailableError } = await import("../dist/integrations/weather/chain.js");
+  const chain = {
+    async getWeatherForecast() {
+      throw new WeatherProvidersUnavailableError(["nws", "google"]);
+    },
+  };
+  const service = new WeatherService(prisma as never, chain as never);
+
+  await assert.rejects(() => service.checkProjectWeather("proj_1"), (err: unknown) => (err as { getStatus(): number }).getStatus() === 503);
+  assert.equal(getUpserts().length, 0);
+});
+
+test("AC-W-12: con la cadena caída el chequeo global cuenta fallos sin lanzar", async () => {
+  const { prisma, getUpserts } = makeFakePrisma();
+  const { WeatherProvidersUnavailableError } = await import("../dist/integrations/weather/chain.js");
+  const chain = {
+    async getWeatherForecast() {
+      throw new WeatherProvidersUnavailableError([]);
+    },
+  };
+  const service = new WeatherService(prisma as never, chain as never);
+
+  const result = await service.checkAllActiveProjectsWeather();
+  assert.equal(result.checked, 0);
+  assert.equal(result.failed, 1);
+  assert.equal(getUpserts().length, 0);
+});

@@ -11,6 +11,8 @@ import { RequirePermissions } from "../../common/permissions.decorator.js";
 import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { PrometeoCopilotService, type CopilotActor } from "./prometeo-copilot.service.js";
+import { RateLimitTier } from "../../common/rate-limit-tiers.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 function actorOf(req: FastifyRequest): CopilotActor {
   const c = resolveRequestContext(req as Parameters<typeof resolveRequestContext>[0]);
@@ -24,11 +26,13 @@ function actorOf(req: FastifyRequest): CopilotActor {
 }
 
 @Controller("v1/prometeo/copilot")
+@RateLimitTier("ai")
 export class PrometeoCopilotController {
   constructor(private readonly copilot: PrometeoCopilotService) {}
 
   @Post("context")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   detectContext(@Req() req: FastifyRequest, @Body() body: unknown) {
     const rid = resolveRequestId(req.headers ?? {});
     const parsed = copilotContextRequestSchema.safeParse(body);
@@ -40,6 +44,7 @@ export class PrometeoCopilotController {
 
   @Post("message")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   async message(@Req() req: FastifyRequest, @Body() body: unknown) {
     const rid = resolveRequestId(req.headers ?? {});
     const parsed = copilotMessageRequestSchema.safeParse(body);
@@ -62,6 +67,7 @@ export class PrometeoCopilotController {
 
   @Post("action/execute")
   @RequirePermissions("agents:run:create")
+  @TenantCapability("prometeo.chat")
   executeAction(@Req() req: FastifyRequest, @Body() body: unknown) {
     const rid = resolveRequestId(req.headers ?? {});
     const parsed = executeCopilotActionRequestSchema.safeParse(body);

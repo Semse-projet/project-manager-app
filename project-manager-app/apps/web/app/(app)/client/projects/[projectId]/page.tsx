@@ -3,10 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, RefreshCw, ShieldCheck, Activity, FileText, ChevronRight, Bot } from "lucide-react";
+import { ArrowLeft, RefreshCw, ShieldCheck, Activity, FileText, ChevronRight, Bot, Building2 } from "lucide-react";
 import { BuildOpsProjectHealthPanel } from "@/components/buildops/BuildOpsProjectHealthPanel";
 import { ProjectActivityFeed } from "@/components/buildops/ProjectActivityFeed";
 import { ProjectLifecycleProjectionPanel } from "@/components/projects/ProjectLifecycleProjectionPanel";
+import { ProjectTwin } from "@/components/projects/twin/ProjectTwin";
+
+// ui.project-twin-3d — AC-PT-12: sin el flag la página queda como antes.
+const PROJECT_TWIN_ENABLED = process.env.NEXT_PUBLIC_SEMSE_PROJECT_TWIN_ENABLED === "true";
 import { fetchBuildOpsProject, type BuildOpsProject } from "../../../../lib/buildops-api";
 import { fetchJob } from "../../../../semse-api";
 import { buildCanonicalProjectView } from "../../../../../lib/canonical-project-view";
@@ -96,7 +100,7 @@ export default function ClientProjectDetailPage() {
   const [milestones, setMilestones] = useState<MilestoneRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<"overview" | "milestones" | "activity">("overview");
+  const [tab, setTab] = useState<"overview" | "twin" | "milestones" | "activity">("overview");
 
   const load = useCallback(async () => {
     if (!projectId) return;
@@ -141,6 +145,7 @@ export default function ClientProjectDetailPage() {
     );
   }
 
+  const twinProjectId = PROJECT_TWIN_ENABLED ? project.canonicalProjectId : null;
   const completedMilestones = milestones.filter(m => ["completed", "approved"].includes(m.status)).length;
 
   return (
@@ -193,6 +198,7 @@ export default function ClientProjectDetailPage() {
       <div style={{ display: "flex", gap: "4px", marginBottom: "20px", borderBottom: "1px solid var(--border)" }}>
         {([
           { key: "overview",   label: "Resumen",   Icon: ShieldCheck },
+          ...(twinProjectId ? [{ key: "twin", label: "Gemelo", Icon: Building2 }] as const : []),
           { key: "milestones", label: "Hitos",     Icon: FileText },
           { key: "activity",   label: "Actividad", Icon: Activity },
         ] as const).map(({ key, label, Icon }) => (
@@ -260,6 +266,10 @@ export default function ClientProjectDetailPage() {
             ) : null}
           </div>
         </div>
+      )}
+
+      {tab === "twin" && twinProjectId && (
+        <ProjectTwin projectId={twinProjectId} projectStatus={String(project.status ?? "")} />
       )}
 
       {tab === "milestones" && (

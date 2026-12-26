@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  deviceTimeZone,
   fetchFreeProjects,
   fetchLaborEntries,
   fetchMonthlySummary,
@@ -37,6 +38,7 @@ import {
   resolveEntryProject,
   sectionCard,
 } from "./trackerUi";
+import { calendarDayKey } from "./cronosConversation";
 
 export function ResumenTab({ jobs }: { jobs: JobRecordView[] }) {
   const [weekly, setWeekly] = useState<WeeklySummaryView | null>(null);
@@ -107,7 +109,7 @@ export function ResumenTab({ jobs }: { jobs: JobRecordView[] }) {
     return pendingInWindow.length > 0 ? [...entries, ...pendingInWindow] : entries;
   }, [entries, pendingEntries]);
 
-  const todayKey = new Date().toISOString().slice(0, 10);
+  const todayKey = calendarDayKey(new Date(), deviceTimeZone());
   const sumSeconds = (list: TimeEntryView[]) => list.reduce((sum, entry) => sum + entrySeconds(entry), 0);
   // Cada KPI suma solo el trabajo pendiente de SU periodo: una entrada manual
   // encolada offline con fecha de otra semana/mes no pertenece a estas tarjetas.

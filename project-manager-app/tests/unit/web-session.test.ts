@@ -14,7 +14,7 @@ const TEST_SECRET = "test-session-secret-at-least-32-chars";
 process.env.SEMSE_WEB_SESSION_SECRET = TEST_SECRET;
 process.env.NODE_ENV = "test";
 
-import { encodeSession, decodeSession, buildSessionCookie, clearSessionCookie, SESSION_COOKIE, type SessionPayload } from "../../apps/web/lib/auth.ts";
+import { encodeSession, decodeSession, buildSessionCookie, SESSION_COOKIE, type SessionPayload } from "../../apps/web/lib/auth.ts";
 
 const now = Math.floor(Date.now() / 1000);
 
@@ -159,7 +159,7 @@ test("encodeSession produces different output each call for same payload (WebCry
   assert.equal(a, b, "HMAC is deterministic — same payload must produce same token");
 });
 
-// ── buildSessionCookie / clearSessionCookie ───────────────────────────────────
+// ── buildSessionCookie (cookie deletion is covered in web-logout-cookie-deletion.test.ts) ───────────────────────────────────
 
 test("buildSessionCookie includes required cookie attributes", async () => {
   const cookie = await buildSessionCookie(VALID_PAYLOAD);
@@ -180,12 +180,6 @@ test("buildSessionCookie without secure does not include Secure", async () => {
   assert.ok(!cookie.includes("; Secure"), "Secure flag must not be set");
 });
 
-test("clearSessionCookie returns Max-Age=0 to expire the cookie", () => {
-  const cleared = clearSessionCookie();
-  assert.ok(cleared.includes("Max-Age=0"), "must set Max-Age=0");
-  assert.ok(cleared.startsWith(`${SESSION_COOKIE}=`), "must target correct cookie name");
-  assert.ok(cleared.includes("HttpOnly"), "must keep HttpOnly on cleared cookie");
-});
 
 test("SESSION_COOKIE constant is semse_session", () => {
   assert.equal(SESSION_COOKIE, "semse_session");

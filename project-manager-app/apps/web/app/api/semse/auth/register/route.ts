@@ -8,6 +8,7 @@ import {
 } from "@/lib/auth";
 import { resolveSafeRedirectPath } from "@/lib/safe-redirect";
 import { trustedClientHeaders } from "../../_server";
+import { clientReadableCookieOptions, sessionCookieOptions } from "@/lib/cookie-security";
 
 const TTL_SECONDS = 8 * 60 * 60;
 
@@ -80,26 +81,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     const appRole = roleFromRoles(sessionPayload.roles);
     const redirectTo = resolveSafeRedirectPath(body.redirectTo, defaultDashboardForRole(appRole));
-    const isHttps = req.nextUrl.protocol === "https:";
 
     const res = NextResponse.json({ ok: true, redirectTo }, { headers: { "cache-control": "no-store" } });
     res.cookies.set({
       name: SESSION_COOKIE,
       value: await encodeSession(sessionPayload),
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: TTL_SECONDS,
-      secure: isHttps,
+      ...sessionCookieOptions(req, TTL_SECONDS),
     });
     res.cookies.set({
       name: "semse_app_role",
       value: appRole,
-      httpOnly: false,
-      sameSite: "lax",
-      path: "/",
-      maxAge: TTL_SECONDS,
-      secure: isHttps,
+      ...clientReadableCookieOptions(req, TTL_SECONDS),
     });
     return res;
   } catch (err) {

@@ -4,11 +4,13 @@ import { RequirePermissions } from "../../common/permissions.decorator.js";
 import { resolveRequestContext } from "../../common/request-context.js";
 import { resolveRequestId } from "../../common/request-id.js";
 import { NotificationsService } from "./notifications.service.js";
+import { TenantCapability } from "../../common/tenant-capability.decorator.js";
 
 @Controller("v1/notifications")
 export class NotificationsController {
   constructor(private readonly notificationsService: NotificationsService) {}
 
+  @TenantCapability("notifications.ops")
   @Get()
   @RequirePermissions("notifications:read")
   async list(
@@ -31,6 +33,7 @@ export class NotificationsController {
     return ok(requestId, result);
   }
 
+  @TenantCapability("notifications.ops")
   @Post(":notificationId/read")
   @Patch(":notificationId/read")
   @RequirePermissions("notifications:read")
@@ -50,6 +53,7 @@ export class NotificationsController {
     return ok(requestId, notification);
   }
 
+  @TenantCapability("notifications.ops")
   @Patch("read-all")
   @RequirePermissions("notifications:read")
   async markAllRead(
@@ -67,6 +71,7 @@ export class NotificationsController {
     return ok(requestId, result);
   }
 
+  @TenantCapability("notifications.ops")
   @Post("push-subscribe")
   @RequirePermissions("notifications:read")
   async pushSubscribe(

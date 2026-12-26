@@ -63,6 +63,8 @@ export async function POST(req: NextRequest) {
   let body: {
     message?: string;
     history?: Array<{ role: "user" | "assistant"; content: string }>;
+    replaceStoredHistory?: boolean;
+    replaceStoredMessages?: Array<{ role: "user" | "assistant"; content: string }>;
     agentId?: string;
     threadId?: string;
     missionId?: string;
@@ -84,6 +86,8 @@ export async function POST(req: NextRequest) {
   const {
     message,
     history,
+    replaceStoredHistory,
+    replaceStoredMessages,
     agentId = "assistant",
     threadId,
     missionId,
@@ -161,9 +165,12 @@ export async function POST(req: NextRequest) {
     }>("/v1/ai-models/prometeo/chat", req, {
       method: "POST",
       headers: { "content-type": "application/json" },
+      signal: req.signal,
       body: JSON.stringify({
         message: trimmedMessage || undefined,
         history: Array.isArray(history) ? history : undefined,
+        replaceStoredHistory: replaceStoredHistory === true ? true : undefined,
+        replaceStoredMessages: Array.isArray(replaceStoredMessages) ? replaceStoredMessages : undefined,
         agentId,
         threadId,
         missionId,

@@ -7,7 +7,7 @@
 
 - Escenarios: 72 (24 motores × normal, complejo y límite). Todos válidos y con montos finitos.
 - Todos los motores llaman a `buildCostSummary` y `costs` es exactamente la salida de esa llamada: sí.
-- Reejecutar `buildCostSummary` con los **argumentos capturados** reproduce `costs` byte a byte (tolerancia cero): 72/72.
+- Reejecutar `buildCostSummary` con los **argumentos capturados** coincide exactamente con `costs` en la comparación estructural de objetos, sin tolerancia: 72/72.
 - Motores con más de una llamada a `buildCostSummary` en un escenario: ninguno.
 - Escenarios con `perUnit`: 66.
 
@@ -16,10 +16,11 @@
 - Reconstrucciones exactas (0 centavos en todos los campos): **42/72**.
 - Mayor diferencia en `total`: **1 centavo(s)**.
 - Con la base redondeada pero las **tasas reales** del motor: exactas 72/72; mayor diferencia en `total`: 0 centavo(s). Todas dentro de la cota analítica (un centavo de redondeo de la base propagado por la fórmula, más dos redondeos de salida).
+- Control C (tasas re-derivadas + divisor **real**): exactas 41/72. Control D (tasas **reales** + divisor re-derivado): exactas 72/72.
 - Divisor de `perUnit` recuperado como `total / perUnit` que difiere del real: 57/66 escenarios.
 
 **Lectura:** la base (materiales y mano de obra) ya llega en centavos exactos en todos los escenarios, así que el redondeo de la base no explica las diferencias.
-Las 30 reconstrucciones inexactas se deben solo a **re-derivar las tasas dividiendo importes ya redondeados**: el motor no expone sus tasas ni su divisor. Con las tasas reales la reconstrucción es exacta (72/72).
+Las 30 reconstrucciones inexactas del método (A) cambian a la vez las tasas y el divisor de `perUnit`, ambos inferidos de importes ya redondeados: el motor no expone ni sus tasas ni su divisor. Los controles separan el efecto: con las tasas re-derivadas y el divisor real (C) quedan 31 inexactas; con las tasas reales y el divisor re-derivado (D) quedan 0. En este conjunto de escenarios, el error proviene de las tasas re-derivadas; el divisor re-derivado, aunque difiere del real, no altera los importes. Con las tasas y el divisor reales la reconstrucción es exacta (72/72).
 Recomendación: que los motores expongan directamente `effectiveRates` (overhead, ganancia, comisión, impuesto), la base y `perUnitDivisor`, manteniendo la respuesta actual, en vez de reconstruirlos por división. No se usan tolerancias para ocultar estas diferencias.
 
 ## Tasas efectivas por motor (capturadas, no derivadas)

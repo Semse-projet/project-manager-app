@@ -1,10 +1,12 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { Ionicons } from "@expo/vector-icons";
 import type { JobRecordView } from "@semse/schemas";
 import { fetchJobsList } from "../../api/jobs";
+import { fetchEvidenceByJob } from "../../api/evidence";
+import { proactiveAlerts, type AlertSource, type ProactiveAlert } from "@semse/shared/prometeo-alerts";
 import { navigationRef } from "../../navigation/navigationRef";
 import { useTheme } from "../../theme/theme";
 import { formatCurrency } from "../../utils/format";
@@ -35,6 +37,7 @@ export default function JobsListScreen({ navigation }: Props) {
   const theme = useTheme();
   const styles = buildStyles(theme);
   const [jobs, setJobs] = useState<JobRecordView[]>([]);
+  const [alerts, setAlerts] = useState<ProactiveAlert[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +66,23 @@ export default function JobsListScreen({ navigation }: Props) {
 
   const disputeCount = useMemo(() => jobs.filter((job) => job.status === "dispute").length, [jobs]);
 
+  useEffect(() => {
+    const lang = Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase().startsWith("en") ? "en" : "es";
+    const jobSources: AlertSource[] = jobs.flatMap((job) => job.deadline ? [{ id: job.id, title: job.title, kind: "job" as const, at: job.deadline }] : []);
+    let cancelled = false;
+    setAlerts(proactiveAlerts(jobSources, lang));
+    void Promise.all(jobs.slice(0, 3).map((job) => fetchEvidenceByJob(job.id).catch(() => []))).then((groups) => {
+      if (cancelled) return;
+      const evidence: AlertSource[] = groups.flat().flatMap((row) => {
+        const status = row.validationStatus.toLowerCase();
+        if (status !== "pending" && status !== "under_review") return [];
+        return [{ id: row.id, title: row.filename ?? "evidencia", kind: "evidence" as const, at: row.createdAt, pending: true }];
+      });
+      setAlerts(proactiveAlerts([...jobSources, ...evidence], lang));
+    });
+    return () => { cancelled = true; };
+  }, [jobs]);
+
   const filtered = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
     return jobs.filter((job) => {
@@ -74,6 +94,11 @@ export default function JobsListScreen({ navigation }: Props) {
       );
     });
   }, [jobs, tab, query]);
+
+  function openPrometeo(prompt: string) {
+    if (!navigationRef.isReady()) return;
+    (navigationRef.navigate as (...args: unknown[]) => void)("More", { screen: "Prometeo", params: { prompt } });
+  }
 
   function openDisputes() {
     if (!navigationRef.isReady()) return;
@@ -108,6 +133,12 @@ export default function JobsListScreen({ navigation }: Props) {
               <Ionicons name="chevron-forward" size={16} color={theme.colors.error} />
             </Pressable>
           ) : null}
+
+          {alerts.map((alert) => (
+            <Pressable key={`${alert.kind}-${alert.id}`} accessibilityRole="button" onPress={() => openPrometeo(alert.prompt)} style={styles.disputeBanner}>
+              <Text style={styles.disputeBannerText}>{alert.title}</Text>
+            </Pressable>
+          ))}
 
           <View style={styles.searchRow}>
             <Ionicons name="search" size={16} color={theme.colors.muted} style={styles.searchIcon} />

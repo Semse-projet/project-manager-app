@@ -1,12 +1,21 @@
-import { Injectable, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, Inject } from '@nestjs/common';
+import { WeatherProviderChain } from '../../integrations/weather/chain.js';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service.js';
-import { TomorrowWeatherClient } from '../../integrations/tomorrow-weather.js';
+import type { WeatherForecast } from '../../integrations/tomorrow-weather.js';
+import type { WeatherProviderName } from '../../integrations/weather/provider.js';
 import { classifyForecastEntry, classifyTradeImpact } from './weather-trade-matrix.js';
 
+/** Fuente del pronóstico: la cadena de proveedores (WeatherProviderChain). */
+export interface WeatherForecastSource {
+  getWeatherForecast(lat: number, lon: number): Promise<WeatherForecast & { provider?: WeatherProviderName }>;
+}
+
 /**
- * WeatherService — Bloque 2.3.A de m2.3-weather.spec.md: consulta
- * Tomorrow.io, clasifica el forecast por trade y persiste `WeatherAlert`.
+ * WeatherService — Bloque 2.3.A de m2.3-weather.spec.md: consulta la cadena
+ * de proveedores (operations.weather-provider-chain: NWS → Google →
+ * Tomorrow.io), clasifica el forecast por trade y persiste `WeatherAlert`.
+ * Si ningún proveedor responde, la cadena lanza 503 y no se escribe nada.
  *
  * NO implementado (fuera de alcance de 2.3.A, ver Bloques 2.3.B/2.3.C del
  * spec): push notifications, auto-halt de tareas, integración con daily
@@ -20,11 +29,11 @@ export class WeatherService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly weatherClient: TomorrowWeatherClient
+    @Inject(WeatherProviderChain) private readonly weatherClient: WeatherForecastSource
   ) {}
 
   /**
-   * Consultar Tomorrow.io para un proyecto y crear/actualizar sus
+   * Consultar el clima para un proyecto y crear/actualizar sus
    * WeatherAlert. Falla explícitamente si el proyecto no tiene
    * coordenadas — nunca adivina una ubicación para una alerta que puede
    * disparar un halt de trabajo real.
@@ -43,9 +52,8 @@ export class WeatherService {
 
     const lat = project.job.latitude.toNumber();
     const lon = project.job.longitude.toNumber();
-    const apiKey = process.env.TOMORROW_API_KEY || '';
-
-    const forecast = await this.weatherClient.getWeatherForecast(lat, lon, apiKey);
+    const forecast = await this.weatherClient.getWeatherForecast(lat, lon);
+    const source = forecast.provider ?? 'tomorrow.io';
     const now = Date.now();
     const results: unknown[] = [];
 
@@ -54,7 +62,7 @@ export class WeatherService {
       if (classifications.length === 0) continue;
 
       const startTime = new Date(entry.timestamp);
-      const endTime = new Date(startTime.getTime() + 60 * 60 * 1000); // Tomorrow.io 1h timestep
+      const endTime = new Date(startTime.getTime() + 60 * 60 * 1000); // pronóstico horario
       const status = this.deriveStatus(startTime, endTime, now);
 
       for (const { eventType, severity } of classifications) {
@@ -72,7 +80,7 @@ export class WeatherService {
             maxIntensity: entry.precipitation,
             affectedTrades: affectedTrades as unknown as Prisma.InputJsonValue,
             notCriticalFor: notCriticalFor as unknown as Prisma.InputJsonValue,
-            source: 'tomorrow.io',
+            source,
             status,
           },
           update: {
@@ -108,7 +116,7 @@ export class WeatherService {
   /**
    * Chequear clima para todos los proyectos IN_PROGRESS con coordenadas.
    * Llamado por el scheduler del worker (kill switch WEATHER_CHECK_ENABLED).
-   * Un proyecto sin coordenadas o cuya llamada a Tomorrow.io falle se
+   * Un proyecto sin coordenadas o cuyo pronóstico falle (p. ej. 503 sin proveedores) se
    * loggea y se salta — no debe tumbar el chequeo del resto de proyectos.
    */
   async checkAllActiveProjectsWeather(): Promise<{ checked: number; skipped: number; failed: number }> {

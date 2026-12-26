@@ -169,6 +169,9 @@ model Tenant {
   agentRunIdempotency           AgentRunIdempotency[]
   agentWorkPlans                AgentWorkPlan[]
   agentMemories                 AgentMemory[]
+  prometeoUserMemories          PrometeoUserMemory[]
+  prometeoConversations         PrometeoConversation[]
+  prometeoReplyFeedback         PrometeoReplyFeedback[]
   agentSkills                   AgentSkill[]
   agentDelegations              AgentDelegation[]
   jobTasks                      JobTask[]
@@ -233,6 +236,8 @@ model TenantSettings {
 }
 
 model Org {
+  /// AC-14: durable organization enrollment; does not enable chat.
+  prometeoPilotEnrolled         Boolean                        @default(false)
   id                            String                         @id @default(cuid())
   tenantId                      String
   type                          String
@@ -256,6 +261,9 @@ model Org {
   worksites                     Worksite[]
   crews                         Crew[]
   businessEngagements           BusinessEngagement[]
+  vendors                       Vendor[]
+  knowledgeFacts                KnowledgeFact[]
+  ownerReviewCycles             OwnerReviewCycle[]
   createdAt                     DateTime                       @default(now())
   updatedAt                     DateTime                       @updatedAt
 
@@ -281,6 +289,10 @@ model OrgInvitation {
   canceledByUserId String?
   cancelReason     String?
   lastSentAt       DateTime?
+  // T-08 (core.org-invitations-roles): puesto y responsabilidades descriptivos;
+  // no otorgan permisos (salen del rol). Aditivos y anulables.
+  jobTitle         String?
+  responsibilities String?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   org              Org       @relation(fields: [orgId], references: [id], onDelete: Cascade)
@@ -289,20 +301,300 @@ model OrgInvitation {
   @@index([orgId, contactHash, status])
 }
 
+// labor.owner-email-confirmation (docs/specs/labor/owner-email-confirmation.spec.md):
+// ciclo semanal del jueves para que un dueño sin cuenta revise por correo la planilla
+// (jueves a miércoles) y el plan (viernes a jueves). Detrás de SEMSE_OWNER_EMAIL_APPROVAL_ENABLED.
+model OwnerReviewCycle {
+  id                     String                   @id @default(cuid())
+  tenantId               String
+  orgId                  String
+  crewId                 String
+  /// Jueves del correo, YYYY-MM-DD en timeZone.
+  cycleDate              String
+  timeZone               String                   @default("America/New_York")
+  ownerEmail             String
+  ownerFirstName         String
+  createdByUserId        String
+  status                 String                   @default("OPEN") // OPEN | SETTLED
+  /// CycleProgress: estado por día de la planilla y del plan.
+  progressJson           Json
+  /// Control de concurrencia optimista: cada cambio exige la versión leída.
+  version                Int                      @default(0)
+  manifestSha256         String?
+  manifestHeader         Json?
+  manifestJsonl          String?
+  sentCount              Int                      @default(0)
+  lastSentAt             DateTime?
+  nextSendAt             DateTime?
+  /// Motivo libre del dueño al devolver la planilla. Solo lo ve el encargado; nunca va a eventos ni al registro.
+  returnReason           String?
+  /// Trabajador de la cuadrilla en cuyo nombre el encargado invita al dueño a crear su cuenta.
+  /// La invitación viaja en el primer correo del ciclo; null = sin invitación.
+  invitationWorkerUserId String?
+  /// Nota de bienvenida del encargado para el dueño. Va solo en el primer correo del ciclo,
+  /// justo después del saludo; null = sin nota.
+  welcomeNote            String?
+  /// Idioma del correo al dueño y de la página de sus enlaces ("es" o "en").
+  emailLocale            String                   @default("es")
+  createdAt              DateTime                 @default(now())
+  updatedAt              DateTime                 @updatedAt
+  org                    Org                      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  links                  OwnerApprovalLink[]
+  ledger                 OwnerReviewLedgerEntry[]
+  notices                OwnerReviewNotice[]
+
+  @@unique([crewId, cycleDate])
+  @@index([tenantId, orgId, status])
+  @@index([status, nextSendAt])
+}
+
+// Trabajador de una cuadrilla que no tiene cuenta en SEMSE. El encargado lo agrega por su nombre
+// visible para poder registrar sus horas; no es un usuario y no inicia sesión.
+model CrewRosterWorker {
+  id          String    @id @default(cuid())
+  tenantId    String
+  orgId       String
+  crewId      String
+  displayName String
+  status      String    @default("ACTIVE") // ACTIVE | REMOVED
+  addedBy     String
+  addedAt     DateTime  @default(now())
+  removedAt   DateTime?
+  removedBy   String?
+
+  @@index([tenantId, orgId, crewId, status])
+}
+
+// Horas que el encargado registra por un trabajador de la cuadrilla. Son netas y no se editan:
+// una corrección anula la fila (VOIDED) y registra otra. Entran en la planilla del correo del dueño
+// como "registradas por el encargado".
+model CrewManualHours {
+  id             String    @id @default(cuid())
+  tenantId       String
+  orgId          String
+  crewId         String
+  rosterWorkerId String
+  /// Día de calendario de inicio, YYYY-MM-DD en la zona del ciclo.
+  dayKey         String
+  startedAt      DateTime
+  endedAt        DateTime
+  breakMinutes   Int       @default(0)
+  enteredBy      String
+  status         String    @default("RECORDED") // RECORDED | VOIDED
+  voidedAt       DateTime?
+  voidedBy       String?
+  voidReason     String?
+  createdAt      DateTime  @default(now())
+
+  @@index([tenantId, orgId, crewId, status, startedAt])
+  @@index([rosterWorkerId, status, startedAt])
+}
+
+// INC-C8-MAIL-001: lo que el encargado declara de un día sin horas. La ausencia de registros no es
+// cero horas: un día solo cuenta como "no se trabajó" si alguien lo declaró. No se edita: una
+// corrección anula la fila (VOIDED) y registra otra, con responsable y motivo.
+model CrewDayDeclaration {
+  id             String    @id @default(cuid())
+  tenantId       String
+  orgId          String
+  crewId         String
+  /// Día de calendario, YYYY-MM-DD en la zona del ciclo.
+  dayKey         String
+  /// REST = descanso de toda la cuadrilla o del trabajador; ABSENT = el trabajador no vino.
+  kind           String
+  /// null = toda la cuadrilla. Si no, el workerRef del manifiesto (userId o crew-worker:<id>).
+  workerRef      String?
+  reason         String?
+  declaredBy     String
+  status         String    @default("RECORDED") // RECORDED | VOIDED
+  voidedAt       DateTime?
+  voidedBy       String?
+  voidReason     String?
+  createdAt      DateTime  @default(now())
+
+  @@index([tenantId, orgId, crewId, status, dayKey])
+}
+
+// INC-C8-MAIL-001: copia inmutable de cada versión enviada (o retenida) del correo del dueño.
+// Nunca se actualiza el contenido: una corrección es otra fila con su motivo y la huella anterior.
+// El texto se guarda con los tokens de los enlaces tachados.
+model OwnerReviewSendSnapshot {
+  id                     String   @id @default(cuid())
+  tenantId               String
+  orgId                  String
+  cycleId                String
+  sendSeq                Int
+  /// weekly | reminder | correction
+  kind                   String
+  manifestSha256         String
+  manifestJsonl          String
+  previousManifestSha256 String?
+  correctionReason       String?
+  subject                String
+  textRedacted           String
+  bodySha256             String
+  coverageState          String?
+  createdByUserId        String?
+  createdAt              DateTime @default(now())
+
+  @@unique([cycleId, sendSeq])
+  @@index([tenantId, orgId, cycleId])
+}
+
+// Enlace de un solo uso del correo del dueño. Solo se guarda el hash del token.
+model OwnerApprovalLink {
+  id             String           @id @default(cuid())
+  tenantId       String
+  orgId          String
+  cycleId        String
+  tokenHash      String           @unique
+  action         String
+  dayKey         String?
+  noticeId       String?
+  manifestSha256 String
+  sendSeq        Int
+  issuedAt       DateTime
+  expiresAt      DateTime
+  usedAt         DateTime?
+  revokedAt      DateTime?
+  cycle          OwnerReviewCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+
+  @@index([cycleId, sendSeq])
+}
+
+/// Aviso de la confirmación por correo. MANAGER: lo escribe el encargado y va en el correo
+/// al dueño, que puede marcarlo como leído. OWNER: lo deja el dueño desde el correo y llega
+/// a la vez a la cuadrilla y al encargado. El texto nunca va a eventos ni al registro.
+model OwnerReviewNotice {
+  id              String           @id @default(cuid())
+  tenantId        String
+  orgId           String
+  crewId          String
+  cycleId         String
+  author          String // MANAGER | OWNER
+  body            String
+  createdByUserId String?
+  createdAt       DateTime         @default(now())
+  acknowledgedAt  DateTime?
+  cycle           OwnerReviewCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+
+  @@index([cycleId, author, createdAt])
+}
+
+/// Invitación del trabajador a su patrón (el encargado la manda en nombre de un trabajador).
+/// Solo se guardan la huella del token y el HMAC del correo del dueño, nunca el correo.
+model OwnerReferral {
+  id              String    @id @default(cuid())
+  tenantId        String
+  orgId           String
+  crewId          String
+  workerUserId    String
+  invitedByUserId String
+  contactHash     String
+  tokenHash       String    @unique
+  status          String    @default("SENT") // SENT | ACCEPTED | DECLINED | EXPIRED | OPTED_OUT
+  sentAt          DateTime
+  expiresAt       DateTime
+  resendCount     Int       @default(0)
+  respondedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([tenantId, contactHash])
+  @@index([tenantId, orgId, crewId])
+}
+
+// Informe del agente del EIN sobre la empresa del dueño (OEC-104). Nunca guarda el EIN en claro:
+// solo su HMAC (clave dedicada) y los últimos 4 dígitos. La firma del encargado va aparte.
+model BusinessIdentityCheck {
+  id                  String   @id @default(cuid())
+  tenantId            String
+  orgId               String
+  cycleId             String
+  einHash             String
+  einLast4            String
+  declaredLegalName   String
+  legalNameNormalized String
+  documentLegalName   String?
+  documentKind        String? // IRS_CP575 | IRS_147C | OTHER
+  verdict             String // blocked | needs_review | pass_ready
+  reportJson          Json
+  createdByUserId     String
+  createdAt           DateTime @default(now())
+
+  @@index([tenantId, einHash])
+  @@index([tenantId, orgId, cycleId, createdAt])
+}
+
+// Registro encadenado por hash de lo que pasó en el ciclo. Sin tarifas, ubicación, notas ni motivos.
+model OwnerReviewLedgerEntry {
+  id          String           @id @default(cuid())
+  tenantId    String
+  orgId       String
+  cycleId     String
+  seq         Int
+  eventName   String
+  actor       String
+  occurredAt  DateTime
+  payloadJson Json
+  prevHash    String
+  hash        String
+  cycle       OwnerReviewCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+
+  @@unique([cycleId, seq])
+}
+
 model Worksite {
-  id        String   @id @default(cuid())
-  tenantId  String
-  orgId     String
-  name      String
-  address   String?
-  status    String   @default("ACTIVE") // ACTIVE | ARCHIVED
-  createdBy String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  org       Org      @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  crews     Crew[]
+  id                 String            @id @default(cuid())
+  tenantId           String
+  orgId              String
+  name               String
+  address            String?
+  status             String            @default("ACTIVE") // ACTIVE | ARCHIVED
+  createdBy          String
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  /// OPEN-18 (docs/specs/core/worksite-location-binding.spec.md): ubicación de la obra.
+  /// Solo `manual_pin`/`onsite_capture` con locationVerifiedAt cuentan como verificadas.
+  latitude           Decimal?          @db.Decimal(10, 7)
+  longitude          Decimal?          @db.Decimal(10, 7)
+  radiusMeters       Int?
+  locationSource     String? // manual_pin | onsite_capture | geocoded
+  locationVerifiedAt DateTime?
+  locationVerifiedBy String?
+  org                Org               @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  crews              Crew[]
+  bindings           WorksiteBinding[]
 
   @@index([tenantId, orgId, status])
+}
+
+/// OPEN-18: vínculo de una obra con un Job o un FreeProject. Vive en el módulo dueño de
+/// las obras (no se escribe en Job/FreeProject). `activeTargetKey` = "<tenantId>:<kind>:<targetId>"
+/// mientras está ACTIVE y NULL al terminar: el índice único garantiza un solo vínculo
+/// ACTIVE por objetivo (Postgres admite varios NULL). Un CHECK en la migración exige que
+/// kind y objetivo coincidan.
+model WorksiteBinding {
+  id              String       @id @default(cuid())
+  tenantId        String
+  orgId           String
+  worksiteId      String
+  kind            String // JOB | FREE_PROJECT
+  jobId           String?
+  freeProjectId   String?
+  status          String       @default("ACTIVE") // ACTIVE | ENDED
+  activeTargetKey String?      @unique
+  createdBy       String
+  createdAt       DateTime     @default(now())
+  endedAt         DateTime?
+  endedBy         String?
+  worksite        Worksite     @relation(fields: [worksiteId], references: [id], onDelete: Cascade)
+  job             Job?         @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  freeProject     FreeProject? @relation(fields: [freeProjectId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, worksiteId, status])
+  @@index([tenantId, jobId])
+  @@index([tenantId, freeProjectId])
 }
 
 /// BO-11: reporte diario de una cuadrilla. El snapshot y su hash quedan congelados al revisarse.
@@ -475,7 +767,6 @@ model BusinessEngagement {
   @@index([tenantId, orgId, status])
   @@index([userId, status])
 }
-
 
 model User {
   id                                  String                        @id @default(cuid())
@@ -828,18 +1119,21 @@ model RolePermission {
 }
 
 model Membership {
-  userId    String
-  orgId     String
-  roleId    String
+  userId           String
+  orgId            String
+  roleId           String
   // INVITED | ACTIVE | SUSPENDED | REVOKED — WS-01C org-context slice 1
   // (docs/architecture/ADR-040). Only ACTIVE memberships authorize login/org
   // selection or count toward @semse/users:me/capabilities; additive column,
   // backfilled ACTIVE for every pre-existing row.
-  status    String   @default("ACTIVE")
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  org       Org      @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  role      Role     @relation(fields: [roleId], references: [id], onDelete: Restrict)
-  createdAt DateTime @default(now())
+  status           String   @default("ACTIVE")
+  // T-08: puesto y responsabilidades copiados de la invitación al aceptarse (descriptivos).
+  jobTitle         String?
+  responsibilities String?
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  org              Org      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  role             Role     @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  createdAt        DateTime @default(now())
 
   @@id([userId, orgId, roleId])
 }
@@ -880,6 +1174,7 @@ model Job {
   tenant               Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   clientOrg            Org                   @relation(fields: [clientOrgId], references: [id], onDelete: Restrict)
   project              Project?
+  worksiteBindings     WorksiteBinding[]
   createdAt            DateTime              @default(now())
   updatedAt            DateTime              @updatedAt
   deletedAt            DateTime?
@@ -1231,6 +1526,10 @@ model Rating {
 model AuditLog {
   id          String   @id @default(cuid())
   tenantId    String
+  /// Explicit verified organization of NEW audit records. Legacy NULL stays unclassified.
+  /// Agent-run finalization history may still be written without orgId and must
+  /// stay reachable only through already-authorized AgentRun IDs, not this column.
+  orgId       String?
   actorUserId String?
   entityType  String
   entityId    String
@@ -1244,6 +1543,7 @@ model AuditLog {
   actor       User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, occurredAt])
+  @@index([tenantId, orgId, occurredAt])
   @@index([entityType, entityId])
 }
 
@@ -1313,6 +1613,8 @@ model DomainEventConsumption {
 model AgentRun {
   id                  String         @id @default(cuid())
   tenantId            String
+  // Nullable only for legacy runs; never infer a historical owner from client input.
+  orgId               String?
   agentType           String
   triggerType         String
   inputJson           Json
@@ -1342,6 +1644,7 @@ model AgentRun {
   updatedAt           DateTime       @updatedAt
 
   @@index([tenantId, status])
+  @@index([tenantId, orgId, createdAt])
   @@index([tenantId, agentType, status, createdAt])
   @@index([tenantId, correlationId])
   @@index([correlationId])
@@ -1407,7 +1710,7 @@ model AgentApproval {
   executionError      String?   @db.VarChar(500)
   executionId         String?
 
-  tenant            Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, status, requestedAt])
   @@index([tenantId, runId])
@@ -1906,8 +2209,9 @@ model FreeProject {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  timeEntries TimeEntry[]
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  timeEntries      TimeEntry[]
+  worksiteBindings WorksiteBinding[]
 
   @@index([tenantId, createdBy, status])
   @@index([tenantId, status])
@@ -2012,6 +2316,10 @@ model LaborSheet {
 model KnowledgeFact {
   id         String         @id @default(cuid())
   tenantId   String
+  /// Owning organization from the creator's session. Null only for rows that
+  /// could not be assigned during the org backfill; those stay visible to
+  /// OPS_ADMIN until an operator sets the organization.
+  orgId      String?
   subject    String // e.g. "FieldUnit:110", "Vendor:ABC"
   predicate  String // e.g. "status", "blocked_by", "pending"
   object     String // human-readable or JSON string
@@ -2022,12 +2330,14 @@ model KnowledgeFact {
   createdAt  DateTime       @default(now())
 
   tenant    Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  org       Org?          @relation(fields: [orgId], references: [id], onDelete: SetNull)
   worklog   WorklogEntry? @relation(fields: [worklogId], references: [id], onDelete: SetNull)
   linksFrom FactLink[]    @relation("FactLinkFrom")
   linksTo   FactLink[]    @relation("FactLinkTo")
 
   @@index([tenantId, subject, predicate])
   @@index([tenantId, createdAt])
+  @@index([tenantId, orgId])
 }
 
 model WorkspaceMemoryEntry {
@@ -2116,6 +2426,9 @@ model FieldMilestone {
 model Vendor {
   id        String   @id @default(cuid())
   tenantId  String
+  /// Owning organization. Null only for rows created before org scoping; those
+  /// stay visible to OPS_ADMIN until an operator assigns them.
+  orgId     String?
   name      String
   phone     String?
   email     String?
@@ -2123,10 +2436,12 @@ model Vendor {
   createdAt DateTime @default(now())
 
   tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  org        Org?            @relation(fields: [orgId], references: [id], onDelete: SetNull)
   compliance ComplianceDoc[]
 
   @@unique([tenantId, name])
   @@index([tenantId])
+  @@index([tenantId, orgId])
 }
 
 /// Formal multi-step work plan created by the copilot during plan mode.
@@ -2235,6 +2550,41 @@ model AgentMemory {
   @@index([tenantId, projectId, status])
   @@index([tenantId, subjectType, subjectId])
   @@index([tenantId, retentionUntil])
+}
+
+/// Hechos que Prometeo recuerda entre sesiones. Siempre de un usuario dentro de su tenant.
+model PrometeoUserMemory {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String
+  projectId String?
+  kind      String
+  text      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId, updatedAt])
+  @@index([tenantId, userId, projectId])
+}
+
+/// Transcripción de un chat de Prometeo. Siempre de un usuario dentro de su tenant.
+model PrometeoConversation {
+  id         String   @id
+  tenantId   String
+  userId     String
+  projectId  String?
+  title      String
+  messages   Json     @default("[]")
+  searchText String   @default("")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, userId, updatedAt])
+  @@index([tenantId, userId, projectId])
 }
 
 /// Procedural memory for agents — inspired by Hermes skill_manager_tool.py.
@@ -2586,7 +2936,7 @@ model PrometeoDocument {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  tenant Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   chunks DocumentChunk[]
   grants PrometeoDocumentGrant[]
 
@@ -2652,6 +3002,25 @@ model PrometeoChunkFeedback {
 
   @@index([tenantId, chunkId])
   @@index([tenantId, documentId])
+  @@index([tenantId, userId])
+}
+
+/// Valoración de una respuesta completa de Prometeo, con el contexto que la produjo.
+model PrometeoReplyFeedback {
+  id              String   @id @default(cuid())
+  tenantId        String
+  userId          String
+  rating          String
+  comment         String?
+  prompt          String
+  response        String
+  contextSnapshot String?
+  model           String?
+  createdAt       DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, rating, createdAt])
   @@index([tenantId, userId])
 }
 
@@ -5567,7 +5936,6 @@ model WorkerVerificationEvent {
   @@index([tenantId, userId, occurredAt])
 }
 
- 
 /// Evidence-preserving, provider-neutral signature dispatch journal.
 /// External side effects MUST be checkpointed and never auto-retried on ambiguous failures.
 /// No FK cascade: contract/tenant deletion must not silently erase signature dispatch audit.
@@ -5594,29 +5962,28 @@ model SignatureDispatchOutbox {
 /// provider/PDF/certificate verification + policy workflow promotes them.
 /// This table has NO status capable of independently authorizing escrow.
 model ContractSignatureEvidenceCandidate {
-  id                      String   @id @default(cuid())
-  tenantId                String
-  connectionId            String
-  contractId              String
-  providerId              String
-  externalRequestId       String
-  documentVersionSha256   String
-  signedPdfSha256         String
-  certificateSha256       String
-  auditLogSha256          String
-  signedPdfRef            String
-  certificateRef          String
-  auditLogRef             String
-  signerProofsJson        Json
-  status                  String   @default("PENDING_VERIFICATION")
-  createdAt               DateTime @default(now())
+  id                    String   @id @default(cuid())
+  tenantId              String
+  connectionId          String
+  contractId            String
+  providerId            String
+  externalRequestId     String
+  documentVersionSha256 String
+  signedPdfSha256       String
+  certificateSha256     String
+  auditLogSha256        String
+  signedPdfRef          String
+  certificateRef        String
+  auditLogRef           String
+  signerProofsJson      Json
+  status                String   @default("PENDING_VERIFICATION")
+  createdAt             DateTime @default(now())
 
   // Do not silently replace an existing candidate for the same envelope.
   // Retain raw signed artifacts in scoped private immutable storage.
   @@unique([tenantId, connectionId, providerId, externalRequestId, contractId, documentVersionSha256], map: "SignatureEvidenceCandidate_scope_uniq")
   @@index([tenantId, contractId, createdAt], map: "SignatureEvidenceCandidate_contract_idx")
 }
-
 
 /// Authoritative execution proof is separate from unverified legacy timestamps.
 /// There is intentionally NO HTTP create endpoint and NO automatic promotion
@@ -5682,7 +6049,6 @@ model ContractSignerStepUpReceipt {
   @@index([tenantId, contractId, revokedAt], map: "ContractSignerStepUpReceipt_contract_idx")
 }
 
- 
 /// T-008: globally scoped durable control for storage write admission.
 /// This schema alone does not enable runtime enforcement or FROZEN transitions.
 model StorageWriteGate {
@@ -5691,6 +6057,8 @@ model StorageWriteGate {
   epoch                BigInt                  @default(1)
   coverageDigest       String?
   recoveryWindowDigest String?
+  /// Deadline only. A past timestamp does not reopen writes; thaw is explicit.
+  freezeExpiresAt      DateTime?
   operatorTicket       String?
   updatedAt            DateTime                @default(now()) @updatedAt
   operations           StorageWriteOperation[]
@@ -5714,7 +6082,6 @@ model StorageWriteOperation {
   @@index([scope, epoch], map: "StorageWriteOperation_scope_epoch_idx")
 }
 
- 
 /// T-008: append-only journal for audited phase changes; no public route.
 model StorageWriteGateAudit {
   id                String           @id @db.Uuid
@@ -5803,20 +6170,24 @@ model LocationPreference {
 
 /// BO-09: decisión del servidor ante un evento de geocerca. NO guarda coordenadas (OPEN-10): solo el resultado y un rango de precisión.
 model GeofenceEvent {
-  id             String   @id @default(cuid())
-  tenantId       String
-  orgId          String
-  userId         String
-  eventId        String // clave de idempotencia que manda la app
-  type           String // ARRIVAL | LEAVE | OFF_SITE_AT_SHIFT
-  worksiteId     String?
-  decision       String // PROMPT | AUTO_START_ALLOWED | MANUAL_ONLY | LEAVE_PROMPT | EXCEPTION | IGNORE
-  reason         String
-  mode           String
-  policyVersion  Int
-  accuracyBucket String // GOOD | POOR | UNKNOWN
-  occurredAt     DateTime
-  createdAt      DateTime @default(now())
+  id                    String   @id @default(cuid())
+  tenantId              String
+  orgId                 String
+  userId                String
+  eventId               String // clave de idempotencia que manda la app
+  type                  String // ARRIVAL | LEAVE | OFF_SITE_AT_SHIFT
+  worksiteId            String?
+  decision              String // PROMPT | AUTO_START_ALLOWED | MANUAL_ONLY | LEAVE_PROMPT | EXCEPTION | IGNORE
+  reason                String
+  mode                  String
+  policyVersion         Int
+  accuracyBucket        String // GOOD | POOR | UNKNOWN
+  occurredAt            DateTime
+  createdAt             DateTime @default(now())
+  /// OPEN-18: vínculo resuelto por el servidor (site = JOB/FREE_PROJECT).
+  bindingId             String?
+  /// OPEN-18 AC-08: TimeEntry que consumió esta decisión AUTO_START_ALLOWED (una sola vez).
+  consumedByTimeEntryId String?  @unique
 
   @@unique([tenantId, userId, eventId])
   @@index([tenantId, userId, createdAt])

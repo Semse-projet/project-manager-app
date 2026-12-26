@@ -6,6 +6,7 @@ import { ResourceScopeResolver } from "../../../common/resource-scope.resolver.j
 import { computeEscrowFigures } from "../../../common/escrow-figures.js";
 import { SseEventBusService } from "../../../infrastructure/sse/sse-event-bus.service.js";
 import { HealthService } from "../../health/health.service.js";
+import { isRestrictedTenant } from "../../../common/tenant-capability.js";
 import { hasPermission } from "../../../common/rbac.js";
 import type { ProjectScope } from "../../../common/resource-scope.js";
 import { FinanceService } from "../../finance/finance.service.js";
@@ -16,6 +17,8 @@ import {
   isJobsBidsProjectionReadthroughEnabled,
 } from "../../jobs/jobs-bids-projection.js";
 import { buildJobVisibilityWhere, jobVisibilityKind } from "../../jobs/jobs-visibility.js";
+import { formatCapabilityManifest } from "@semse/shared";
+import { formatPortfolioBlock, toPortfolioJobs, type PortfolioJob } from "./portfolio-summary.js";
 
 export type SemseOperationalContext = {
   mode: "demo" | "local" | "live";
@@ -27,7 +30,7 @@ export type SemseOperationalContext = {
     unifiedMode: boolean;
     expertMode: boolean;
   };
-  activeProject: { id: string; title: string; status: string; jobId?: string } | null;
+  activeProject: { id: string; title: string; status: string; jobId?: string; location?: string } | null;
   preferredProfessional: {
     userId: string;
     displayName: string;
@@ -37,7 +40,13 @@ export type SemseOperationalContext = {
     completedProjects: number | null;
     specialties: string[];
   } | null;
-  jobs: { active: number; waitingProposals: number; completed: number; recent: Array<{ id: string; title: string; status: string }> };
+  jobs: {
+    active: number;
+    waitingProposals: number;
+    completed: number;
+    recent: Array<{ id: string; title: string; status: string }>;
+    portfolio?: PortfolioJob[];
+  };
   milestones: { active: number; pendingApproval: number; submitted: number };
   /** `pendingRelease` = dinero aún RETENIDO en escrow (fondeado − liberado − reembolsado, solo transacciones confirmadas). NO es "elegible para liberar". */
   payments: { escrowFunded: number; escrowReleased: number; pendingRelease: number };
@@ -63,7 +72,17 @@ export type SemseOperationalContext = {
   generatedAt: string;
 };
 
-type JobSummaryRow = { id: string; title: string; status: string };
+type JobSummaryRow = {
+  id: string;
+  title: string;
+  status: string;
+  budgetMin?: unknown;
+  budgetMax?: unknown;
+  deadline?: unknown;
+  urgency?: unknown;
+};
+
+const JOB_SUMMARY_POOL = 30;
 type NotificationSummaryRow = { id: string; type: string; body: string; createdAt: Date };
 type UserProfileSummaryRow = {
   assistantTone: string | null;
@@ -72,7 +91,7 @@ type UserProfileSummaryRow = {
   unifiedMode: boolean;
   expertMode: boolean;
 };
-type ProjectSummaryRow = { id: string; status: string; jobId: string | null; job: { title: string } };
+type ProjectSummaryRow = { id: string; status: string; jobId: string | null; job: { title: string; location: string | null } };
 type MilestoneStatusRow = { status: string };
 type EvidenceStatusRow = { validationStatus: string | null };
 type DisputeStatusRow = { status: string };
@@ -138,9 +157,69 @@ export class OperationalContextService {
     return scope;
   }
 
+  /** AC-15: separate projection, not a redaction of the ordinary context.
+   * No sensitive reads, snapshot, update notifications or shared cache.
+   */
+  async buildPilotContext(input: {
+    tenantId: string; orgId: string; userId: string; role: string; roles?: string[]; projectId?: string;
+  }) {
+    const actor = this.scopeActor(input);
+    let activeProject: SemseOperationalContext["activeProject"] = null;
+    if (input.projectId) {
+      await this.assertProjectAccess(actor, input.projectId);
+      const project = await this.prisma.project.findFirst({
+        where: {
+          id: input.projectId, tenantId: input.tenantId, job: { deletedAt: null },
+          ...(!isOpsAdmin(actor) ? { OR: [{ assignedProOrgId: actor.orgId }, { job: { clientOrgId: actor.orgId } }] } : {}),
+        },
+        select: { id: true, jobId: true, status: true, job: { select: { title: true } } },
+      });
+      if (!project) throw new NotFoundException("Project not found");
+      activeProject = { id: project.id, jobId: project.jobId, status: project.status, title: project.job.title };
+    }
+
+    const rows = await this.prisma.job.findMany({
+      where: {
+        tenantId: input.tenantId, deletedAt: null,
+        AND: [
+          buildJobVisibilityWhere({ orgId: input.orgId, userId: input.userId, roles: actor.roles }),
+          { status: { not: "DISPUTE" } },
+          // The pilot does not surface the wider Marketplace through Prometeo.
+          { OR: [{ clientOrgId: actor.orgId }, { project: { is: { assignedProOrgId: actor.orgId } } }] },
+        ],
+      },
+      orderBy: { id: "desc" },
+      take: JOB_SUMMARY_POOL,
+      select: { id: true, title: true, status: true },
+    });
+    const jobs = rows.map(({ id, title, status }) => ({ id, title, status }));
+    return {
+      mode: resolveRuntimeMode(),
+      user: { id: input.userId, role: input.role, tenantId: input.tenantId, orgId: input.orgId },
+      assistantSettings: { unifiedMode: false, expertMode: false },
+      activeProject,
+      preferredProfessional: null,
+      jobs: {
+        active: jobs.filter(({ status }) => ["IN_PROGRESS", "RESERVED", "ACCEPTED", "AWARDED"].includes(status)).length,
+        waitingProposals: jobs.filter(({ status }) => status === "POSTED" || status === "PUBLISHED").length,
+        completed: jobs.filter(({ status }) => status === "COMPLETED").length,
+        recent: jobs.slice(0, 5),
+      },
+      notifications: [],
+      systemHealth: this.healthService?.getHealth() ?? { api: "ok", worker: "ok", redis: "ok" },
+      finance: null,
+      ecosystem5d: null,
+      risk: null,
+      generatedAt: new Date().toISOString(),
+    };
+  }
+
   async buildContext(input: {
     tenantId: string; orgId: string; userId: string; role: string; roles?: string[]; projectId?: string;
   }): Promise<SemseOperationalContext> {
+    if (isRestrictedTenant(input.tenantId)) {
+      throw new ForbiddenException("Use the restricted Prometeo pilot context");
+    }
     const actorScope = this.scopeActor(input);
     // Antes de la caché: perder la participación en un proyecto no debe seguir sirviendo su contexto.
     const projectScope = input.projectId ? await this.assertProjectAccess(actorScope, input.projectId) : null;
@@ -261,7 +340,7 @@ export class OperationalContextService {
       const [proj, mss, esc, evs, disps] = await Promise.all([
         this.prisma.project.findUnique({
           where: { id: input.projectId },
-          select: { id: true, status: true, jobId: true, job: { select: { title: true } } },
+          select: { id: true, status: true, jobId: true, job: { select: { title: true, location: true } } },
         }).catch(() => null as ProjectSummaryRow | null),
         this.prisma.milestone.findMany({
           where: { projectId: input.projectId },
@@ -282,7 +361,7 @@ export class OperationalContextService {
       ]);
 
       if (proj) {
-        activeProject = { id: proj.id, title: proj.job.title, status: proj.status, jobId: proj.jobId ?? undefined };
+        activeProject = { id: proj.id, title: proj.job.title, status: proj.status, jobId: proj.jobId ?? undefined, location: proj.job.location ?? undefined };
       }
 
       if (proj?.jobId) {
@@ -328,7 +407,8 @@ export class OperationalContextService {
         active: activeJobs.length,
         waitingProposals: waitingJobs.length,
         completed: completedJobs.length,
-        recent: jobs.slice(0, 5),
+        recent: jobs.slice(0, 5).map((job) => ({ id: job.id, title: job.title, status: job.status })),
+        ...(activeProject ? {} : { portfolio: toPortfolioJobs(jobs) }),
       },
       milestones,
       payments,
@@ -432,15 +512,18 @@ export class OperationalContextService {
             where: {
               tenantId: input.tenantId,
               ...(visibility === "own-org" ? { clientOrgId: input.orgId } : {}),
+              // The direct query hides archived jobs. The projection row survives archive,
+              // so the read-through must apply the same filter or Prometeo would show them.
+              job: { deletedAt: null },
             },
             orderBy: { jobId: "desc" },
-            take: 20,
+            take: JOB_SUMMARY_POOL,
             select: { snapshotJson: true },
           }),
           this.prisma.job.count({ where: jobsWhere }),
         ]);
 
-        if (projectionRows.length >= Math.min(directCount, 20)) {
+        if (projectionRows.length >= Math.min(directCount, JOB_SUMMARY_POOL)) {
           const rows = projectionRows
             .map((row) => extractJobSummaryFromProjection(row.snapshotJson))
             .filter((row): row is JobSummaryRow => row !== null);
@@ -457,8 +540,8 @@ export class OperationalContextService {
 
     return this.prisma.job.findMany({
       where: jobsWhere,
-      orderBy: { id: "desc" }, take: 20,
-      select: { id: true, title: true, status: true },
+      orderBy: { id: "desc" }, take: JOB_SUMMARY_POOL,
+      select: { id: true, title: true, status: true, budgetMin: true, budgetMax: true, deadline: true, urgency: true },
     }).catch(() => [] as JobSummaryRow[]);
   }
 
@@ -477,8 +560,12 @@ export class OperationalContextService {
       `Escrow: $${ctx.payments.escrowFunded.toLocaleString()} fondeado | $${ctx.payments.escrowReleased.toLocaleString()} liberado | $${ctx.payments.pendingRelease.toLocaleString()} retenido (aún sin liberar; no implica que esté listo para liberarse)`,
       `Evidencias: ${ctx.evidences.total} total | ${ctx.evidences.pendingReview} por revisar`,
       `Disputas: ${ctx.disputes.open} abiertas | ${ctx.disputes.urgent} urgentes`,
+      !ctx.activeProject && ctx.jobs.portfolio && ctx.jobs.portfolio.length > 0
+        ? formatPortfolioBlock(ctx.jobs.portfolio)
+        : "",
       `Notificaciones: ${ctx.notifications.length} sin leer`,
       `Preferencias: tono=${ctx.assistantSettings.assistantTone ?? "default"} | idioma=${ctx.assistantSettings.assistantLanguage ?? "default"} | verbosidad=${ctx.assistantSettings.assistantVerbosity ?? "default"} | expertMode=${ctx.assistantSettings.expertMode ? "on" : "off"}`,
+      formatCapabilityManifest(),
       `Sistema: API=${ctx.systemHealth.api} | Worker=${ctx.systemHealth.worker} | Redis=${ctx.systemHealth.redis}`,
     ];
 
@@ -633,6 +720,8 @@ export class OperationalContextService {
     roles?: string[];
     projectId?: string;
   }): Promise<SemseOperationalContext | null> {
+    // Do not reintroduce the unrestricted projection via a historical snapshot.
+    if (isRestrictedTenant(input.tenantId)) return null;
     // Sin `orgId`/`roles` el actor es el más estrecho: sin org y sin OPS_ADMIN.
     const actorScope = this.scopeActor({
       tenantId: input.tenantId,
@@ -731,9 +820,18 @@ function extractJobSummaryFromProjection(snapshotJson: unknown): JobSummaryRow |
   if (!job || typeof job !== "object") {
     return null;
   }
-  const { id, title, status } = job as Record<string, unknown>;
+  const record = job as Record<string, unknown>;
+  const { id, title, status } = record;
   if (typeof id !== "string" || typeof title !== "string" || typeof status !== "string") {
     return null;
   }
-  return { id, title, status };
+  return {
+    id,
+    title,
+    status,
+    budgetMin: record.budgetMin,
+    budgetMax: record.budgetMax,
+    deadline: record.deadline,
+    urgency: record.urgency,
+  };
 }

@@ -150,6 +150,7 @@ export const developerRuntimeExecutionStepSchema = z.object({
   approvalRequired: z.boolean(),
   expectedOutput: z.string().trim().optional(),
   verificationRule: z.string().trim().optional(),
+  skills: z.array(z.string().min(1)).default([]),
   status: developerRuntimeStepStatusSchema,
 });
 

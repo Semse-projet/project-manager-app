@@ -55,8 +55,10 @@ import {
   SEMSE_TRACE_HEADER_NAME,
   validateWorkerEnv
 } from "@semse/shared";
-import { getCurrentTraceId, processJobWithLogging } from "./observability/job-logging.mjs";
+import { describeError, getCurrentTraceId, processJobWithLogging } from "./observability/job-logging.mjs";
 import { executeSpecializedWorkerRun, shouldUseSpecializedWorkerHandler } from "./agent-run-handlers.mjs";
+import { isRestrictedTenant, TENANT_CAPABILITY_DENY_REASON } from "./tenant-capability.mjs";
+import { loadClaimedJobContext } from "./claimed-job-context.mjs";
 import { processDomainEventQueueJob } from "./domain-event-worker.mjs";
 import { executeDeveloperRuntimeJob } from "./modules/developer-runtime/runtime.executor.mjs";
 import { runCurator } from "./modules/curator/curator.service.mjs";
@@ -107,6 +109,7 @@ const PI_ENGINES_INTERVAL_MS = 6 * 60 * 60 * 1_000; // PI-07/08: engines cada 6h
 const LIEN_DEADLINE_CHECK_INTERVAL_MS = 60 * 60 * 1_000; // m2.1-lien-rights: cada hora
 const WEATHER_CHECK_INTERVAL_MS = 60 * 60 * 1_000; // m2.3-weather: cada hora
 const PAYMENTS_RECONCILE_INTERVAL_MS = 15 * 60 * 1_000; // ADR-041 2b: PENDING estancados, cada 15 min
+const OWNER_REVIEW_SENDS_INTERVAL_MS = 5 * 60 * 1_000; // owner-email-confirmation: correo del jueves y recordatorios, cada 5 min
 
 let shouldStop = false;
 let reclaimTimer;
@@ -118,6 +121,7 @@ let piRetentionTimer;
 let lienDeadlineTimer;
 let weatherCheckTimer;
 let paymentsReconcileTimer;
+let ownerReviewSendsTimer;
 let piEnginesTimer;
 let authState = {
   accessToken: null,
@@ -305,12 +309,12 @@ async function main() {
     });
     domainEventWorker.on("failed", (job, error) => {
       logger.error(
-        { eventId: job?.data?.eventId, error },
+        { eventId: job?.data?.eventId, error: describeError(error) },
         "domain event consumer job failed",
       );
     });
     domainEventWorker.on("error", (error) => {
-      logger.error({ error }, "domain event worker error");
+      logger.error({ error: describeError(error) }, "domain event worker error");
     });
     logger.info(
       { queue: SEMSE_DOMAIN_EVENT_QUEUE, concurrency: 2 },
@@ -383,6 +387,15 @@ async function main() {
     paymentsReconcileTimer = setInterval(() => { void runPaymentsReconcileSafe(); }, PAYMENTS_RECONCILE_INTERVAL_MS);
   }
 
+  // owner-email-confirmation — envía el correo semanal del dueño y sus recordatorios cuando
+  // les toca. Kill switch propio (apagado por defecto) además del flag de la API
+  // SEMSE_OWNER_EMAIL_APPROVAL_ENABLED: con cualquiera de los dos apagado no sale ningún correo.
+  // Varias instancias no duplican correos: la API exige la versión leída de cada ciclo.
+  if (process.env.OWNER_REVIEW_SENDS_ENABLED === "true") {
+    void runOwnerReviewSendsSafe();
+    ownerReviewSendsTimer = setInterval(() => { void runOwnerReviewSendsSafe(); }, OWNER_REVIEW_SENDS_INTERVAL_MS);
+  }
+
   // m2.3-weather Bloque 2.3.A — chequeo de clima cada hora para proyectos
   // IN_PROGRESS con coordenadas, solo con el kill switch activo. Push
   // notifications, auto-halt y change orders (Bloques 2.3.B/2.3.C) no están
@@ -420,6 +433,7 @@ async function main() {
   if (piEnginesTimer) clearInterval(piEnginesTimer);
   if (lienDeadlineTimer) clearInterval(lienDeadlineTimer);
   if (weatherCheckTimer) clearInterval(weatherCheckTimer);
+  if (ownerReviewSendsTimer) clearInterval(ownerReviewSendsTimer);
   if (paymentsReconcileTimer) clearInterval(paymentsReconcileTimer);
 
   await worker.close();
@@ -481,24 +495,43 @@ async function processQueuedRun(queueRun) {
       });
     }, config.heartbeatIntervalMs);
 
+    const runTenantId = run.tenantId ?? queueRun.tenantId;
+    if (isRestrictedTenant(runTenantId)) {
+      logger.warn({ runId: run.id, tenantId: runTenantId }, "agent run denied by tenant capability policy");
+      await failRun(run.id, TENANT_CAPABILITY_DENY_REASON, runTenantId, expectedAttempts, claimToken);
+      return { failed: true, denied: true };
+    }
+
     if (shouldFail()) {
       await failRun(run.id, "simulated worker failure", run.tenantId ?? queueRun.tenantId, expectedAttempts, claimToken);
       return { failed: true };
     }
 
-    const result = shouldUseSpecializedWorkerHandler(run.agentType)
+    const claimedJobContext = await loadClaimedJobContext({
+      requestJson,
+      run,
+      claimToken,
+      workerId: config.workerId,
+      expectedAttempts,
+      tenantId: run.tenantId ?? queueRun.tenantId,
+    });
+    const executableRun = claimedJobContext
+      ? { ...run, claimedJobContext }
+      : run;
+
+    const result = shouldUseSpecializedWorkerHandler(executableRun.agentType)
       ? await executeSpecializedWorkerRun({
-          run,
+          run: executableRun,
           workerId: config.workerId,
           requestJson,
           logger,
-          tenantId: run.tenantId ?? queueRun.tenantId,
+          tenantId: executableRun.tenantId ?? queueRun.tenantId,
         })
       : executeGovernedAgentRun({
-          agentType: run.agentType,
-          runId: run.id,
-          correlationId: run.correlationId,
-          payload: run.input ?? {},
+          agentType: executableRun.agentType,
+          runId: executableRun.id,
+          correlationId: executableRun.correlationId,
+          payload: executableRun.input ?? {},
           environment: "worker"
         });
 
@@ -583,6 +616,22 @@ async function runPaymentsReconcileSafe() {
   }
 }
 
+async function runOwnerReviewSendsSafe() {
+  try {
+    const response = await postJson("/v1/admin/owner-review/run-due", {});
+    const data = response?.data ?? {};
+    if ((data.skipped ?? 0) > 0) {
+      logger.warn({ attempted: data.attempted, delivered: data.delivered, skipped: data.skipped },
+        "owner review sends: some due cycles were skipped");
+    } else {
+      logger.info({ attempted: data.attempted ?? 0, delivered: data.delivered ?? 0 }, "owner review sends complete");
+    }
+  } catch (err) {
+    logger.warn({ error: err instanceof Error ? err.message : String(err) },
+      "owner review sends failed (non-fatal)");
+  }
+}
+
 async function runWeatherCheckSafe() {
   try {
     const response = await postJson("/v1/admin/weather/check", {});
@@ -622,7 +671,7 @@ async function sweepExpiredReservations() {
       logger.info({ expiredCount, jobsReopened }, "swept expired reservations");
     }
   } catch (error) {
-    logger.warn({ error }, "reservation sweep failed — will retry next interval");
+    logger.warn({ error: describeError(error) }, "reservation sweep failed — will retry next interval");
   }
 }
 
@@ -632,7 +681,7 @@ async function sweepExpiredLiveSessions() {
     const closed = response?.data?.closed ?? 0;
     if (closed > 0) logger.info({ closed }, "swept expired live sessions");
   } catch (error) {
-    logger.warn({ error }, "live session sweep failed -- will retry next interval");
+    logger.warn({ error: describeError(error) }, "live session sweep failed -- will retry next interval");
   }
 }
 
@@ -644,7 +693,7 @@ async function sweepPendingContributorExtractions() {
       logger.info({ processed, completed, failed }, "swept pending contributor-program extractions");
     }
   } catch (error) {
-    logger.warn({ error }, "contributor extraction sweep failed — will retry next interval");
+    logger.warn({ error: describeError(error) }, "contributor extraction sweep failed — will retry next interval");
   }
 }
 
@@ -659,7 +708,7 @@ async function reclaimStaleRuns() {
       logger.warn({ reclaimedCount }, "reclaimed stale runs");
     }
   } catch (error) {
-    logger.warn({ error }, "stale reclaim call failed");
+    logger.warn({ error: describeError(error) }, "stale reclaim call failed");
   }
 }
 

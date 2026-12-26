@@ -13,16 +13,19 @@ import fastifyCors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter, NestFastifyApplication } from "@nestjs/platform-fastify";
-import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { SEMSE_BOOTSTRAP_HEADER_NAME, SEMSE_IDENTITY_HEADER_NAMES, SEMSE_REQUEST_HEADER_NAMES } from "@semse/shared";
 import { AppModule } from "./app.module.js";
 import { HttpExceptionFilter } from "./common/http-exception.filter.js";
+import { AccessDenyAuditor } from "./common/access-deny-audit.js";
+import { PrismaService } from "./infrastructure/prisma/prisma.service.js";
 import { MetricsService } from "./infrastructure/observability/metrics.service.js";
 import { runWithObservabilityContext } from "./infrastructure/observability/request-context.store.js";
 import { SemseLoggerService } from "./infrastructure/observability/semse-logger.service.js";
 import { resolveRequestId, resolveTraceId } from "./common/request-id.js";
 import { HEADER_IDENTITY_OPT_IN_ENV, headerIdentityAllowed } from "./common/request-context.js";
+import { assertUploadsSigningConfiguration, resolveSignedGetMode } from "./infrastructure/storage/signed-url.js";
+import { API_DOCS_JSON_PATH, API_DOCS_PATH, API_DOCS_YAML_PATH, apiDocsEnabled, mountApiDocs } from "./config/api-docs.js";
 
 type ObservableRequest = FastifyRequest & {
   requestId?: string;
@@ -32,6 +35,10 @@ type ObservableRequest = FastifyRequest & {
 };
 
 async function bootstrap(): Promise<void> {
+  // Audit M2: Swagger is not mounted in production unless SEMSE_API_DOCS_ENABLED=true.
+  const docsEnabled = apiDocsEnabled();
+  // Audit A1: refuse to boot in production with signed reads on and no signing secret.
+  const uploadsSigning = assertUploadsSigningConfiguration();
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
     new FastifyAdapter({ logger: false }),
@@ -49,6 +56,10 @@ async function bootstrap(): Promise<void> {
       logger.warn("auth_secret_missing_fail_closed", { nodeEnv: process.env.NODE_ENV, optIn: HEADER_IDENTITY_OPT_IN_ENV });
     }
   }
+  if (uploadsSigning.warning) {
+    // Never log the secret itself.
+    logger.warn(uploadsSigning.warning, { mode: resolveSignedGetMode(), nodeEnv: process.env.NODE_ENV });
+  }
   const port = Number(process.env.PORT ?? 4000);
   const host = process.env.HOST ?? "0.0.0.0";
   const corsOrigins = (process.env.CORS_ORIGINS ?? "")
@@ -56,7 +67,8 @@ async function bootstrap(): Promise<void> {
     .map((entry) => entry.trim())
     .filter(Boolean);
 
-  app.useGlobalFilters(new HttpExceptionFilter(logger));
+  // T-04 (platform.access-deny-audit): cada 403 autenticado queda en AuditLog.
+  app.useGlobalFilters(new HttpExceptionFilter(logger, new AccessDenyAuditor(app.get(PrismaService))));
   app.useLogger(false);
   await app.register(helmet, {
     global: true,
@@ -109,7 +121,7 @@ async function bootstrap(): Promise<void> {
         status: "ok",
         service: "semse-api",
         health: "/v1/health",
-        docs: "/v1/docs"
+        ...(docsEnabled ? { docs: `/${API_DOCS_PATH}` } : {})
       }
     });
   });
@@ -154,20 +166,16 @@ async function bootstrap(): Promise<void> {
     done();
   });
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle("SEMSE API")
-    .setDescription("Operational API for the SEMSE platform runtime")
-    .setVersion("1.0.0")
-    .addBearerAuth()
-    .addSecurityRequirements("bearer")
-    .build();
-  const swaggerDocument = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup("v1/docs", app, swaggerDocument, {
-    jsonDocumentUrl: "v1/docs-json"
-  });
+  mountApiDocs(app);
 
   await app.listen(port, host);
-  logger.info("api_bootstrap_complete", { host, port, docsPath: "/v1/docs", docsJsonPath: "/v1/docs-json" });
+  logger.info("api_bootstrap_complete", {
+    host,
+    port,
+    docsPath: docsEnabled ? `/${API_DOCS_PATH}` : null,
+    docsJsonPath: docsEnabled ? `/${API_DOCS_JSON_PATH}` : null,
+    docsYamlPath: docsEnabled ? `/${API_DOCS_YAML_PATH}` : null
+  });
 }
 
 bootstrap().catch((error) => {

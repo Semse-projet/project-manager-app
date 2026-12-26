@@ -8,8 +8,11 @@ import {
 } from "@/lib/auth";
 import { resolveSafeRedirectPath } from "@/lib/safe-redirect";
 import { clientIpFromHeaders } from "../../_client-ip";
+import { getLoginRateLimiter, type LoginLimitResult } from "../_login-rate-limit";
 import { demoPasswordMatches, resolveDemoLoginPassword } from "@/lib/demo-login";
 import { trustedClientHeaders } from "../../_server";
+import { devSessionAllowed } from "@/lib/dev-session";
+import { clientReadableCookieOptions, sessionCookieOptions } from "@/lib/cookie-security";
 
 const TTL_SECONDS = 8 * 60 * 60;
 const LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
@@ -20,8 +23,9 @@ const LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_RATE_LIMIT_MAX_EMAIL = 10;
 const LOGIN_RATE_LIMIT_MAX_IP = 30;
 const GENERIC_LOGIN_ERROR = "No se pudo iniciar sesión con esas credenciales";
-// Production cannot manufacture a local demo session even if the API is unavailable.
-const DEMO_LOGIN_ENABLED = process.env.NODE_ENV !== "production";
+// A local demo session is only manufactured with NODE_ENV development/test AND
+// SEMSE_ALLOW_DEV_SESSION=true. Staging, previews and production fail closed.
+const DEMO_LOGIN_ENABLED = devSessionAllowed();
 
 const DEMO_ACCOUNTS: Record<string, Omit<SessionPayload, "exp">> = {
   "worker@demo.semse": {
@@ -60,59 +64,33 @@ type ApiLoginData = {
 
 type ApiMeData = Omit<SessionPayload, "exp">;
 
-type LoginRateLimitBucket = {
-  count: number;
-  resetAt: number;
-};
-
-const loginRateLimitBuckets = new Map<string, LoginRateLimitBucket>();
-
 function getClientIp(req: NextRequest): string {
   // The proxy's own hop, not the left-most entry: the client writes those and
   // could otherwise get a fresh IP bucket on every attempt.
   return clientIpFromHeaders(req.headers) ?? "unknown";
 }
 
-function consumeLoginAttempt(req: NextRequest, email: string): { limited: boolean; retryAfterSeconds?: number } {
-  const now = Date.now();
-  for (const [key, bucket] of loginRateLimitBuckets) {
-    if (bucket.resetAt <= now) {
-      loginRateLimitBuckets.delete(key);
-    }
-  }
-
-  const limits = [
-    { key: `ip:${getClientIp(req)}`, max: LOGIN_RATE_LIMIT_MAX_IP },
-    { key: `email:${email.toLowerCase().trim()}`, max: LOGIN_RATE_LIMIT_MAX_EMAIL },
-  ];
-
-  let retryAfterSeconds = 0;
-  for (const { key, max } of limits) {
-    const bucket = loginRateLimitBuckets.get(key);
-    if (bucket && bucket.count >= max && bucket.resetAt > now) {
-      retryAfterSeconds = Math.max(retryAfterSeconds, Math.ceil((bucket.resetAt - now) / 1000));
-    }
-  }
-
-  if (retryAfterSeconds > 0) {
-    return { limited: true, retryAfterSeconds };
-  }
-
-  for (const { key } of limits) {
-    const bucket = loginRateLimitBuckets.get(key);
-    if (!bucket || bucket.resetAt <= now) {
-      loginRateLimitBuckets.set(key, { count: 1, resetAt: now + LOGIN_RATE_LIMIT_WINDOW_MS });
-    } else {
-      bucket.count += 1;
-    }
-  }
-
-  return { limited: false };
+function loginLimitKeys(req: NextRequest, email: string): { ip: string; email: string } {
+  return { ip: `ip:${getClientIp(req)}`, email: `email:${email.toLowerCase().trim()}` };
 }
 
-function clearLoginAttempts(req: NextRequest, email: string): void {
-  loginRateLimitBuckets.delete(`ip:${getClientIp(req)}`);
-  loginRateLimitBuckets.delete(`email:${email.toLowerCase().trim()}`);
+// Audit M5: counters shared across web replicas via Redis when REDIS_URL is set.
+async function consumeLoginAttempt(req: NextRequest, email: string): Promise<LoginLimitResult> {
+  const keys = loginLimitKeys(req, email);
+  const limiter = await getLoginRateLimiter();
+  return limiter.consume(
+    [
+      { key: keys.ip, max: LOGIN_RATE_LIMIT_MAX_IP },
+      { key: keys.email, max: LOGIN_RATE_LIMIT_MAX_EMAIL },
+    ],
+    LOGIN_RATE_LIMIT_WINDOW_MS,
+  );
+}
+
+async function clearLoginAttempts(req: NextRequest, email: string): Promise<void> {
+  const keys = loginLimitKeys(req, email);
+  const limiter = await getLoginRateLimiter();
+  await limiter.clear([keys.ip, keys.email]);
 }
 
 async function fetchApiEnvelope<T>(url: string, init?: RequestInit): Promise<T> {
@@ -187,7 +165,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "email and password are required" }, { status: 400 });
   }
 
-  const rateLimit = consumeLoginAttempt(req, email);
+  const rateLimit = await consumeLoginAttempt(req, email);
   if (rateLimit.limited) {
     return NextResponse.json(
       { error: "Demasiados intentos. Intenta de nuevo más tarde." },
@@ -208,27 +186,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     const role = roleFromRoles(payload.roles);
     const redirectTo = resolveSafeRedirectPath(body.redirectTo, defaultDashboardForRole(role));
-    const isHttps = req.nextUrl.protocol === "https:";
 
-    clearLoginAttempts(req, email);
+    await clearLoginAttempts(req, email);
     const res = NextResponse.json({ ok: true, redirectTo }, { headers: { "cache-control": "no-store" } });
     res.cookies.set({
       name: SESSION_COOKIE,
       value: await encodeSession(payload),
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: TTL_SECONDS,
-      secure: isHttps,
+      ...sessionCookieOptions(req, TTL_SECONDS),
     });
     res.cookies.set({
       name: "semse_app_role",
       value: role,
-      httpOnly: false,
-      sameSite: "lax",
-      path: "/",
-      maxAge: TTL_SECONDS,
-      secure: isHttps,
+      ...clientReadableCookieOptions(req, TTL_SECONDS),
     });
 
     return res;

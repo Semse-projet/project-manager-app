@@ -98,6 +98,27 @@ activación sigue limitada por flags y allowlists; no es rollout global.
 - `organization.created`
 - `membership.created`
 - `membership.updated`
+- `org.audit.exported` — alguien con `org:audit:read` descargó la auditoría de su
+  organización. `AuditLog` con `entityType: "org"`, `entityId` = orgId y
+  `afterJson`: `format`, `from`, `to`, `rows`, `sha256` (sin el contenido).
+  Spec: `docs/specs/core/org-audit-export.spec.md`.
+
+### Política de capacidades por tenant (T-02)
+
+- `platform.capability.denied` — una petición o trabajo de un tenant listado en
+  `SEMSE_CAPABILITY_RESTRICTED_TENANT_IDS` pidió una capacidad fuera de la lista
+  del piloto. Se escribe como `AuditLog` (`entityType: "route"`, `entityId` =
+  método y ruta; `afterJson`: `surface`, `capability`, `roles`, `requestId`). Sin
+  cuerpo de la petición. Spec: `docs/specs/platform/tenant-capability-policy.spec.md`.
+
+### Accesos denegados (T-04)
+
+- `platform.access.denied` — un usuario autenticado recibió 403, del `RbacGuard`
+  (`layer: "rbac"`) o de un servicio (`layer: "service"`). `AuditLog` con
+  `entityType: "route"`, `entityId` = `"METHOD /plantilla/de/ruta"`, `orgId` solo si
+  la ruta trae un `:orgId` donde el actor tiene membresía ACTIVE; `afterJson` =
+  `layer`, `roles`, `required?`, `policy?`. Nunca cuerpo, cabeceras, token ni query.
+  Antirrebote de 60 s por actor + ruta + capa. Spec `platform.access-deny-audit`.
 
 ## Jobs & Bids Event Projection
 
@@ -543,6 +564,53 @@ Crear eventos por cambios de dominio o de consecuencia operativa real.
 - `labor_correction.approved`
 - `labor_correction.rejected`
 
+## Labor — conciliación semanal (`labor.weekly-reconciliation`)
+
+Spec: `docs/specs/labor/weekly-reconciliation.spec.md` (v0.24, §10.22.3). Están catalogados, pero ninguno se emite todavía (`code_status: NOT_STARTED`). Ningún payload lleva `notes`, tarifas ni ubicación.
+
+- `labor_correction.stale`
+- `labor_correction.accepted_by_worker`
+- `labor_correction.disputed`
+- `labor_reconciliation_cut.created`
+- `labor_reconciliation_cut.expired`
+- `labor_reconciliation_report.sealed`
+- `labor_reconciliation_case.notified`
+- `labor_reconciliation_case.decided`
+- `labor_reconciliation_case.auto_adjusted`
+- `labor_reconciliation_case.reopened`
+- `labor_reconciliation_case.stale`
+- `labor_hours.final_approved`
+- `labor_hours.client_confirmed`
+
+## Labor — confirmación del dueño por correo (`labor.owner-email-confirmation`, PROPUESTOS)
+
+Spec: `docs/specs/labor/owner-email-confirmation.spec.md` (DRAFT v0.1). **Propuestos, no emitidos, pendientes de aprobación.** Los nombres viven en `apps/api/src/modules/labor-engine/owner-review/owner-review.events.ts`; nadie los emite hasta que el spec se apruebe. Reutiliza `labor_hours.final_approved`. Ningún payload lleva tarifas, montos, ubicación, notas, motivos libres, correos ni EIN.
+
+- `owner_review.requested`
+- `owner_review.attested`
+- `owner_review.returned`
+- `owner_review.reminders_paused`
+- `owner_review.cycle_created` (auditoría del encargado)
+- `owner_review.sent` (auditoría del encargado)
+- `owner_review.welcome_note_set` (auditoría del encargado; solo `hasNote` y `length`, nunca el texto)
+- `owner_review.roster_worker_added` / `owner_review.roster_worker_removed` (auditoría del encargado; solo ids, nunca el nombre)
+- `owner_review.manual_hours_recorded` / `owner_review.manual_hours_voided` (auditoría del encargado; día, trabajadores, minutos netos e ids)
+- `owner_review.email_locale_set` (auditoría del encargado; solo `locale`)
+- `owner_review.send_held_incomplete` (INC-C8-MAIL-001; envío programado retenido porque el corte no tiene registros; solo `sendSeq`, `manifestSha256` y los códigos de `incompleteReasons`)
+- `owner_review.timesheet_reopened` (INC-C8-MAIL-001; la planilla vuelve a pendiente para una versión corregida; `previousManifestSha256`, estados previos por día y `reasonLength`, nunca el motivo)
+- `owner_review.day_declared` / `owner_review.day_declaration_voided` (INC-C8-MAIL-001, auditoría del encargado; día, tipo REST/ABSENT, si es toda la cuadrilla e id de la declaración; nunca el nombre ni el motivo)
+- `crew_work_plan.confirmed`
+- `crew_work_plan.changed`
+- `crew_work_plan.expired`
+- `owner_notice.published`
+- `owner_notice.acknowledged`
+- `owner_referral.sent`
+- `owner_referral.accepted`
+- `owner_referral.declined`
+- `org_authority.granted`
+- `business_identity.ein_submitted`
+- `business_identity.ein_checked`
+
 ## Business OS — cuadrillas y obras (BO-07)
 
 - `worksite.created`
@@ -550,6 +618,18 @@ Crear eventos por cambios de dominio o de consecuencia operativa real.
 - `crew.member_added`
 - `crew.member_removed`
 - `crew.archived`
+
+## Business OS — preferencia de ubicación (BO-09)
+
+- `location_preference.changed` — ya emitido por `GeofenceService.setPreference`; faltaba en el catálogo (registrado con OPEN-18).
+
+## Business OS — ubicación de obra y vínculos (OPEN-18)
+
+Spec: `docs/specs/core/worksite-location-binding.spec.md`. Ningún evento lleva coordenadas.
+
+- `worksite.location_set` — radio, procedencia y si quedó verificada.
+- `worksite_binding.created` — obra, tipo (`JOB`/`FREE_PROJECT`) y objetivo.
+- `worksite_binding.ended`
 
 ## Business OS — experiencia y atestaciones (BO-12)
 
@@ -572,3 +652,4 @@ Crear eventos por cambios de dominio o de consecuencia operativa real.
 - `daily_report.reviewed`
 - `daily_report.returned`
 - `daily_report.published`
+- `daily_report.exported` (T-05, spec `core.daily-reports-export`: auditoría de cada descarga CSV de un parte publicado; afterJson = format, contentHash, fileSha256, rows; sin datos personales)

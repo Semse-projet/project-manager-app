@@ -42,18 +42,24 @@ FROM base AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
+# Navegadores de Playwright fuera de /root para que el usuario `node` los use.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/packages ./packages
-COPY --from=builder /app/apps/worker ./apps/worker
-COPY --from=builder /app/apps/api/skills ./apps/api/skills
+COPY --from=builder --chown=node:node /app/apps/worker ./apps/worker
+COPY --from=builder --chown=node:node /app/apps/api/skills ./apps/api/skills
 
 # The npm package never bundles the browser binaries; without this the agent
-# crashes with "Executable doesn't exist at /root/.cache/ms-playwright/...".
+# crashes with "Executable doesn't exist at .../ms-playwright/...".
 RUN npx playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app/apps/worker
+
+# Auditoría 2026-11-25 (B3): no correr como root. El worker solo escribe en su
+# propia carpeta y en apps/api/skills (estado del curador), que son de `node`.
+USER node
 
 CMD ["node", "src/main.mjs"]

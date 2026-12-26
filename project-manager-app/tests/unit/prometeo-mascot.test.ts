@@ -106,9 +106,9 @@ test("el parpadeo cierra los ojos de la expresión feliz", () => {
 });
 
 test("el widget usa la mascota 3D con estado de ánimo y conserva la imagen de marca como respaldo", () => {
-  const widget = read("apps/web/app/components/prometeo/PrometeoCopilot.tsx");
-  assert.match(widget, /<PrometeoMascot[^>]*mood=\{shownMood\}[^>]*onActivate=\{\(\) => setOpen\(true\)\}/);
-  assert.match(widget, /const shownMood: MascotMood = pending \? "thinking" : mood;/);
+  const widget = read("apps/web/components/ai/agent-chat-panel.tsx");
+  assert.match(widget, /<PrometeoMascot[^>]*mood=\{shownMood\}[^>]*onActivate=\{\(\) => openPanel\(activeAgent\)\}/);
+  assert.match(widget, /const shownMood: MascotMood = thinking \? "thinking" : mood;/);
   assert.match(widget, /flashMood\("answered"\)/);
   assert.match(widget, /flashMood\("error"\)/);
 

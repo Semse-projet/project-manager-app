@@ -47,15 +47,24 @@ export class ProductIntelligenceService {
     }
 
     try {
-      await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-        await tx.productIngestBatch.create({
-          data: {
-            batchId: batch.batchId,
-            tenantId,
-            acceptedCount: batch.events.length,
-            consentClass: batch.consentClass.toUpperCase() as ProductConsentClass,
-          },
+      return await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+        // skipDuplicates absorbe la carrera de dos requests con el mismo
+        // batchId sin que Prisma registre prisma:error por P2002. count 0:
+        // el otro request insertó el ledger; no se escribe sesión ni eventos.
+        const inserted = await tx.productIngestBatch.createMany({
+          data: [
+            {
+              batchId: batch.batchId,
+              tenantId,
+              acceptedCount: batch.events.length,
+              consentClass: batch.consentClass.toUpperCase() as ProductConsentClass,
+            },
+          ],
+          skipDuplicates: true,
         });
+        if (inserted.count === 0) {
+          return { accepted: 0, duplicated: true };
+        }
         await tx.productSession.upsert({
           where: { sessionId: batch.session.sessionId },
           create: {
@@ -82,17 +91,15 @@ export class ProductIntelligenceService {
             ts: new Date(event.ts),
           })),
         });
+        return { accepted: batch.events.length, duplicated: false };
       });
     } catch (error) {
-      // Carrera entre reintentos concurrentes del mismo batch: el unique de
-      // ProductIngestBatch convierte al perdedor en no-op idempotente.
+      // Red de seguridad: un P2002 residual sigue siendo no-op idempotente.
       if ((error as { code?: string }).code === "P2002") {
         return { accepted: 0, duplicated: true };
       }
       throw error;
     }
-
-    return { accepted: batch.events.length, duplicated: false };
   }
 
   /** PI-05.2 — funnel de eventos por nombre en una ventana de días. */

@@ -193,11 +193,12 @@ async function fetchSemse<T>(path: string, init?: RequestInit): Promise<T> {
   return envelope.data;
 }
 
-async function mutateSemse<T>(path: string, body?: Record<string, unknown>): Promise<T> {
+async function mutateSemse<T>(path: string, body?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   return fetchSemse<T>(path, {
     method: "POST",
     headers: body ? { "content-type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined
+    body: body ? JSON.stringify(body) : undefined,
+    signal,
   });
 }
 
@@ -543,7 +544,10 @@ export type MyBidView = {
 };
 
 export async function fetchMyBids(): Promise<MyBidView[]> {
-  const r = await fetchSemse<MyBidView[] | { data: MyBidView[] } | { bids: MyBidView[]; total: number }>("/api/semse/my-bids").catch(() => []);
+  // Los errores se propagan: si se tragaran aquí, un fallo de red se vería como
+  // "Aún no tienes trabajos" y el trabajador no sabría que debe reintentar.
+  // Todos los consumidores (dashboard, mis trabajos, propuestas) ya manejan el rechazo.
+  const r = await fetchSemse<MyBidView[] | { data: MyBidView[] } | { bids: MyBidView[]; total: number }>("/api/semse/my-bids");
   if (Array.isArray(r)) return r;
   const bids = (r as { bids?: MyBidView[] }).bids;
   if (Array.isArray(bids)) return bids;
@@ -1046,18 +1050,31 @@ export type OrgInvitationView = {
   invitationId: string;
   status: string;
   roleKey: string;
+  jobTitle?: string | null;
+  responsibilities?: string | null;
   recipientMasked: string;
   expiresAt: string;
   lastSentAt: string | null;
   createdAt: string;
 };
 
+export type OrgInvitationInput = {
+  email: string;
+  role?: "WORKER" | "CLIENT";
+  jobTitle?: string;
+  responsibilities?: string;
+};
+
 export async function fetchOrgInvitations(orgId: string): Promise<OrgInvitationView[]> {
   return fetchSemse<OrgInvitationView[]>(`/api/semse/organizations/${orgId}/invitations`);
 }
 
-export async function createOrgInvitation(orgId: string, email: string): Promise<OrgInvitationView & { token: string | null }> {
-  return mutateSemse(`/api/semse/organizations/${orgId}/invitations`, { email });
+export async function createOrgInvitation(
+  orgId: string,
+  input: string | OrgInvitationInput
+): Promise<OrgInvitationView & { token: string | null }> {
+  const body = typeof input === "string" ? { email: input } : input;
+  return mutateSemse(`/api/semse/organizations/${orgId}/invitations`, body);
 }
 
 export async function cancelOrgInvitation(orgId: string, invitationId: string, reason?: string): Promise<{ status: string }> {
@@ -2344,11 +2361,17 @@ export type PrometeoOperationalContext = {
     completedProjects: number | null;
     specialties: string[];
   } | null;
-  jobs: { active: number; waitingProposals: number; completed: number; recent: Array<{ id: string; title: string; status: string }> };
-  milestones: { active: number; pendingApproval: number; submitted: number };
-  payments: { escrowFunded: number; escrowReleased: number; pendingRelease: number };
-  evidences: { total: number; pendingReview: number; approved: number };
-  disputes: { open: number; urgent: number };
+  jobs: {
+    active: number;
+    waitingProposals: number;
+    completed: number;
+    recent: Array<{ id: string; title: string; status: string }>;
+    portfolio?: Array<{ id: string; title: string; status: string }>;
+  };
+  milestones?: { active: number; pendingApproval: number; submitted: number };
+  payments?: { escrowFunded: number; escrowReleased: number; pendingRelease: number };
+  evidences?: { total: number; pendingReview: number; approved: number };
+  disputes?: { open: number; urgent: number };
   notifications: Array<{ id: string; type: string; body: string; createdAt: string }>;
   systemHealth: { api: "ok" | "degraded"; worker: "ok" | "degraded"; redis: "ok" | "degraded" };
   finance: {
@@ -2413,6 +2436,7 @@ export type PrometeoChatResponse = {
   model?: string;
   modelSlug?: string;
   errorMessage?: string;
+  truncated?: boolean;
 };
 
 export type AiModelInteractionLog = {
@@ -2576,6 +2600,8 @@ export type PrometeoChatInput = {
   message?: string;
   /** Turnos previos de esta conversación: el servidor no guarda el texto, así que el cliente lo reenvía. */
   history?: Array<{ role: "user" | "assistant"; content: string }>;
+  replaceStoredHistory?: boolean;
+  replaceStoredMessages?: Array<{ role: "user" | "assistant"; content: string }>;
   agentId?: string;
   threadId?: string;
   projectId?: string;
@@ -2586,10 +2612,89 @@ export type PrometeoChatInput = {
   selectedEntities?: PrometeoEntityReference[];
   pageContext?: PrometeoPageContext;
   context?: unknown;
+  deviceType?: "mobile" | "desktop";
 };
 
-export async function chatWithPrometeo(input: PrometeoChatInput): Promise<PrometeoChatResponse> {
-  return mutateSemse<PrometeoChatResponse>("/api/semse/cortex/chat", input as Record<string, unknown>);
+function browserDeviceType(): "mobile" | "desktop" | undefined {
+  if (typeof window === "undefined") return undefined;
+  return window.innerWidth < 480 ? "mobile" : "desktop";
+}
+
+export async function chatWithPrometeo(input: PrometeoChatInput, signal?: AbortSignal): Promise<PrometeoChatResponse> {
+  const deviceType = input.deviceType ?? browserDeviceType();
+  return mutateSemse<PrometeoChatResponse>("/api/semse/cortex/chat", { ...input, ...(deviceType ? { deviceType } : {}) } as Record<string, unknown>, signal);
+}
+
+export async function submitPrometeoFeedback(input: {
+  rating: "up" | "down";
+  prompt: string;
+  response: string;
+  comment?: string;
+  contextSnapshot?: string;
+  model?: string;
+}): Promise<{ feedback: { id: string } }> {
+  return mutateSemse<{ feedback: { id: string } }>("/api/semse/prometeo/feedback", input);
+}
+
+export async function fetchNegativePrometeoFeedback(): Promise<{ feedback: Array<{ id: string; prompt: string; response: string; comment: string | null; model: string | null; createdAt: string }> }> {
+  return fetchSemse("/api/semse/prometeo/feedback");
+}
+
+export type PrometeoMemoryView = {
+  id: string;
+  projectId: string | null;
+  kind: string;
+  text: string;
+  updatedAt?: string;
+};
+
+export async function fetchPrometeoMemories(projectId?: string | null): Promise<{ memories: PrometeoMemoryView[] }> {
+  const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+  return fetchSemse<{ memories: PrometeoMemoryView[] }>(`/api/semse/prometeo/memories${query}`);
+}
+
+export async function deletePrometeoMemory(id: string): Promise<{ deleted: boolean }> {
+  return fetchSemse<{ deleted: boolean }>(`/api/semse/prometeo/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export type PrometeoConversationMessageView = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  at: number;
+  attachments?: Array<{ name?: string; type?: string }>;
+};
+
+export type PrometeoConversationSummary = {
+  id: string;
+  title: string;
+  projectId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PrometeoConversationDetail = PrometeoConversationSummary & {
+  messages: PrometeoConversationMessageView[];
+};
+
+export async function fetchPrometeoConversations(query?: string, projectId?: string | null): Promise<{ conversations: PrometeoConversationSummary[] }> {
+  const params = new URLSearchParams();
+  if (query?.trim()) params.set("q", query.trim());
+  if (projectId) params.set("projectId", projectId);
+  const suffix = params.size > 0 ? `?${params.toString()}` : "";
+  return fetchSemse<{ conversations: PrometeoConversationSummary[] }>(`/api/semse/prometeo/conversations${suffix}`);
+}
+
+export async function fetchPrometeoConversation(id: string): Promise<{ conversation: PrometeoConversationDetail }> {
+  return fetchSemse<{ conversation: PrometeoConversationDetail }>(`/api/semse/prometeo/conversations/${encodeURIComponent(id)}`);
+}
+
+export async function renamePrometeoConversation(id: string, title: string): Promise<{ conversation: PrometeoConversationSummary }> {
+  return patchSemse<{ conversation: PrometeoConversationSummary }>(`/api/semse/prometeo/conversations/${encodeURIComponent(id)}`, { title });
+}
+
+export async function deletePrometeoConversation(id: string): Promise<{ deleted: boolean }> {
+  return fetchSemse<{ deleted: boolean }>(`/api/semse/prometeo/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export async function fetchPrometeoToolRegistry(): Promise<{ generatedAt: string; tools: PrometeoToolDescriptor[] }> {
@@ -2598,6 +2703,13 @@ export async function fetchPrometeoToolRegistry(): Promise<{ generatedAt: string
 
 export async function invokePrometeoTool(input: PrometeoToolInvokeInput): Promise<PrometeoToolExecutionResult> {
   return mutateSemse<PrometeoToolExecutionResult>("/api/semse/prometeo/tools/invoke", input);
+}
+
+export async function approvePrometeoToolInvocation(actionId: string): Promise<PrometeoToolExecutionResult> {
+  return mutateSemse<PrometeoToolExecutionResult>(
+    `/api/semse/prometeo/tools/invocations/${encodeURIComponent(actionId)}/approve`,
+    {},
+  );
 }
 
 export async function createPrometeoMission(input: PrometeoMissionCreateInput): Promise<PrometeoMissionState> {

@@ -10,7 +10,7 @@ export function Card({ className, children, as: Tag = "div" }: CardProps) {
   return (
     <Tag
       className={cn(
-        "rounded-xl border border-white/[0.08] bg-[#0d0d20] p-5",
+        "rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5",
         className
       )}
     >
@@ -34,7 +34,7 @@ export function MetricCard({ label, value, sub, accent, className }: MetricCardP
         "rounded-xl border p-4",
         accent
           ? "border-brand/20 bg-brand/[0.06]"
-          : "border-white/[0.07] bg-[#131328]",
+          : "border-[var(--border)] bg-[var(--raised)]",
         className
       )}
     >

@@ -124,6 +124,8 @@ date: "2026-10-30"
 
 ## Límite de alcance de #1075 ahora — fase documental DRAFT (6-nov-2026)
 
+> **Nota de vigencia (2026-12-05):** el PR #1075 se fusionó en `main` el 2026-11-11 (`18c121ee`). Esta sección describe el alcance de la fase documental en la fecha indicada; la spec sigue `DRAFT` y la fusión no implica aprobación ni activación.
+
 **Sí comprende en este PR (documentación, no software operando):**
 - [x] Definir contratos de cálculo, `costTrace`, reproducción de tasas efectivas y divisores, cobertura nacional y estatus `PRELIMINARY`.
 - [x] Registrar investigación y matrices de evidencia para precios por SKU, salarios, licencias y clasificación fiscal (sin certificarlos).
@@ -214,4 +216,4 @@ date: "2026-10-30"
 - [ ] T-008/T-008b/#1101 y auditoría T-008c prueban que BLS PPI no genera precios USD de la nada ni revalida fallbacks, y consumidores reciben estado de procedencia.
 - [ ] Fuente con SKU/unidad/fecha/geo, licencia SaaS/consentimiento, revisión de oficio y aprobación humana verificable; datos sin derechos o vencidos nunca alteran tarifas comerciales.
 - [ ] Seguridad tenant/org, privacyCritical, revocación, pruebas negativas MW-01..24 y `costReplay` aceptados; los importes existentes quedan inmutables.
-- [ ] Activación por categoría con Q2/Q3/Q5/Q7/Q9/Q10/Q11, CPA/Legal/finanzas y canary separados; **#1075 sigue DRAFT** hasta gates de spec.
+- [ ] Activación por categoría con Q2/Q3/Q5/Q7/Q9/Q10/Q11, CPA/Legal/finanzas y canary separados; **la spec sigue `DRAFT`** (el PR #1075 ya se fusionó el 2026-11-11) hasta gates de spec.

@@ -17,12 +17,12 @@ export interface StatusBadgeProps extends HTMLAttributes<HTMLSpanElement> {
 }
 
 const variantClassMap: Record<StatusBadgeVariant, string> = {
-  success: "border-emerald-500/25 bg-emerald-500/10 text-emerald-300",
-  warning: "border-amber-500/25 bg-amber-500/10 text-amber-300",
-  error: "border-red-500/25 bg-red-500/10 text-red-300",
-  info: "border-sky-500/25 bg-sky-500/10 text-sky-300",
-  neutral: "border-slate-500/25 bg-slate-500/10 text-slate-300",
-  violet: "border-violet-500/25 bg-violet-500/10 text-violet-300",
+  success: "border-[color-mix(in_srgb,var(--ok,#10b981)_30%,transparent)] bg-[color-mix(in_srgb,var(--ok,#10b981)_12%,transparent)] text-[var(--ok,#10b981)]",
+  warning: "border-[color-mix(in_srgb,var(--warn,#f59e0b)_30%,transparent)] bg-[color-mix(in_srgb,var(--warn,#f59e0b)_12%,transparent)] text-[var(--warn,#f59e0b)]",
+  error: "border-[color-mix(in_srgb,var(--error,#ef4444)_30%,transparent)] bg-[color-mix(in_srgb,var(--error,#ef4444)_12%,transparent)] text-[var(--error,#ef4444)]",
+  info: "border-[color-mix(in_srgb,var(--brand,#3b82f6)_30%,transparent)] bg-[color-mix(in_srgb,var(--brand,#3b82f6)_12%,transparent)] text-[var(--brand,#3b82f6)]",
+  neutral: "border-[color-mix(in_srgb,var(--muted,#94a3b8)_30%,transparent)] bg-[color-mix(in_srgb,var(--muted,#94a3b8)_12%,transparent)] text-[var(--muted,#94a3b8)]",
+  violet: "border-[color-mix(in_srgb,var(--violet,#8b5cf6)_30%,transparent)] bg-[color-mix(in_srgb,var(--violet,#8b5cf6)_12%,transparent)] text-[var(--violet,#8b5cf6)]",
 };
 
 const sizeClassMap = {

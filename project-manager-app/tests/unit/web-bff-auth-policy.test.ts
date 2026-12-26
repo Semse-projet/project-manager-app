@@ -25,6 +25,9 @@ test("keeps only explicit SEMSE API allowlist public", () => {
   assert.equal(isPublicSemseApiPath("/api/semse/invitations/preview"), true);
   assert.equal(isPublicSemseApiPath("/api/semse/invitations/register"), true);
   assert.equal(isPublicSemseApiPath("/api/semse/invitations/accept"), false);
+  assert.equal(isPublicSemseApiPath("/api/semse/owner-review/preview"), true);
+  assert.equal(isPublicSemseApiPath("/api/semse/owner-review/act"), true);
+  assert.equal(isPublicSemseApiPath("/api/semse/owner-review/cycles"), false);
   assert.equal(isPublicSemseApiPath("/api/semse/stats/public"), true);
   assert.equal(isPublicSemseApiPath("/api/semse/product-intelligence/ingest"), true);
   assert.equal(isPublicSemseApiPath("/api/semse/public/intake/analyze"), true);

@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Inbox, MessageSquare, Star } from "lucide-react";
-import { EmptyState, HtmlInCanvasPanel } from "@semse/ui";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { CheckCircle2, Inbox, MessageSquare } from "lucide-react";
+import { EmptyState, ErrorState, HtmlInCanvasPanel } from "@semse/ui";
+import { ActionErrorBanner, RetryButton } from "../../../components/feedback/ActionErrorBanner";
+import { StarRatingDisplay, StarRatingInput } from "../../../components/feedback/StarRating";
 import { createRating, fetchMyJobs, fetchRatings, type JobRecordView, type RatingListItem } from "../../../semse-api";
 import { NotificationBanner } from "../../../components/notifications/NotificationBanner";
 
@@ -16,36 +18,12 @@ type ReviewableJob = {
   alreadyReviewed: boolean;
 };
 
-const card: React.CSSProperties = {
+const card: CSSProperties = {
   background: "var(--surface)",
   border: "1px solid var(--border)",
   borderRadius: "12px",
   padding: "20px",
 };
-
-function StarPicker({ value, onChange }: { value: number; onChange: (v: number) => void }) {
-  const [hover, setHover] = useState(0);
-  return (
-    <div style={{ display: "flex", gap: "4px" }}>
-      {[1, 2, 3, 4, 5].map((i) => (
-        <button
-          key={i}
-          type="button"
-          onMouseEnter={() => setHover(i)}
-          onMouseLeave={() => setHover(0)}
-          onClick={() => onChange(i)}
-          style={{ background: "none", border: "none", padding: "2px", cursor: "pointer" }}
-        >
-          <Star
-            size={28}
-            fill={(hover || value) >= i ? "#fbbf24" : "none"}
-            color={(hover || value) >= i ? "#fbbf24" : "var(--border)"}
-          />
-        </button>
-      ))}
-    </div>
-  );
-}
 
 export default function WorkerReviewPage() {
   const [jobs, setJobs] = useState<ReviewableJob[]>([]);
@@ -78,7 +56,8 @@ export default function WorkerReviewPage() {
       );
 
       const reviewable: ReviewableJob[] = (Array.isArray(jobsData) ? jobsData : [])
-        .filter((j: JobRecordView) => j.status === "completed" || j.status === "review")
+        // El API solo acepta calificaciones de trabajos completados; uno "en revisión" fallaría al enviar.
+        .filter((j: JobRecordView) => j.status === "completed")
         .map((j: JobRecordView) => ({
           id: j.id,
           title: j.title,
@@ -96,7 +75,7 @@ export default function WorkerReviewPage() {
       setMyReviews(given);
       setReceivedReviews(received);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Error al cargar datos");
+      setError("No se pudieron cargar tus trabajos y reseñas. Revisa tu conexión e inténtalo de nuevo.");
     } finally {
       setLoading(false);
     }
@@ -106,9 +85,10 @@ export default function WorkerReviewPage() {
 
   async function handleSubmit(job: ReviewableJob) {
     if (!job.clientUserId) {
-      setSubmitError("No se encontró el ID del cliente para este trabajo.");
+      setSubmitError("Todavía no podemos identificar al cliente de este trabajo. Inténtalo más tarde.");
       return;
     }
+    if (score < 1) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -119,7 +99,15 @@ export default function WorkerReviewPage() {
       setComment("");
       void load();
     } catch (e) {
-      setSubmitError(e instanceof Error ? e.message : "Error al enviar la reseña");
+      const message = e instanceof Error ? e.message.toLowerCase() : "";
+      if (message.includes("already") || message.includes("duplicate")) {
+        setActiveJobId(null);
+        setSubmitDone(true);
+        void load();
+      } else {
+        // Se conservan estrellas y comentario para reintentar.
+        setSubmitError("No se pudo enviar tu reseña. Revisa tu conexión e inténtalo de nuevo; lo que escribiste se conserva.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -132,7 +120,7 @@ export default function WorkerReviewPage() {
     <div style={{ maxWidth: 720, margin: "0 auto", padding: "28px 20px", color: "var(--ink)" }}>
       <NotificationBanner audience="worker" />
 
-      <div style={{ marginBottom: 28 }}>
+      <div style={{ marginBottom: 28, marginTop: 4 }}>
         <h1 style={{ fontSize: 22, fontWeight: 800, margin: "0 0 6px" }}>Reseñas de clientes</h1>
         <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>
           Califica a los clientes con quienes trabajaste. Tus reseñas fortalecen la confianza del ecosistema.
@@ -140,8 +128,8 @@ export default function WorkerReviewPage() {
       </div>
 
       {submitDone && (
-        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderRadius: 10, background: "rgba(16,185,129,.08)", border: "1px solid rgba(16,185,129,.2)", marginBottom: 20 }}>
-          <CheckCircle2 size={16} color="var(--ok)" />
+        <div role="status" data-testid="worker-review-done" style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderRadius: 10, background: "color-mix(in srgb, var(--ok) 8%, transparent)", border: "1px solid color-mix(in srgb, var(--ok) 25%, transparent)", marginBottom: 20 }}>
+          <CheckCircle2 size={16} color="var(--ok)" aria-hidden="true" />
           <p style={{ fontSize: 13, color: "var(--ok)", margin: 0 }}>Reseña enviada. ¡Gracias por tu valoración!</p>
         </div>
       )}
@@ -151,7 +139,7 @@ export default function WorkerReviewPage() {
           {[1, 2].map((i) => <div key={i} style={{ height: 80, borderRadius: 12, background: "var(--raised)" }} />)}
         </div>
       ) : error ? (
-        <p style={{ fontSize: 13, color: "var(--error)" }}>{error}</p>
+        <ErrorState message={error} action={<RetryButton onRetry={() => void load()} />} />
       ) : (
         <div style={{ display: "grid", gap: 24 }}>
           {/* Pending reviews */}
@@ -169,13 +157,15 @@ export default function WorkerReviewPage() {
                       <div>
                         <p style={{ fontSize: 14, fontWeight: 700, color: "var(--ink)", margin: "0 0 3px" }}>{job.title}</p>
                         <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>
-                          {job.clientEmail ?? "Cliente"} · {job.status === "completed" ? "Completado" : "En revisión"}
+                          {job.clientEmail ?? "Cliente"} · Completado
                         </p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => { setActiveJobId(activeJobId === job.id ? null : job.id); setScore(5); setComment(""); setSubmitError(null); setSubmitDone(false); }}
-                        style={{ padding: "7px 14px", borderRadius: 8, border: "none", background: activeJobId === job.id ? "rgba(239,68,68,.1)" : "var(--brand)", color: activeJobId === job.id ? "var(--error)" : "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}
+                        aria-expanded={activeJobId === job.id}
+                        data-testid={`worker-review-open-${job.id}`}
+                        onClick={() => { setActiveJobId(activeJobId === job.id ? null : job.id); setScore(0); setComment(""); setSubmitError(null); setSubmitDone(false); }}
+                        style={{ minHeight: 40, padding: "8px 14px", borderRadius: 8, border: activeJobId === job.id ? "1px solid var(--border)" : "none", background: activeJobId === job.id ? "transparent" : "var(--brand)", color: activeJobId === job.id ? "var(--muted)" : "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}
                       >
                         {activeJobId === job.id ? "Cancelar" : "Calificar"}
                       </button>
@@ -184,12 +174,13 @@ export default function WorkerReviewPage() {
                     {activeJobId === job.id && (
                       <div style={{ marginTop: 16, display: "grid", gap: 14 }}>
                         <div>
-                          <p style={{ fontSize: 11, fontWeight: 700, color: "var(--muted)", textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 8 }}>Calificación</p>
-                          <StarPicker value={score} onChange={setScore} />
+                          <StarRatingInput value={score} onChange={setScore} label={`Calificación para ${job.clientEmail ?? "el cliente"}`} disabled={submitting} />
                         </div>
                         <div>
-                          <p style={{ fontSize: 11, fontWeight: 700, color: "var(--muted)", textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 6 }}>Comentario (opcional)</p>
+                          <label htmlFor={`worker-review-comment-${job.id}`} style={{ display: "block", fontSize: 11, fontWeight: 700, color: "var(--muted)", textTransform: "uppercase", letterSpacing: ".06em", marginBottom: 6 }}>Comentario (opcional)</label>
                           <textarea
+                            id={`worker-review-comment-${job.id}`}
+                            maxLength={500}
                             value={comment}
                             onChange={(e) => setComment(e.target.value)}
                             rows={3}
@@ -197,14 +188,16 @@ export default function WorkerReviewPage() {
                             style={{ width: "100%", padding: "10px 12px", borderRadius: 9, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--ink)", fontSize: 13, outline: "none", resize: "vertical", boxSizing: "border-box" }}
                           />
                         </div>
-                        {submitError && <p style={{ fontSize: 12, color: "var(--error)", margin: 0 }}>{submitError}</p>}
+                        <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>El cliente verá tu calificación y tu comentario. Solo puedes enviar una por trabajo.</p>
+                        <ActionErrorBanner message={submitError} onDismiss={() => setSubmitError(null)} />
                         <button
                           type="button"
+                          data-testid={`worker-review-submit-${job.id}`}
                           disabled={submitting || score === 0}
                           onClick={() => void handleSubmit(job)}
-                          style={{ padding: "10px 20px", borderRadius: 9, border: "none", background: submitting ? "var(--muted)" : "var(--ok)", color: "#fff", fontSize: 13, fontWeight: 700, cursor: submitting ? "not-allowed" : "pointer" }}
+                          style={{ minHeight: 44, padding: "10px 20px", borderRadius: 9, border: "none", background: score === 0 || submitting ? "var(--raised)" : "var(--brand)", color: score === 0 || submitting ? "var(--muted)" : "#fff", fontSize: 13, fontWeight: 700, cursor: submitting || score === 0 ? "not-allowed" : "pointer" }}
                         >
-                          {submitting ? "Enviando..." : "Enviar reseña"}
+                          {submitting ? "Enviando…" : score === 0 ? "Elige una calificación para enviar" : "Enviar reseña"}
                         </button>
                       </div>
                     )}
@@ -224,17 +217,13 @@ export default function WorkerReviewPage() {
                 {reviewed.map((job) => {
                   const rev = myReviews.find((r) => r.jobId === job.id);
                   return (
-                    <div key={job.id} style={{ ...card, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, opacity: 0.7 }}>
+                    <div key={job.id} style={{ ...card, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
                       <div>
                         <p style={{ fontSize: 14, fontWeight: 600, color: "var(--ink)", margin: "0 0 2px" }}>{job.title}</p>
                         {rev && <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>{rev.comment ?? "Sin comentario"}</p>}
                       </div>
                       {rev && (
-                        <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
-                          {[1, 2, 3, 4, 5].map((i) => (
-                            <Star key={i} size={14} fill={i <= rev.score ? "#fbbf24" : "none"} color={i <= rev.score ? "#fbbf24" : "var(--border)"} />
-                          ))}
-                        </div>
+                        <div style={{ flexShrink: 0 }}><StarRatingDisplay rating={rev.score} /></div>
                       )}
                     </div>
                   );
@@ -260,15 +249,11 @@ export default function WorkerReviewPage() {
                   <div key={rev.id} style={{ ...card, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
                     <div>
                       <p style={{ fontSize: 14, fontWeight: 600, color: "var(--ink)", margin: "0 0 2px" }}>
-                        {rev.job?.title ?? rev.jobId}
+                        {rev.job?.title?.trim() || "Trabajo"}
                       </p>
                       <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>{rev.comment ?? "Sin comentario"}</p>
                     </div>
-                    <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
-                      {[1, 2, 3, 4, 5].map((i) => (
-                        <Star key={i} size={14} fill={i <= rev.score ? "#fbbf24" : "none"} color={i <= rev.score ? "#fbbf24" : "var(--border)"} />
-                      ))}
-                    </div>
+                    <div style={{ flexShrink: 0 }}><StarRatingDisplay rating={rev.score} /></div>
                   </div>
                 ))}
               </div>

@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Logger, Param, Post, Query, Req, Patch } from "@nestjs/common";
-import { SkipThrottle } from "@nestjs/throttler";
 import { agentCatalog } from "@semse/agents";
 import {
   agentApprovalDecisionSchema,
@@ -22,12 +21,19 @@ import { PlanTemplatesService } from "./plan-templates.service.js";
 import { ProjectCopilotHarness } from "./harnesses/project-copilot.harness.js";
 import type { ProjectCopilotHarnessInput } from "./harnesses/project-copilot.types.js";
 import { PlanModeService } from "./plan-mode.service.js";
+import { RateLimitTier } from "../../common/rate-limit-tiers.js";
+
+const claimedJobContextSchema = z.object({
+  workerId: z.string().min(1),
+  expectedAttempts: z.number().int().positive(),
+  claimToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+});
 
 const chatSchema = z.object({
   message:  z.string().min(1),
   agentId:  z.string().optional(),
   threadId: z.string().optional(),
-  context:  z.record(z.unknown()).optional(),
+  context:  z.record(z.string(), z.unknown()).optional(),
 });
 
 const createAgentRunSchema = z.object({
@@ -38,7 +44,7 @@ const createAgentRunSchema = z.object({
   workspaceId: z.string().min(1).max(120).optional(),
   repoId: z.string().min(1).max(200).optional(),
   taskId: z.string().min(1).max(200).optional(),
-  input: z.record(z.unknown()).optional(),
+  input: z.record(z.string(), z.unknown()).optional(),
   inputSummary: z.string().min(1).max(500).optional()
 });
 
@@ -65,7 +71,7 @@ const reclaimSchema = z.object({
 });
 
 const completeRunSchema = z.object({
-  output: z.record(z.unknown()).optional(),
+  output: z.record(z.string(), z.unknown()).optional(),
   workerId: z.string().min(1).optional(),
   expectedAttempts: z.number().int().nonnegative().optional(),
   claimToken: z.string().optional()
@@ -73,7 +79,7 @@ const completeRunSchema = z.object({
 
 const failRunSchema = z.object({
   error: z.string().min(1, "error message is required"),
-  details: z.record(z.unknown()).optional(),
+  details: z.record(z.string(), z.unknown()).optional(),
   workerId: z.string().min(1).optional(),
   expectedAttempts: z.number().int().nonnegative().optional(),
   claimToken: z.string().optional()
@@ -127,7 +133,7 @@ export function assertAgentRunClaimAuthority(roles: readonly string[]): void {
 const copilotInputSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("chat"),    projectId: z.string(), message: z.string().min(1), threadId: z.string().optional() }),
   z.object({ kind: z.literal("search"),  projectId: z.string(), query: z.string().min(1), topK: z.number().int().positive().max(50).optional() }),
-  z.object({ kind: z.literal("action"),  projectId: z.string(), actionType: z.string(), payload: z.record(z.unknown()).optional().default({}) }),
+  z.object({ kind: z.literal("action"),  projectId: z.string(), actionType: z.string(), payload: z.record(z.string(), z.unknown()).optional().default({}) }),
   z.object({ kind: z.literal("refresh"), projectId: z.string() }),
 ]);
 
@@ -323,9 +329,17 @@ export class AgentsController {
   }
 
   // ── Runs ──────────────────────────────────────────────────────────────────
+  // SEC-04: these endpoints used @SkipThrottle() so workers (claim, start,
+  // heartbeat, claimed-job-context, complete, fail, reclaim) and the runs list
+  // UI poll were never limited. They now use the "worker" tier: 600 req/min
+  // per identity and per endpoint (RATE_LIMIT_WORKER_LIMIT), far above a
+  // worker's real rate (BullMQ concurrency 1–2, one heartbeat per run every
+  // SEMSE_HEARTBEAT_MS), and it never fails closed when Redis is down, so
+  // worker throughput is unchanged while a leaked token can no longer hammer
+  // them without bound.
 
   @Get("runs")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:create")
   async listRuns(@Req() req: { headers?: Record<string, unknown> }) {
     const actor = resolveRequestContext(req);
@@ -351,11 +365,13 @@ export class AgentsController {
   }
 
   @Get("runs/:runId/worker")
-  @SkipThrottle()
-  @RequirePermissions("agents:run:worker")
+  @RateLimitTier("worker")
+  // AGENT_RUNNER has only claim/execute; do not grant broad WORKER management.
+  @RequirePermissions("agents:run:claim")
   async workerDetail(@Req() req: { headers?: Record<string, unknown> }, @Param("runId") runId: string) {
     const actor = resolveRequestContext(req);
-    const run = await this.agentsService.detail({
+    assertAgentRunClaimAuthority(actor.roles);
+    const run = await this.agentsService.workerDetail({
       tenantId: actor.tenantId,
       orgId: actor.orgId,
       userId: actor.userId,
@@ -399,7 +415,7 @@ export class AgentsController {
   }
 
   @Post("runs/claim")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:claim")
   async claim(@Req() req: { headers?: Record<string, unknown> }, @Body() body: Record<string, unknown>) {
     const parsed = claimAgentRunSchema.safeParse(body);
@@ -429,7 +445,7 @@ export class AgentsController {
   }
 
   @Post("runs/reclaim-stale")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:claim")
   async reclaimStale(@Req() req: { headers?: Record<string, unknown> }, @Body() body: Record<string, unknown>) {
     const parsed = reclaimSchema.safeParse(body);
@@ -456,7 +472,7 @@ export class AgentsController {
   @RequirePermissions("agents:run:create")
   async runEvents(@Req() req: { headers?: Record<string, unknown> }, @Param("runId") runId: string) {
     const actor = resolveRequestContext(req);
-    const data = await this.agentsService.runEvents({ tenantId: actor.tenantId, runId });
+    const data = await this.agentsService.runEvents({ tenantId: actor.tenantId, orgId: actor.orgId, userId: actor.userId, runId });
     return ok(resolveRequestId(req.headers ?? {}), data);
   }
 
@@ -492,7 +508,7 @@ export class AgentsController {
   }
 
   @Post("runs/:runId/start")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:execute")
   async start(@Req() req: { headers?: Record<string, unknown> }, @Param("runId") runId: string, @Body() body: unknown) {
     const parsed = parseWithSchema(startRunSchema, body ?? {});
@@ -519,13 +535,14 @@ export class AgentsController {
       runId,
       workerId: parsed.workerId,
       expectedAttempts: parsed.expectedAttempts,
+      verifiedWorkerClaim: Boolean(parsed.workerId),
       requestId
     });
     return ok(requestId, run);
   }
 
   @Post("runs/:runId/heartbeat")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:execute")
   async heartbeat(
     @Req() req: { headers?: Record<string, unknown> },
@@ -546,13 +563,47 @@ export class AgentsController {
       runId,
       workerId: parsed.data.workerId,
       expectedAttempts: parsed.data.expectedAttempts,
+      verifiedWorkerClaim: true,
       requestId
     });
     return ok(requestId, run);
   }
 
+  @Post("runs/:runId/claimed-job-context")
+  @RateLimitTier("worker")
+  @RequirePermissions("agents:run:execute")
+  async claimedJobContext(
+    @Req() req: { headers?: Record<string, unknown> },
+    @Param("runId") runId: string,
+    @Body() body: unknown,
+  ) {
+    const parsed = claimedJobContextSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.flatten());
+    }
+    const actor = resolveRequestContext(req);
+    verifyAgentRunClaimToken({
+      tenantId: actor.tenantId,
+      orgId: actor.orgId,
+      userId: actor.userId,
+      runId,
+      workerId: parsed.data.workerId,
+      attempts: parsed.data.expectedAttempts,
+    }, parsed.data.claimToken);
+    const requestId = resolveRequestId(req.headers ?? {});
+    const data = await this.agentsService.readClaimedJobContext({
+      tenantId: actor.tenantId,
+      orgId: actor.orgId,
+      userId: actor.userId,
+      runId,
+      workerId: parsed.data.workerId,
+      expectedAttempts: parsed.data.expectedAttempts,
+    });
+    return ok(requestId, data);
+  }
+
   @Post("runs/:runId/complete")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:execute")
   async complete(
     @Req() req: { headers?: Record<string, unknown> },
@@ -571,13 +622,14 @@ export class AgentsController {
       output: parsed.output,
       workerId: parsed.workerId,
       expectedAttempts: parsed.expectedAttempts,
+      verifiedWorkerClaim: Boolean(parsed.workerId),
       requestId
     });
     return ok(requestId, run);
   }
 
   @Post("runs/:runId/fail")
-  @SkipThrottle()
+  @RateLimitTier("worker")
   @RequirePermissions("agents:run:execute")
   async fail(
     @Req() req: { headers?: Record<string, unknown> },
@@ -596,6 +648,7 @@ export class AgentsController {
       error: parsed.error,
       workerId: parsed.workerId,
       expectedAttempts: parsed.expectedAttempts,
+      verifiedWorkerClaim: Boolean(parsed.workerId),
       requestId
     });
     return ok(requestId, run);
