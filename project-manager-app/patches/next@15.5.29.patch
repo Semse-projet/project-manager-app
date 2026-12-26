@@ -1,0 +1,26 @@
+diff --git a/dist/esm/server/next-server.js b/dist/esm/server/next-server.js
+index 215309a..00f24b6 100644
+--- a/dist/esm/server/next-server.js
++++ b/dist/esm/server/next-server.js
+@@ -1190,7 +1190,7 @@ export default class NextNodeServer extends BaseServer {
+                 });
+             } finally{
+                 if (hasRequestBody) {
+-                    requestData.body.finalize();
++                    await requestData.body.finalize();
+                 }
+             }
+         } else {
+diff --git a/dist/server/next-server.js b/dist/server/next-server.js
+index a92a83b..da0bf55 100644
+--- a/dist/server/next-server.js
++++ b/dist/server/next-server.js
+@@ -1259,7 +1259,7 @@ class NextNodeServer extends _baseserver.default {
+                 });
+             } finally{
+                 if (hasRequestBody) {
+-                    requestData.body.finalize();
++                    await requestData.body.finalize();
+                 }
+             }
+         } else {

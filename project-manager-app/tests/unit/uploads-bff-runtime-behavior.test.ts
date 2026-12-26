@@ -74,3 +74,15 @@ test("session-bound GET/PUT forward authenticated request and original bytes", a
     assert.equal(h.reads, 1);
   } finally { h.done(); }
 });
+
+test("a file that did not arrive complete is refused and never stored", async () => {
+  const h = harness(true);
+  try {
+    h.request.headers.set("content-length", "12"); // the harness body has 3 bytes
+    assert.equal((await h.handlers.PUT(h.request, params)).status, 413);
+    assert.equal(h.calls.length, 0);
+    h.request.headers.set("content-length", "3");
+    assert.equal((await h.handlers.PUT(h.request, params)).status, 200);
+    assert.equal(h.calls.length, 1);
+  } finally { h.done(); }
+});

@@ -42,6 +42,11 @@ overrides:
   cross-spawn@>=7.0.0 <7.1.0: 7.1.2
   glob@>=9.0.0 <14.0.6: 14.0.6
 
+patchedDependencies:
+  next@15.5.29:
+    hash: 28d22a5343dc2e7a870ce273562a389632dcb45fdd2bad0b5ad0290e433fb2dc
+    path: patches/next@15.5.29.patch
+
 importers:
 
   .:
@@ -655,6 +660,9 @@ importers:
       expo-dev-client:
         specifier: ~57.0.22
         version: 57.0.22(expo@57.0.34)(react-native@0.86.3(@babel/core@7.29.6)(@react-native/jest-preset@0.86.3(@babel/core@7.29.6)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0))
+      expo-document-picker:
+        specifier: ~57.0.3
+        version: 57.0.3(expo@57.0.34)
       expo-file-system:
         specifier: 57.0.7
         version: 57.0.7(expo@57.0.34)(react-native@0.86.3(@babel/core@7.29.6)(@react-native/jest-preset@0.86.3(@babel/core@7.29.6)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0))
@@ -760,7 +768,7 @@ importers:
         version: 2.1.1
       geist:
         specifier: 1.7.2
-        version: 1.7.2(next@15.5.29(@opentelemetry/api@1.9.1)(@playwright/test@1.63.0)(@types/node@22.20.4)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(sass@1.97.3))
+        version: 1.7.2(next@15.5.29(patch_hash=28d22a5343dc2e7a870ce273562a389632dcb45fdd2bad0b5ad0290e433fb2dc)(@opentelemetry/api@1.9.1)(@playwright/test@1.63.0)(@types/node@22.20.4)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(sass@1.97.3))
       ioredis:
         specifier: ^5.11.1
         version: 5.11.1
@@ -775,7 +783,7 @@ importers:
         version: 11.18.2(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       next:
         specifier: 15.5.29
-        version: 15.5.29(@opentelemetry/api@1.9.1)(@playwright/test@1.63.0)(@types/node@22.20.4)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(sass@1.97.3)
+        version: 15.5.29(patch_hash=28d22a5343dc2e7a870ce273562a389632dcb45fdd2bad0b5ad0290e433fb2dc)(@opentelemetry/api@1.9.1)(@playwright/test@1.63.0)(@types/node@22.20.4)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(sass@1.97.3)
       react:
         specifier: 19.3.0
         version: 19.3.0
@@ -7402,6 +7410,11 @@ packages:
     peerDependencies:
       expo: '*'
       react-native: '*'
+
+  expo-document-picker@57.0.3:
+    resolution: {integrity: sha512-XlxdZ0zzv44JRD8O15DISgIO8FTaZ581oc4kQp6MJoR7vdahjcY+2qCuDt5k1J8/lc0YR+bXon/v81norciuxw==}
+    peerDependencies:
+      expo: '*'
 
   expo-file-system@57.0.7:
     resolution: {integrity: sha512-1vkZRadOsIputFDBcclqBa1pO3iXOO6iIsdqJipQWw4V5TSnWgmRTuOF7ro8IzrVue+PHbum++KCG3Tawem4cg==}
@@ -19046,6 +19059,10 @@ snapshots:
       expo-dev-menu-interface: 57.0.0(expo@57.0.34)
       react-native: 0.86.3(@babel/core@7.29.6)(@react-native/jest-preset@0.86.3(@babel/core@7.29.6)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)
 
+  expo-document-picker@57.0.3(expo@57.0.34):
+    dependencies:
+      expo: 57.0.34(@babel/core@7.29.6)(@expo/dom-webview@57.0.1)(react-dom@19.3.0(react@19.3.0))(react-native-webview@13.16.1(react-native@0.86.3(@babel/core@7.29.6)(@react-native/jest-preset@0.86.3(@babel/core@7.29.6)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0))(react-native@0.86.3(@babel/core@7.29.6)(@react-native/jest-preset@0.86.3(@babel/core@7.29.6)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)(typescript@6.0.3)
+
   expo-file-system@57.0.7(expo@57.0.34)(react-native@0.86.3(@babel/core@7.29.6)(@react-native/jest-preset@0.86.3(@babel/core@7.29.6)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0)):
     dependencies:
       expo: 57.0.34(@babel/core@7.29.6)(@expo/dom-webview@57.0.1)(react-dom@19.3.0(react@19.3.0))(react-native-webview@13.16.1(react-native@0.86.3(@babel/core@7.29.6)(@react-native/jest-preset@0.86.3(@babel/core@7.29.6)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0))(react-native@0.86.3(@babel/core@7.29.6)(@react-native/jest-preset@0.86.3(@babel/core@7.29.6)(react@19.3.0))(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)(typescript@6.0.3)
@@ -19573,9 +19590,9 @@ snapshots:
 
   functions-have-names@1.2.3: {}
 
-  geist@1.7.2(next@15.5.29(@opentelemetry/api@1.9.1)(@playwright/test@1.63.0)(@types/node@22.20.4)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(sass@1.97.3)):
+  geist@1.7.2(next@15.5.29(patch_hash=28d22a5343dc2e7a870ce273562a389632dcb45fdd2bad0b5ad0290e433fb2dc)(@opentelemetry/api@1.9.1)(@playwright/test@1.63.0)(@types/node@22.20.4)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(sass@1.97.3)):
     dependencies:
-      next: 15.5.29(@opentelemetry/api@1.9.1)(@playwright/test@1.63.0)(@types/node@22.20.4)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(sass@1.97.3)
+      next: 15.5.29(patch_hash=28d22a5343dc2e7a870ce273562a389632dcb45fdd2bad0b5ad0290e433fb2dc)(@opentelemetry/api@1.9.1)(@playwright/test@1.63.0)(@types/node@22.20.4)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(sass@1.97.3)
 
   generate-function@2.3.1:
     dependencies:
@@ -21838,7 +21855,7 @@ snapshots:
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
 
-  next@15.5.29(@opentelemetry/api@1.9.1)(@playwright/test@1.63.0)(@types/node@22.20.4)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(sass@1.97.3):
+  next@15.5.29(patch_hash=28d22a5343dc2e7a870ce273562a389632dcb45fdd2bad0b5ad0290e433fb2dc)(@opentelemetry/api@1.9.1)(@playwright/test@1.63.0)(@types/node@22.20.4)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(sass@1.97.3):
     dependencies:
       '@next/env': 15.5.29
       '@swc/helpers': 0.5.15

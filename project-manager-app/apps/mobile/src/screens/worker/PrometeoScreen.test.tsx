@@ -1,7 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Alert } from "react-native";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { chatWithPrometeo, fetchPrometeoOperationalContext, getPrometeoConversation,
-  listPrometeoConversations, listPrometeoMemories } from "../../api/prometeo";
+import * as DocumentPicker from "expo-document-picker";
+import { chatWithPrometeo, fetchPrometeoOperationalContext, getPrometeoConversation, listPrometeoConversations, listPrometeoMemories, uploadPrometeoAttachment } from "../../api/prometeo";
 import { fetchProfile } from "../../api/profile";
 import { FIELD_MODE_STORAGE_KEY } from "../../prometeo/field-mode";
 import PrometeoScreen from "./PrometeoScreen";
@@ -69,7 +70,7 @@ it("pinta burbujas, deja el compositor abajo y reenvía historial con threadId",
   expect(chatWithPrometeo).toHaveBeenNthCalledWith(1, expect.objectContaining({
     message: "hola",
     agentId: "prometeo",
-  }));
+  }), expect.anything());
   expect((chatWithPrometeo as jest.Mock).mock.calls[0][0].threadId).toBeUndefined();
 
   await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "y ahora?");
@@ -83,7 +84,7 @@ it("pinta burbujas, deja el compositor abajo y reenvía historial con threadId",
       { role: "user", content: "hola" },
       { role: "assistant", content: "Primera respuesta" },
     ],
-  }));
+  }), expect.anything());
   expect(screen.getByText("Segunda respuesta")).toBeTruthy();
   expect(screen.getAllByLabelText("Helpful")).toHaveLength(2);
 });
@@ -102,6 +103,7 @@ it("activa modo obra, agranda toques, prioriza la cámara y guarda la preferenci
   expect(screen.getByTestId("prometeo-camera-btn")).toHaveStyle({ minHeight: 56, minWidth: 56 });
   expect(screen.getByTestId("prometeo-mic-btn")).toHaveStyle({ minHeight: 48, minWidth: 48 });
   expect(screen.getByTestId("prometeo-gallery-btn")).toHaveStyle({ minHeight: 48, minWidth: 48 });
+  expect(screen.getByTestId("prometeo-documents-btn")).toHaveStyle({ minHeight: 48, minWidth: 48 });
   expect(screen.getByTestId("prometeo-send-btn")).toHaveStyle({ minHeight: 48, minWidth: 48 });
   expect(screen.getByLabelText("Message for Prometeo")).toHaveStyle({ fontSize: 18 });
   await waitFor(async () => expect(await AsyncStorage.getItem(FIELD_MODE_STORAGE_KEY)).toBe("1"));
@@ -147,6 +149,119 @@ it("no muestra chips de seguimiento si la respuesta falla", async () => {
   await fireEvent.press(screen.getByLabelText("Send message"));
   await waitFor(() => expect(screen.getByText("sin red")).toBeTruthy());
   expect(screen.queryByTestId("prometeo-follow-up-chips")).toBeNull();
+});
+
+it("detiene la respuesta, conserva el mensaje y ofrece reintentar", async () => {
+  (chatWithPrometeo as jest.Mock).mockReset();
+  (chatWithPrometeo as jest.Mock).mockImplementation((_input: unknown, signal?: AbortSignal) => new Promise((_resolve, reject) => {
+    signal?.addEventListener("abort", () => reject(Object.assign(new Error("Aborted"), { name: "AbortError" })));
+  }));
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "hola");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByLabelText("Stop the reply")).toBeTruthy());
+  expect(screen.getByText("hola")).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText("Stop the reply"));
+  await waitFor(() => expect(screen.getByText("Reply stopped.")).toBeTruthy());
+  expect(screen.getByText("hola")).toBeTruthy();
+  expect(screen.getByText("Retry")).toBeTruthy();
+});
+
+it("edita un mensaje propio y regenera una respuesta completada", async () => {
+  (chatWithPrometeo as jest.Mock).mockReset();
+  (chatWithPrometeo as jest.Mock)
+    .mockResolvedValueOnce({ threadId: "thr-1", agentId: "prometeo", response: "Primera respuesta", mode: "runtime", timestamp: "2026-12-21T00:00:00.000Z" })
+    .mockResolvedValueOnce({ threadId: "thr-1", agentId: "prometeo", response: "Respuesta editada", mode: "runtime", timestamp: "2026-12-21T00:01:00.000Z" })
+    .mockResolvedValueOnce({ threadId: "thr-1", agentId: "prometeo", response: "Respuesta regenerada", mode: "runtime", timestamp: "2026-12-21T00:02:00.000Z" });
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "hola");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByText("Primera respuesta")).toBeTruthy());
+  expect(screen.getByText("Regenerate")).toBeTruthy();
+
+  jest.spyOn(Alert, "alert").mockImplementation((_title, _message, buttons) => {
+    const confirm = buttons?.find((button) => button.text === "Resend" || button.text === "Regenerate");
+    confirm?.onPress?.();
+  });
+  await fireEvent.press(screen.getByText("Edit"));
+  await fireEvent.changeText(screen.getByTestId("prometeo-edit-input"), "hola de nuevo");
+  await fireEvent.press(screen.getByText("Resend"));
+  await waitFor(() => expect(screen.getByText("Respuesta editada")).toBeTruthy());
+  expect(screen.queryByText("Primera respuesta")).toBeNull();
+  expect(chatWithPrometeo).toHaveBeenLastCalledWith(expect.objectContaining({
+    message: "hola de nuevo",
+    replaceStoredHistory: true,
+  }), expect.anything());
+
+  await fireEvent.press(screen.getByText("Regenerate"));
+  await waitFor(() => expect(screen.getByText("Respuesta regenerada")).toBeTruthy());
+  expect(screen.getByText("View previous reply")).toBeTruthy();
+});
+
+it("adjunta un PDF, muestra el chip y lo envía al API", async () => {
+  (DocumentPicker.getDocumentAsync as jest.Mock).mockResolvedValue({
+    canceled: false,
+    assets: [{ uri: "file:///cache/plano.pdf", name: "plano.pdf", mimeType: "application/pdf", size: 2048 }],
+  });
+  (uploadPrometeoAttachment as jest.Mock).mockResolvedValue({
+    id: "attachment:tenant/plano.pdf",
+    fileId: "tenant/plano.pdf",
+    type: "document",
+    source: "upload",
+    name: "plano.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 2048,
+    url: "https://api.example/v1/uploads/files/tenant/plano.pdf",
+    metadata: { uploadStatus: "stored" },
+  });
+  (chatWithPrometeo as jest.Mock).mockReset();
+  (chatWithPrometeo as jest.Mock).mockResolvedValue({
+    threadId: "thr-1",
+    agentId: "prometeo",
+    response: "Leí el plano. [VERIFY WITH CLIENT]",
+    mode: "runtime",
+    timestamp: "2026-12-21T00:00:00.000Z",
+  });
+
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  await fireEvent.press(screen.getByTestId("prometeo-documents-btn"));
+  await waitFor(() => expect(screen.getByTestId("prometeo-attachment-chip")).toBeTruthy());
+  expect(screen.getByText("plano.pdf · Document")).toBeTruthy();
+  expect(uploadPrometeoAttachment).toHaveBeenCalledWith(expect.objectContaining({
+    name: "plano.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 2048,
+    source: "upload",
+  }));
+
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(chatWithPrometeo).toHaveBeenCalled());
+  expect(chatWithPrometeo).toHaveBeenCalledWith(expect.objectContaining({
+    attachments: [expect.objectContaining({
+      name: "plano.pdf",
+      mimeType: "application/pdf",
+      fileId: "tenant/plano.pdf",
+      type: "document",
+      source: "upload",
+    })],
+  }), expect.anything());
+
+  await fireEvent.press(screen.getByTestId("prometeo-documents-btn"));
+  await waitFor(() => expect(screen.getByTestId("prometeo-attachment-chip")).toBeTruthy());
+  await fireEvent.press(screen.getByLabelText("Remove plano.pdf"));
+  expect(screen.queryByTestId("prometeo-attachment-chip")).toBeNull();
+});
+
+it("rechaza un ejecutable y no lo sube", async () => {
+  (DocumentPicker.getDocumentAsync as jest.Mock).mockResolvedValue({
+    canceled: false,
+    assets: [{ uri: "file:///cache/run.exe", name: "run.exe", mimeType: "application/octet-stream", size: 128 }],
+  });
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  await fireEvent.press(screen.getByTestId("prometeo-documents-btn"));
+  await waitFor(() => expect(screen.getByText("The file “run.exe” does not use an allowed format.")).toBeTruthy());
+  expect(uploadPrometeoAttachment).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("prometeo-attachment-chip")).toBeNull();
 });
 
 it("agranda los chips de seguimiento en modo obra", async () => {
@@ -212,4 +327,29 @@ it("no pisa una conversación nueva si el usuario envía antes de terminar la au
   await fireEvent.press(screen.getByText("View history"));
   await waitFor(() => expect(screen.getByText("Vieja")).toBeTruthy());
   expect(screen.queryByText(/proj_demo_001/)).toBeNull();
+});
+
+it("aborta y descarta la respuesta en vuelo si el usuario inicia una conversación nueva", async () => {
+  let resolveSlow!: (value: { threadId: string; agentId: string; response: string; mode: string; timestamp: string }) => void;
+  (chatWithPrometeo as jest.Mock).mockReset();
+  (chatWithPrometeo as jest.Mock).mockImplementationOnce((_req: unknown, signal?: AbortSignal) => new Promise((resolve) => {
+    resolveSlow = resolve;
+    signal?.addEventListener("abort", () => {
+      // Simula un servidor que aún así resuelve tarde o aborta
+    });
+  }));
+
+  await render(<PrometeoScreen navigation={mockNavigation} route={mockRoute} />);
+  await fireEvent.changeText(screen.getByLabelText("Message for Prometeo"), "pregunta lenta");
+  await fireEvent.press(screen.getByLabelText("Send message"));
+  await waitFor(() => expect(screen.getByLabelText("Stop the reply")).toBeTruthy());
+
+  // El usuario inicia una nueva conversación mientras sigue pensando
+  await fireEvent.press(screen.getByText("New conversation"));
+  await waitFor(() => expect(screen.queryByText("pregunta lenta")).toBeNull());
+
+  // La respuesta tardía de la conversación anterior no debe contaminar la nueva
+  resolveSlow({ threadId: "thr-stale", agentId: "prometeo", response: "Respuesta tardía contaminada", mode: "runtime", timestamp: "2026-12-21T00:00:00.000Z" });
+  await waitFor(() => expect(screen.getByLabelText("Send message")).toBeTruthy());
+  expect(screen.queryByText("Respuesta tardía contaminada")).toBeNull();
 });

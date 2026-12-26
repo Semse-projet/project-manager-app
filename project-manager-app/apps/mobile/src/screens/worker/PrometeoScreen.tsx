@@ -16,12 +16,20 @@ import {
 } from "react-native";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import * as ImagePicker from "expo-image-picker";
+import * as DocumentPicker from "expo-document-picker";
+import {
+  PROMETEO_DOCUMENT_PICKER_TYPES,
+  formatPrometeoAttachmentChip,
+  getPrometeoAttachmentValidationError,
+  inferPrometeoAttachmentMime,
+} from "@semse/shared/prometeo-attachments";
 import { applyDictationTranscript, dictationCopy, dictationLocale } from "@semse/shared/prometeo-dictation";
 import { formatSessionRecap } from "@semse/shared/prometeo-session-recap";
 import { messageNeedsProjectPicker, pickerJobs, type ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import { continuePrompt, prometeoReplyWasCutOff } from "@semse/shared/prometeo-html";
 import { prometeoJobIdFromHref, shouldFollowTranscript } from "@semse/shared/prometeo-message";
 import { buildPrometeoChatHistory } from "@semse/shared/prometeo-chat-history";
+import { isAbortError, precedingUserIndex, storedTurnsFromThread } from "@semse/shared/prometeo-thread-edit";
 import { buildPrometeoPdf, prometeoDeviceTimeZone, prometeoPdfFilename, type PrometeoPdfInput } from "@semse/shared/prometeo-pdf";
 import { groundingMarks } from "@semse/shared/prometeo-grounding";
 import { preferenceChangeFromMessage, preferenceSummary, type AssistantPreferencePatch } from "@semse/shared/prometeo-preferences";
@@ -71,6 +79,10 @@ type ChatTurn = {
   prompt?: string;
   proposedActions?: PrometeoChatAction[];
   feedback?: "up" | "down";
+  stopped?: boolean;
+  retryText?: string;
+  previousText?: string;
+  showingPrevious?: boolean;
 };
 type PendingAttachment = PrometeoAttachment & { localId: string };
 type Props = NativeStackScreenProps<WorkerMoreStackParamList, "Prometeo">;
@@ -119,6 +131,10 @@ export default function PrometeoScreen({ navigation, route }: Props) {
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [attachBusy, setAttachBusy] = useState(false);
   const [feedbackDraft, setFeedbackDraft] = useState<Record<string, { open: boolean; note: string }>>({});
+  const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const stoppedByUser = useRef(false);
+  const turnsRef = useRef<ChatTurn[]>([]);
   const dictationBase = useRef("");
   const scrollRef = useRef<ScrollView>(null);
   const followTranscript = useRef(true);
@@ -268,6 +284,10 @@ export default function PrometeoScreen({ navigation, route }: Props) {
   };
   const startNewConversation = () => {
     userTouchedConversation.current = true;
+    const active = abortRef.current;
+    abortRef.current = null;
+    active?.abort();
+    setLoading(false);
     setTurns([]);
     setThreadId(undefined);
     setMessage("");
@@ -277,6 +297,10 @@ export default function PrometeoScreen({ navigation, route }: Props) {
   };
   const openConversation = async (id: string) => {
     userTouchedConversation.current = true;
+    const active = abortRef.current;
+    abortRef.current = null;
+    active?.abort();
+    setLoading(false);
     setHistoryBusy(true);
     setHistoryStatus(null);
     try {
@@ -338,21 +362,40 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     }
   };
 
-  const sendText = async (trimmed: string, projectId = activeProjectId, outgoing = attachments) => {
+  const sendText = async (
+    trimmed: string,
+    projectId = activeProjectId,
+    outgoing = attachments,
+    opts: { reuseUser?: boolean; historyTurns?: ChatTurn[]; replaceStored?: boolean; previousText?: string } = {},
+  ) => {
     if ((!trimmed && outgoing.length === 0) || loading) return;
     userTouchedConversation.current = true;
-    if (trimmed && preferenceChangeFromMessage(trimmed)) {
+    if (trimmed && preferenceChangeFromMessage(trimmed) && !opts.reuseUser) {
       setPendingPreference(preferenceChangeFromMessage(trimmed));
       setPreferenceNotice(null);
       setMessage("");
       return;
     }
-    if (trimmed && messageNeedsProjectPicker(trimmed, projectId)) {
+    if (trimmed && messageNeedsProjectPicker(trimmed, projectId) && !opts.reuseUser) {
       if (jobOptions.length > 0) { setProjectChoices(jobOptions); return; }
     }
     followTranscript.current = true;
     setLoading(true); setError(null);
-    const history = buildPrometeoChatHistory(turns.map((turn) => ({ role: turn.role, content: turn.text })));
+    stoppedByUser.current = false;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const historyTurns = opts.historyTurns ?? turnsRef.current;
+    const promptTurns = opts.reuseUser
+      ? historyTurns.filter((turn, index, list) => !(index === list.length - 1 && turn.role === "user"))
+      : historyTurns;
+    const history = buildPrometeoChatHistory(promptTurns.map((turn) => ({ role: turn.role, content: turn.text })));
+    const sentAt = Date.now();
+    const userText = trimmed || outgoing.map((item) => item.name).filter(Boolean).join(", ");
+    setTurns((current) => {
+      const base = (opts.historyTurns ?? current).map((turn) => turn.role === "user" ? { ...turn, stopped: false, retryText: undefined } : turn);
+      return opts.reuseUser ? base : [...base, { id: `u-${sentAt}`, role: "user", text: userText, at: sentAt, prompt: trimmed }];
+    });
     try {
       const data = await chatWithPrometeo({
         message: trimmed || undefined,
@@ -361,24 +404,98 @@ export default function PrometeoScreen({ navigation, route }: Props) {
         threadId,
         history: history.length > 0 ? history : undefined,
         attachments: outgoing.map(({ localId: _localId, ...attachment }) => attachment),
-      });
+        replaceStoredHistory: opts.replaceStored === true ? true : undefined,
+        replaceStoredMessages: opts.replaceStored ? storedTurnsFromThread(promptTurns.map((turn) => ({
+          id: turn.id,
+          role: turn.role,
+          content: turn.text,
+          stopped: turn.stopped,
+        }))) : undefined,
+      }, controller.signal);
+      if (abortRef.current !== controller) return;
       if (data.threadId) setThreadId(data.threadId);
       const truncated = data.truncated === true || prometeoReplyWasCutOff(data.response);
-      const sentAt = Date.now();
-      const userText = trimmed || outgoing.map((item) => item.name).filter(Boolean).join(", ");
       setTurns((current) => [
         ...current,
-        { id: `u-${sentAt}`, role: "user", text: userText, at: sentAt },
-        { id: `a-${sentAt}`, role: "assistant", text: data.response, at: sentAt, truncated, prompt: trimmed, proposedActions: data.proposedActions },
+        { id: `a-${sentAt}`, role: "assistant", text: data.response, at: sentAt, truncated, prompt: trimmed, proposedActions: data.proposedActions, previousText: opts.previousText },
       ]);
       setMessage("");
       setAttachments([]);
       setProjectChoices([]);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("prometeo.error"));
+      if (abortRef.current !== controller) return;
+      if (stoppedByUser.current || (isAbortError(cause) && stoppedByUser.current)) {
+        setTurns((current) => current.map((turn, index, list) => (
+          index === list.length - 1 && turn.role === "user" ? { ...turn, stopped: true, retryText: trimmed } : turn
+        )));
+      } else if (!isAbortError(cause)) {
+        setError(cause instanceof Error ? cause.message : t("prometeo.error"));
+      }
     } finally {
-      setLoading(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setLoading(false);
+      }
     }
+  };
+
+  const stopGeneration = () => {
+    stoppedByUser.current = true;
+    abortRef.current?.abort();
+  };
+
+  const retryStopped = (turn: ChatTurn) => {
+    void sendText(turn.retryText ?? turn.text, activeProjectId, [], { reuseUser: true, historyTurns: turnsRef.current, replaceStored: true });
+  };
+
+  const beginEdit = (turn: ChatTurn) => {
+    if (loading) return;
+    setEditing({ id: turn.id, draft: turn.text });
+  };
+
+  const submitEdit = () => {
+    if (!editing) return;
+    const draft = editing.draft.trim();
+    if (!draft) return;
+    const index = turns.findIndex((turn) => turn.id === editing.id);
+    if (index < 0) return;
+    const later = turns.length > index + 1;
+    const apply = () => {
+      const prefix = turns.slice(0, index);
+      setTurns(prefix);
+      turnsRef.current = prefix;
+      setEditing(null);
+      void sendText(draft, activeProjectId, [], { historyTurns: prefix, replaceStored: true });
+    };
+    if (!later) { apply(); return; }
+    Alert.alert(t("prometeo.edit"), t("prometeo.editConfirm"), [
+      { text: t("prometeo.history.cancel"), style: "cancel" },
+      { text: t("prometeo.editSave"), onPress: apply },
+    ]);
+  };
+
+  const regenerateAt = (index: number) => {
+    const userIndex = precedingUserIndex(turns.map((turn) => ({ role: turn.role, content: turn.text })), index);
+    if (userIndex < 0) return;
+    const later = turns.length > index + 1;
+    const apply = () => {
+      const user = turns[userIndex];
+      if (!user) return;
+      const prefix = turns.slice(0, userIndex + 1);
+      setTurns(prefix);
+      turnsRef.current = prefix;
+      void sendText(user.prompt ?? user.text, activeProjectId, [], {
+        reuseUser: true,
+        historyTurns: prefix,
+        replaceStored: true,
+        previousText: turns[index]?.text,
+      });
+    };
+    if (!later) { apply(); return; }
+    Alert.alert(t("prometeo.continuation.regenerate"), t("prometeo.editConfirm"), [
+      { text: t("prometeo.history.cancel"), style: "cancel" },
+      { text: t("prometeo.continuation.regenerate"), onPress: apply },
+    ]);
   };
 
   const chooseProject = (job: ChatJobOption) => {
@@ -404,6 +521,33 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     if (/^https?:\/\//i.test(href)) void Linking.openURL(href);
   };
 
+  const currentCandidates = () => attachments.map((item) => ({
+    name: item.name ?? "",
+    type: item.mimeType ?? "",
+    size: item.sizeBytes ?? 0,
+  }));
+
+  const localFileSize = async (uri: string, reported?: number | null) => {
+    if (typeof reported === "number" && reported > 0) return reported;
+    try {
+      const blob = await (await fetch(uri)).blob();
+      return blob.size;
+    } catch {
+      return 0;
+    }
+  };
+
+  const addUploaded = async (input: {
+    uri: string;
+    name: string;
+    mimeType: string;
+    sizeBytes: number;
+    source: "camera" | "gallery" | "upload";
+  }) => {
+    const uploaded = await uploadPrometeoAttachment(input);
+    setAttachments((current) => [...current, { ...uploaded, localId: `${Date.now()}-${current.length}` }]);
+  };
+
   const attachFrom = async (source: "camera" | "gallery") => {
     if (attachments.length >= 6) { setError(t("prometeo.attach.limit")); return; }
     try {
@@ -416,15 +560,48 @@ export default function PrometeoScreen({ navigation, route }: Props) {
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.7 });
       if (result.canceled || result.assets.length === 0) return;
       const asset = result.assets[0]!;
+      const name = asset.fileName ?? `prometeo-${Date.now()}.jpg`;
+      const mimeType = inferPrometeoAttachmentMime(name, asset.mimeType ?? "image/jpeg");
+      const sizeBytes = await localFileSize(asset.uri, asset.fileSize);
+      const validationError = getPrometeoAttachmentValidationError([
+        ...currentCandidates(),
+        { name, type: mimeType, size: sizeBytes },
+      ], lang);
+      if (validationError) { setError(validationError); return; }
       setAttachBusy(true);
-      const uploaded = await uploadPrometeoAttachment({
-        uri: asset.uri,
-        name: asset.fileName ?? `prometeo-${Date.now()}.jpg`,
-        mimeType: asset.mimeType ?? "image/jpeg",
-        sizeBytes: asset.fileSize ?? 1,
-        source,
+      await addUploaded({ uri: asset.uri, name, mimeType, sizeBytes, source });
+    } catch {
+      setError(t("prometeo.attach.failed"));
+    } finally {
+      setAttachBusy(false);
+    }
+  };
+
+  const attachDocuments = async () => {
+    if (attachments.length >= 6) { setError(t("prometeo.attach.limit")); return; }
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: [...PROMETEO_DOCUMENT_PICKER_TYPES],
+        multiple: true,
+        copyToCacheDirectory: true,
       });
-      setAttachments((current) => [...current, { ...uploaded, localId: `${Date.now()}` }]);
+      if (result.canceled || !result.assets?.length) return;
+      const picked = [];
+      for (const asset of result.assets) {
+        const name = asset.name?.trim() || `prometeo-${Date.now()}`;
+        const mimeType = inferPrometeoAttachmentMime(name, asset.mimeType);
+        const sizeBytes = await localFileSize(asset.uri, asset.size);
+        picked.push({ uri: asset.uri, name, mimeType, sizeBytes });
+      }
+      const validationError = getPrometeoAttachmentValidationError([
+        ...currentCandidates(),
+        ...picked.map((item) => ({ name: item.name, type: item.mimeType, size: item.sizeBytes })),
+      ], lang);
+      if (validationError) { setError(validationError); return; }
+      setAttachBusy(true);
+      for (const item of picked) {
+        await addUploaded({ ...item, source: "upload" });
+      }
     } catch {
       setError(t("prometeo.attach.failed"));
     } finally {
@@ -437,6 +614,7 @@ export default function PrometeoScreen({ navigation, route }: Props) {
     scrollRef.current?.scrollToEnd({ animated: true });
   }, [turns, loading]);
 
+  turnsRef.current = turns;
   const canSend = (message.trim().length > 0 || attachments.length > 0) && !loading && !attachBusy;
   const lastAssistantTurn = [...turns].reverse().find((turn) => turn.role === "assistant");
   const followUps: FollowUpSuggestion[] = lastAssistantTurn && !loading && !error
@@ -604,16 +782,48 @@ export default function PrometeoScreen({ navigation, route }: Props) {
             </>
           ) : null}
         </View>
-        {turns.map((turn) => turn.role === "user" ? (
+        {turns.map((turn, index) => turn.role === "user" ? (
           <View key={turn.id} style={styles.userRow}>
-            <View style={styles.userBubble} testID="prometeo-user-bubble">
-              <Text style={styles.userText}>{turn.text}</Text>
-            </View>
+            <Pressable
+              onLongPress={() => beginEdit(turn)}
+              accessibilityRole="button"
+              accessibilityLabel={t("prometeo.editAria")}
+              style={styles.userBubble}
+              testID="prometeo-user-bubble"
+            >
+              {editing?.id === turn.id ? (
+                <View style={{ gap: 8 }}>
+                  <TextInput
+                    testID="prometeo-edit-input"
+                    accessibilityLabel={t("prometeo.editAria")}
+                    value={editing.draft}
+                    onChangeText={(draft) => setEditing({ id: turn.id, draft })}
+                    multiline
+                    style={styles.comment}
+                  />
+                  <Pressable accessibilityRole="button" onPress={() => submitEdit()} style={styles.touch}><Text style={styles.link}>{t("prometeo.editSave")}</Text></Pressable>
+                  <Pressable accessibilityRole="button" onPress={() => setEditing(null)} style={styles.touch}><Text style={styles.link}>{t("prometeo.history.cancel")}</Text></Pressable>
+                </View>
+              ) : (
+                <>
+                  <Text style={styles.userText}>{turn.text}</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel={t("prometeo.editAria")} onPress={() => beginEdit(turn)} style={styles.touch}>
+                    <Text style={styles.link}>{t("prometeo.edit")}</Text>
+                  </Pressable>
+                </>
+              )}
+              {turn.stopped ? (
+                <View style={{ marginTop: 8 }}>
+                  <Text style={styles.notice}>{t("prometeo.stopped")}</Text>
+                  <Pressable accessibilityRole="button" onPress={() => retryStopped(turn)} style={styles.touch}><Text style={styles.link}>{t("prometeo.retry")}</Text></Pressable>
+                </View>
+              ) : null}
+            </Pressable>
           </View>
         ) : (
           <View key={turn.id} style={styles.assistantRow}>
             <View style={styles.assistantBubble} testID="prometeo-assistant-bubble">
-              <PrometeoReplyView response={turn.text} theme={theme} lang={lang} onCopy={shareCopy} onOpen={openHref} fieldMode={fieldMode} />
+              <PrometeoReplyView response={turn.showingPrevious && turn.previousText ? turn.previousText : turn.text} theme={theme} lang={lang} onCopy={shareCopy} onOpen={openHref} fieldMode={fieldMode} />
               <Text style={styles.marks}>
                 {groundingMarks(turn.text, jobOptions.map((job) => job.title)).map((mark) => t(mark === "verified" ? "prometeo.grounding.verified" : "prometeo.grounding.general")).join("  ")}
               </Text>
@@ -648,13 +858,20 @@ export default function PrometeoScreen({ navigation, route }: Props) {
                   </Pressable>
                 </View>
               ) : null}
-              {turn.truncated || prometeoReplyWasCutOff(turn.text) ? (
-                <View style={{ marginTop: 8 }}>
-                  <Text style={styles.notice}>{t("prometeo.continuation.incomplete")}</Text>
-                  <Pressable accessibilityRole="button" onPress={() => void sendText(continuePrompt(lang))} style={styles.touch}><Text style={styles.link}>{t("prometeo.continuation.continue")}</Text></Pressable>
-                  <Pressable accessibilityRole="button" onPress={() => turn.prompt ? void sendText(turn.prompt) : undefined} style={styles.touch}><Text style={styles.link}>{t("prometeo.continuation.regenerate")}</Text></Pressable>
-                </View>
-              ) : null}
+              <View style={{ marginTop: 8 }}>
+                {turn.truncated || prometeoReplyWasCutOff(turn.text) ? (
+                  <>
+                    <Text style={styles.notice}>{t("prometeo.continuation.incomplete")}</Text>
+                    <Pressable accessibilityRole="button" onPress={() => void sendText(continuePrompt(lang))} style={styles.touch}><Text style={styles.link}>{t("prometeo.continuation.continue")}</Text></Pressable>
+                  </>
+                ) : null}
+                <Pressable accessibilityRole="button" onPress={() => regenerateAt(index)} style={styles.touch}><Text style={styles.link}>{t("prometeo.continuation.regenerate")}</Text></Pressable>
+                {turn.previousText ? (
+                  <Pressable accessibilityRole="button" onPress={() => setTurns((current) => current.map((item) => item.id === turn.id ? { ...item, showingPrevious: !item.showingPrevious } : item))} style={styles.touch}>
+                    <Text style={styles.link}>{turn.showingPrevious ? t("prometeo.currentReply") : t("prometeo.previousReply")}</Text>
+                  </Pressable>
+                ) : null}
+              </View>
               {turn.proposedActions?.length ? <InlineActions actions={turn.proposedActions} navigation={navigation} styles={styles} lang={lang} /> : null}
               {followUps.length > 0 && lastAssistantTurn?.id === turn.id ? (
                 <View testID="prometeo-follow-up-chips" accessibilityLabel={t("prometeo.followUp.aria")} style={[styles.chips, { marginTop: 8 }]}>
@@ -686,8 +903,15 @@ export default function PrometeoScreen({ navigation, route }: Props) {
         {attachments.length > 0 ? (
           <View style={styles.chips}>
             {attachments.map((item) => (
-              <Pressable key={item.localId} accessibilityRole="button" accessibilityLabel={`${t("prometeo.attach.remove")} ${item.name ?? ""}`} onPress={() => setAttachments((current) => current.filter((entry) => entry.localId !== item.localId))} style={[styles.chip, styles.touch]}>
-                <Text style={styles.chipText}>{item.name}</Text>
+              <Pressable
+                key={item.localId}
+                testID="prometeo-attachment-chip"
+                accessibilityRole="button"
+                accessibilityLabel={`${t("prometeo.attach.remove")} ${item.name ?? ""}`}
+                onPress={() => setAttachments((current) => current.filter((entry) => entry.localId !== item.localId))}
+                style={[styles.chip, styles.touch]}
+              >
+                <Text style={styles.chipText}>{formatPrometeoAttachmentChip(item.name, item.type, lang)}</Text>
               </Pressable>
             ))}
           </View>
@@ -719,8 +943,18 @@ export default function PrometeoScreen({ navigation, route }: Props) {
           <Pressable testID="prometeo-gallery-btn" accessibilityRole="button" accessibilityLabel={t("prometeo.attach.galleryAria")} onPress={() => void attachFrom("gallery")} style={styles.iconBtn}>
             <Text style={styles.iconBtnText}>{t("prometeo.attach.gallery")}</Text>
           </Pressable>
-          <Pressable testID="prometeo-send-btn" accessibilityRole="button" accessibilityLabel={t("prometeo.sendAria")} onPress={() => void sendText(message.trim())} disabled={!canSend} style={[styles.send, !canSend && styles.disabled]}>
-            {loading || attachBusy ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.sendText}>{t("prometeo.send")}</Text>}
+          <Pressable testID="prometeo-documents-btn" accessibilityRole="button" accessibilityLabel={t("prometeo.attach.documentsAria")} onPress={() => void attachDocuments()} style={styles.iconBtn}>
+            <Text style={styles.iconBtnText}>{t("prometeo.attach.documents")}</Text>
+          </Pressable>
+          <Pressable
+            testID="prometeo-send-btn"
+            accessibilityRole="button"
+            accessibilityLabel={loading ? t("prometeo.stopAria") : t("prometeo.sendAria")}
+            onPress={() => loading ? stopGeneration() : void sendText(message.trim())}
+            disabled={attachBusy || (!loading && !canSend)}
+            style={[styles.send, (attachBusy || (!loading && !canSend)) && styles.disabled]}
+          >
+            {attachBusy ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.sendText}>{loading ? t("prometeo.stop") : t("prometeo.send")}</Text>}
           </Pressable>
         </View>
       </View>

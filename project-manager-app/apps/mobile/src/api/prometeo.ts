@@ -1,4 +1,9 @@
 import type { PrometeoAttachment } from "@semse/schemas";
+import {
+  classifyPrometeoAttachment,
+  getPrometeoUploadContentType,
+  inferPrometeoAttachmentMime,
+} from "@semse/shared/prometeo-attachments";
 import type { ChatJobOption } from "@semse/shared/prometeo-project-picker";
 import type { PrometeoChatHistoryTurn } from "@semse/shared/prometeo-chat-history";
 import { API_BASE_URL, apiFetch } from "./client";
@@ -12,6 +17,8 @@ export type PrometeoChatRequest = {
   requestedAction?: string;
   history?: PrometeoChatHistoryTurn[];
   attachments?: PrometeoAttachment[];
+  replaceStoredHistory?: boolean;
+  replaceStoredMessages?: Array<{ role: "user" | "assistant"; content: string }>;
 };
 export type PrometeoChatAction = { id: string; label: string; tool?: string; requiresApproval?: boolean; input?: Record<string, unknown> };
 export type PrometeoChatResponse = { threadId: string; agentId: string; response: string; mode: string; timestamp: string; proposedActions?: PrometeoChatAction[]; truncated?: boolean };
@@ -28,9 +35,10 @@ export function submitPrometeoFeedback(input: { rating: "up" | "down"; prompt: s
   return apiFetch<{ feedback: { id: string } }>("/v1/ai-models/prometeo/feedback", { method: "POST", body: JSON.stringify(input) });
 }
 
-export function chatWithPrometeo(input: PrometeoChatRequest): Promise<PrometeoChatResponse> {
+export function chatWithPrometeo(input: PrometeoChatRequest, signal?: AbortSignal): Promise<PrometeoChatResponse> {
   return apiFetch<PrometeoChatResponse>("/v1/ai-models/prometeo/chat", {
     method: "POST",
+    signal,
     body: JSON.stringify({
       ...input,
       deviceType: "mobile",
@@ -45,27 +53,40 @@ export async function uploadPrometeoAttachment(input: {
   name: string;
   mimeType: string;
   sizeBytes: number;
-  source: "camera" | "gallery";
+  source: "camera" | "gallery" | "upload";
 }): Promise<PrometeoAttachment> {
+  const mimeType = inferPrometeoAttachmentMime(input.name, input.mimeType);
+  const uploadContentType = getPrometeoUploadContentType({
+    name: input.name,
+    type: mimeType,
+    size: input.sizeBytes,
+  });
   const plan = await presignEvidenceUpload({
     filename: input.name,
-    contentType: input.mimeType || "application/octet-stream",
+    contentType: uploadContentType,
     fileSizeBytes: input.sizeBytes,
     source: input.source === "camera" ? "camera_capture" : "project_copilot",
   });
   if (!plan.key) throw new Error("No se pudo preparar el almacenamiento del adjunto.");
-  await uploadToPresignedUrl(plan.uploadUrl, input.uri, plan.contentType || input.mimeType);
-  const type = input.mimeType.startsWith("video/") ? "video" : input.mimeType.startsWith("image/") ? "image" : "file";
+  await uploadToPresignedUrl(plan.uploadUrl, input.uri, plan.contentType || uploadContentType);
+  const type = classifyPrometeoAttachment({
+    name: input.name,
+    type: mimeType,
+    size: input.sizeBytes,
+  });
   return {
     id: `attachment:${plan.key}`,
     fileId: plan.key,
     type,
     source: input.source,
     name: input.name,
-    mimeType: input.mimeType || "application/octet-stream",
+    mimeType,
     sizeBytes: input.sizeBytes,
     url: `${API_BASE_URL}/v1/uploads/files/${encodeURIComponent(plan.key)}`,
-    metadata: { uploadStatus: "stored" },
+    metadata: {
+      uploadStatus: "stored",
+      analysisStatus: type === "video" || type === "audio" ? "pipeline_pending" : "stored",
+    },
   };
 }
 

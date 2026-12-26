@@ -17,7 +17,7 @@ export const PROMETEO_CAPABILITIES: readonly PrometeoCapability[] = [
   { id: "responsive-tables", summary: "tablas apiladas en pantalla angosta" },
   { id: "voice-dictation", summary: "dictado sin envío automático" },
   { id: "project-picker", summary: "selector de trabajos en el chat" },
-  { id: "reply-continuation", summary: "continuar o regenerar si se cortó" },
+  { id: "reply-continuation", summary: "detener, editar y regenerar" },
   { id: "session-recap", summary: "tarjeta de la última memoria" },
   { id: "pdf-export", summary: "PDF de la conversación o una respuesta" },
   { id: "preference-commands", summary: "idioma o modo, con confirmación" },
