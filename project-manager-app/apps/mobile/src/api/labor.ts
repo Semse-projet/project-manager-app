@@ -5,6 +5,7 @@ import type {
   FreeProjectSiteView,
   FreeProjectUpdateInput,
   FreeProjectView,
+  JobRecordView,
   JobSiteView,
   ProximityConfigView,
   StartTimerInput,
@@ -24,6 +25,15 @@ export type ProximityConfig = ProximityConfigView;
 
 export async function fetchJobs(): Promise<JobSite[]> {
   return apiFetch<JobSite[]>("/v1/jobs");
+}
+
+/**
+ * Jobs the tracker may link a session to — same server rule (`jobAssignmentWhere`) that
+ * `POST /v1/labor/timer/start` enforces, and the same list the web tracker's selector uses.
+ */
+export async function fetchTrackerJobs(): Promise<Array<{ jobId: string; jobTitle: string }>> {
+  const jobs = await apiFetch<JobRecordView[]>("/v1/time-tracker/jobs");
+  return jobs.map((job) => ({ jobId: job.id, jobTitle: job.title || "Job" }));
 }
 
 export async function fetchFreeProjects(): Promise<FreeProjectSite[]> {
